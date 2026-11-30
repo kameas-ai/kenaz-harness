@@ -57,6 +57,10 @@ const allowAlwaysUnavailable = computed(
   () => head.value?.surface?.bash?.allow_always_unavailable === true,
 );
 
+// A chained command (`a; b`, `a | b`, `$(…)`) runs more than the one
+// command a saved grant would name, so the backend writes no grant for it.
+const chained = computed(() => head.value?.surface?.bash?.chained === true);
+
 const allowAlwaysEnabled = computed(() => {
   if (allowAlwaysUnavailable.value) return false;
   if (!head.value?.dangerous_tier) return true;
@@ -64,6 +68,9 @@ const allowAlwaysEnabled = computed(() => {
 });
 
 const allowAlwaysLabel = computed(() => {
+  if (chained.value) {
+    return 'Allow always (unavailable for chained commands)';
+  }
   if (allowAlwaysUnavailable.value) {
     return 'Allow always (unavailable for this command name)';
   }
@@ -73,11 +80,14 @@ const allowAlwaysLabel = computed(() => {
   return 'Allow always';
 });
 
-const allowAlwaysDisabledTitle = computed(() =>
-  allowAlwaysUnavailable.value
+const allowAlwaysDisabledTitle = computed(() => {
+  if (chained.value) {
+    return 'A permanent rule covers one command. This line runs several, so it can only be allowed once.';
+  }
+  return allowAlwaysUnavailable.value
     ? 'This command name cannot be saved as a permanent rule. Allow once instead.'
-    : undefined,
-);
+    : undefined;
+});
 
 function onResolved(requestID: string) {
   queue.value = queue.value.filter((q) => q.request_id !== requestID);
