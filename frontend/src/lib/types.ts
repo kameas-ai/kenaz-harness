@@ -4106,6 +4106,12 @@ export interface PermissionRequest {
     bash?: {
       /** True when the pattern cannot be saved as an "Allow always" grant. */
       allow_always_unavailable?: boolean;
+      /**
+       * True when the command line runs more than the one command the
+       * policy was evaluated on (further segments, or command / process
+       * substitution). "Allow always" is unavailable for it.
+       */
+      chained?: boolean;
     };
     fs?: {
       /** The write creates its parent directory (E2E-1): default the scope to the directory. */
