@@ -215,6 +215,18 @@ type BashPromptSurface struct {
 	// a durable grant (see PersistableFamilyID): the modal disables
 	// "Allow always" instead of letting it quietly act as Allow once.
 	AllowAlwaysUnavailable bool `json:"allow_always_unavailable,omitempty"`
+	// Command is the whole command line that will run, as the model sent
+	// it. Argv holds only the first segment (the one the policy is
+	// evaluated on), so for `id; curl … | sh` the modal used to show
+	// "id" while the shell ran all of it. The modal shows Command. Like
+	// Argv it is for display only and is never persisted.
+	Command string `json:"command,omitempty"`
+	// Chained is true when Command runs more than the first segment: it
+	// has further segments (;, |, &&, ||, &, newline) or uses command or
+	// process substitution. A durable grant is keyed on the first
+	// segment's pattern alone, so "Allow always" is unavailable for a
+	// chained command (AllowAlwaysUnavailable is set with it).
+	Chained bool `json:"chained,omitempty"`
 }
 
 // FSPromptSurface — fs:permission-pending payload.
@@ -361,7 +373,10 @@ func (p PendingRequest) Project() Projection {
 	s := p.Surface
 	switch {
 	case s.Bash != nil:
-		if len(s.Bash.Argv) > 0 {
+		if cmd := strings.TrimSpace(s.Bash.Command); cmd != "" {
+			// The whole command line: what the person approves is what runs.
+			out.ResourceDisplay = cmd
+		} else if len(s.Bash.Argv) > 0 {
 			out.ResourceDisplay = strings.Join(s.Bash.Argv, " ")
 		} else {
 			out.ResourceDisplay = s.Bash.Pattern

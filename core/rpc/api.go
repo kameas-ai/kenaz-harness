@@ -9650,9 +9650,18 @@ func buildMemoryPruneScheduler(store corememory.Store) *prune.Scheduler {
 	if store == nil {
 		return nil
 	}
-	pruner := prune.New(store, prune.DefaultRules(), nil)
+	pruner := prune.New(store, prune.DefaultRules(), memoryPruneNow)
 	return prune.NewScheduler(pruner)
 }
+
+// memoryPruneNow is the clock the automatic prune sweep ages chunks
+// against. nil means the wall clock, which is what production always
+// uses. Tests that boot a committed profile fixture pin it: the boot
+// sweep fires on every launch, and a fixture with fixed timestamps
+// otherwise crosses StaleAfter on the calendar and loses chunks (this
+// broke TestMemorySync_UpgradedProfileBoot on main once the v0.91.0
+// gob turned ~60 days old).
+var memoryPruneNow func() time.Time
 
 // newEmbedder picks an eligible OpenAI-API-compatible personal provider
 // and wires its keychain credential as the embedder's key source.
