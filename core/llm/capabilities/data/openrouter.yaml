@@ -59,15 +59,23 @@ defaults:
 # deliberately skips ("glob rows classify a model rather than name one"),
 # so an openrouter parent session could never get a same-provider branch
 # recommendation no matter how core/rpc/branches_wiring.go's provider
-# list was widened. "anthropic/claude-sonnet-4.5" and
-# "anthropic/claude-haiku-4.5" are real, dot-separated OpenRouter model
-# ids — confirmed against openrouter.ai on 2026-09-09 by the
+# list was widened. "anthropic/claude-haiku-4.5" is a real, dot-separated
+# OpenRouter model id — confirmed against openrouter.ai on 2026-09-09 by the
 # bundled-profile-model-preflight fix (core/agents/bundled/*.yaml; see
-# that commit's message for the verification), not guessed here.
+# that commit's message for the verification), not guessed here. The
+# medium row moved from "anthropic/claude-sonnet-4.5" to
+# "anthropic/claude-sonnet-4.6" on 2026-12-01 (Anthropic retired Sonnet 4.5
+# on 2026-11-30; the 4.6 id was confirmed on openrouter.ai that day), so the
+# branch recommender no longer proposes a retired model. The
+# "anthropic/claude-sonnet*" tier glob after it keeps every other Sonnet id
+# (4.5 included, for profiles that still name it) classified as medium;
+# KnownModels skips globs, so it names nothing new.
 tiers:
   - match: "anthropic/claude-haiku-4.5"
     tier: small
-  - match: "anthropic/claude-sonnet-4.5"
+  - match: "anthropic/claude-sonnet-4.6"
+    tier: medium
+  - match: "anthropic/claude-sonnet*"
     tier: medium
   - match: "anthropic/claude-opus*"
     tier: large

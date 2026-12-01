@@ -96,11 +96,17 @@ var Detections = []Detection{
 // HR-6, 2026-10-21): the served model picker offered only the older model.
 // claude-sonnet-4-6 is the id the workflow templates and the template
 // editor already use, and the pricing/tier catalogs cover it via their
-// claude-sonnet-4* rows. OpenRouter keeps its 4.5 id: no 4.6 OpenRouter id
-// is confirmed anywhere in this repo, and a wrong one fails every request.
+// claude-sonnet-4* rows.
+//
+// OpenRouter moved from anthropic/claude-sonnet-4.5 to
+// anthropic/claude-sonnet-4.6 on 2026-12-01: Anthropic retired Sonnet 4.5
+// on 2026-11-30, and the 4.6 id was confirmed on openrouter.ai's model page
+// that day. Both kinds use Sonnet 4.6 rather than 5.5 because the Anthropic
+// adapter still sends budget_tokens, sampling params and forced
+// tool_choice, which 4.6 accepts and 5.5 rejects.
 var DefaultModels = map[string]string{
 	"anthropic":  "claude-sonnet-4-6",
-	"openrouter": "anthropic/claude-sonnet-4.5",
+	"openrouter": "anthropic/claude-sonnet-4.6",
 	"openai":     "gpt-4o",
 	"gemini":     "gemini-2.5-flash",
 }

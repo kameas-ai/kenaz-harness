@@ -15,8 +15,8 @@ func hostProfile() *corellm.ProviderProfile {
 	return &corellm.ProviderProfile{
 		ID:     "kenaz-host",
 		Kind:   "anthropic",
-		Model:  "claude-sonnet-4-5",
-		Models: []string{"claude-sonnet-4-5", "claude-opus-5-5", "claude-opus-4-5", "claude-haiku-4-5"},
+		Model:  "claude-sonnet-4-6",
+		Models: []string{"claude-sonnet-4-6", "claude-opus-5-5", "claude-opus-4-5", "claude-haiku-4-5"},
 	}
 }
 
@@ -33,11 +33,11 @@ func TestResolve_DerivedDefaultsFromSessionProvider(t *testing.T) {
 	r := NewResolver(Overrides{}, nil)
 	got := bySlot(t, r.ResolveAll(Inputs{Provider: hostProfile()}))
 	want := map[Slot]string{
-		SlotSubagentDefault: "claude-sonnet-4-5",
-		SlotBranchAdvisor:   "claude-sonnet-4-5",
+		SlotSubagentDefault: "claude-sonnet-4-6",
+		SlotBranchAdvisor:   "claude-sonnet-4-6",
 		SlotCompaction:      "claude-haiku-4-5",
-		SlotAdvisor:         "claude-sonnet-4-5",
-		SlotRiskRater:       "claude-sonnet-4-5",
+		SlotAdvisor:         "claude-sonnet-4-6",
+		SlotRiskRater:       "claude-sonnet-4-6",
 	}
 	for s, m := range want {
 		e := got[s]
@@ -69,11 +69,11 @@ func TestResolve_Precedence(t *testing.T) {
 		t.Fatalf("advisor = %+v, want settings", e)
 	}
 	// org beats settings and host
-	r.SetOrg(Overrides{Roles: Roles{Advisor: "claude-opus-5-5", Compaction: "claude-sonnet-4-5"}})
+	r.SetOrg(Overrides{Roles: Roles{Advisor: "claude-opus-5-5", Compaction: "claude-sonnet-4-6"}})
 	if e := r.Resolve(SlotAdvisor, in); e.Source != SourceOrg || e.ModelID != "claude-opus-5-5" {
 		t.Fatalf("advisor = %+v, want org", e)
 	}
-	if e := r.Resolve(SlotCompaction, in); e.Source != SourceOrg || e.ModelID != "claude-sonnet-4-5" {
+	if e := r.Resolve(SlotCompaction, in); e.Source != SourceOrg || e.ModelID != "claude-sonnet-4-6" {
 		t.Fatalf("compaction = %+v, want org", e)
 	}
 	// clearing org falls back
@@ -93,10 +93,10 @@ func TestResolve_HostValueNotOfferedFallsThrough(t *testing.T) {
 func TestParseHostEnv(t *testing.T) {
 	env := map[string]string{
 		EnvSubagentModel: "claude-haiku-4-5",
-		EnvRoleModels:    `{"compaction":"claude-haiku-4-5","risk_rater":"claude-sonnet-4-5","bogus":"x"}`,
+		EnvRoleModels:    `{"compaction":"claude-haiku-4-5","risk_rater":"claude-sonnet-4-6","bogus":"x"}`,
 	}
 	o, errs := ParseHostEnv(func(k string) string { return env[k] })
-	if o.SubagentDefault != "claude-haiku-4-5" || o.Roles.Compaction != "claude-haiku-4-5" || o.Roles.RiskRater != "claude-sonnet-4-5" {
+	if o.SubagentDefault != "claude-haiku-4-5" || o.Roles.Compaction != "claude-haiku-4-5" || o.Roles.RiskRater != "claude-sonnet-4-6" {
 		t.Fatalf("overrides = %+v", o)
 	}
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), "bogus") {
@@ -123,11 +123,11 @@ func TestParseHostEnv(t *testing.T) {
 }
 
 func TestParseOrgPayload(t *testing.T) {
-	o, errs := ParseOrgPayload(json.RawMessage(`{"subagent_default":"claude-sonnet-4-5","roles":{"advisor":"claude-opus-5-5","compaction":"claude-haiku-4-5","branch_advisor":"claude-sonnet-4-5","risk_rater":"claude-haiku-4-5"}}`))
+	o, errs := ParseOrgPayload(json.RawMessage(`{"subagent_default":"claude-sonnet-4-6","roles":{"advisor":"claude-opus-5-5","compaction":"claude-haiku-4-5","branch_advisor":"claude-sonnet-4-6","risk_rater":"claude-haiku-4-5"}}`))
 	if len(errs) != 0 {
 		t.Fatalf("errs = %v", errs)
 	}
-	if o.SubagentDefault != "claude-sonnet-4-5" || o.Roles.Advisor != "claude-opus-5-5" || o.Roles.BranchAdvisor != "claude-sonnet-4-5" || o.Roles.RiskRater != "claude-haiku-4-5" {
+	if o.SubagentDefault != "claude-sonnet-4-6" || o.Roles.Advisor != "claude-opus-5-5" || o.Roles.BranchAdvisor != "claude-sonnet-4-6" || o.Roles.RiskRater != "claude-haiku-4-5" {
 		t.Fatalf("o = %+v", o)
 	}
 	_, errs = ParseOrgPayload(json.RawMessage(`{"subagent_defualt":"x"}`))
@@ -143,9 +143,9 @@ func TestParseOrgPayload(t *testing.T) {
 }
 
 func TestValidateModels(t *testing.T) {
-	o := Overrides{SubagentDefault: "claude-sonnet-4-5", Roles: Roles{Advisor: "gpt-9"}}
+	o := Overrides{SubagentDefault: "claude-sonnet-4-6", Roles: Roles{Advisor: "gpt-9"}}
 	kept, errs := ValidateModels(o, hostProfile().Models)
-	if kept.SubagentDefault != "claude-sonnet-4-5" || kept.Roles.Advisor != "" {
+	if kept.SubagentDefault != "claude-sonnet-4-6" || kept.Roles.Advisor != "" {
 		t.Fatalf("kept = %+v", kept)
 	}
 	if len(errs) != 1 || !errors.Is(errs[0], ErrUnknownModel) || !strings.Contains(errs[0].Error(), "advisor") {
@@ -158,7 +158,8 @@ func TestMapModel_DeclaredProfileModelsOntoHostProvider(t *testing.T) {
 	p := *hostProfile()
 	cases := map[string]string{
 		"anthropic/claude-haiku-4.5":  "claude-haiku-4-5",  // explore / summarizer
-		"anthropic/claude-sonnet-4.5": "claude-sonnet-4-5", // implementer / reviewers
+		"anthropic/claude-sonnet-4.6": "claude-sonnet-4-6", // implementer / reviewers
+		"anthropic/claude-sonnet-4.5": "claude-sonnet-4-6", // retired id still lands on the host's Sonnet
 		"claude-opus-4-5":             "claude-opus-4-5",   // exact
 	}
 	for declared, want := range cases {

@@ -3,7 +3,7 @@ id: writing
 title: Set me up for writing & research
 description: Configure the harness for long-form writing and research — Anthropic Claude with the brave-search and filesystem MCP recipes.
 recommended_provider: anthropic
-recommended_model: claude-sonnet-4-5
+recommended_model: claude-sonnet-4-6
 recommended_recipes:
   - filesystem-documents
   - brave-search
