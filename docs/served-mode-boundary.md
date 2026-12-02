@@ -271,11 +271,11 @@ empty means "no org opinion".
 ```json
 "org_config": {
   "harness_models": {
-    "subagent_default": "claude-sonnet-4-5",
+    "subagent_default": "claude-sonnet-4-6",
     "roles": {
       "advisor":        "claude-opus-5-5",
       "compaction":     "claude-haiku-4-5",
-      "branch_advisor": "claude-sonnet-4-5",
+      "branch_advisor": "claude-sonnet-4-6",
       "risk_rater":     "claude-haiku-4-5"
     }
   }
