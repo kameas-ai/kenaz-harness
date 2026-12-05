@@ -91,13 +91,13 @@ func main() {
 		"dev: poll <DataDir>/agent_graph/nodes/ and reload the node manifest catalog on change")
 
 	// --serve: skip Wails and run as an HTTP/WS server instead.
-	// The address is controlled by --listen (default 0.0.0.0:7880) or the
-	// HARNESS_SERVE_LISTEN env var.  Token auth is required when
-	// HARNESS_SERVE_TOKEN is set.
+	// The address is controlled by --listen (default 127.0.0.1:7880) or the
+	// HARNESS_SERVE_LISTEN env var. Token auth is always on: the token is
+	// HARNESS_SERVE_TOKEN, or a per-process one minted at start.
 	serveMode := flag.Bool("serve", false,
 		"run in served mode: start an HTTP/WS server instead of launching the Wails desktop app")
 	listenAddr := flag.String("listen", "",
-		"address to listen on in served mode (default 0.0.0.0:7880 or HARNESS_SERVE_LISTEN env)")
+		"address to listen on in served mode (default 127.0.0.1:7880 or HARNESS_SERVE_LISTEN env)")
 
 	flag.Parse()
 
@@ -426,6 +426,17 @@ func runServeMode(listenAddr string) {
 	}
 	serveLog.Info("harness.serve.boot", "pid", os.Getpid(), "version", Version, "data_dir", dataDir)
 
+	// HARNESSBE-001: take the bearer token out of the environment before
+	// anything can spawn a child (MCP stdio servers start during core boot,
+	// tools inherit os.Environ()), and make this process non-dumpable so its
+	// same-uid tool subprocesses cannot read the token from /proc. Both
+	// served entry points must agree.
+	token := serve.TakeTokenFromEnv()
+	if herr := serve.HardenProcess(); herr != nil {
+		serveLog.Error("harness.serve: cannot make the process non-dumpable; refusing to serve", "err", herr)
+		os.Exit(1)
+	}
+
 	// Spec 091 FR-004: served mode inverts the host-mode allow-all MCP
 	// default. The whitelist (KENAZ_MCP_ALLOWLIST) is parsed and applied
 	// BEFORE core boot so no recipe load can precede it; absent/empty/
@@ -551,7 +562,6 @@ func runServeMode(listenAddr string) {
 	// host was already signed in at boot and never retried.
 	fleetEnroll := servedfleet.Start(ctx, api, authCfg, authSession, serveLog)
 
-	token := os.Getenv(serve.EnvToken)
 	addr := listenAddr
 	if addr == "" {
 		addr = os.Getenv(serve.EnvListenAddr)

@@ -23,8 +23,9 @@
 //
 // The --serve flag is accepted-and-ignored for CLI compatibility with the
 // root binary's --serve flag. The --listen flag (or HARNESS_SERVE_LISTEN env
-// var) controls the bind address. Token auth is enabled when
-// HARNESS_SERVE_TOKEN is set.
+// var) controls the bind address. Token auth is always on: the token is
+// HARNESS_SERVE_TOKEN, or a per-process one minted at start (core/serve
+// guard.go says who may receive it).
 //
 // This binary has zero dependency on github.com/wailsapp/wails — it does NOT
 // import or link against webkit2gtk, so it runs on headless aarch64-linux
@@ -98,7 +99,7 @@ func main() {
 	// binary's --serve flag. This binary is ALWAYS in serve mode.
 	_ = flag.Bool("serve", false, "accepted for arg compatibility; always true in this binary")
 	listenAddr := flag.String("listen", "",
-		"address to listen on (default 0.0.0.0:7880 or HARNESS_SERVE_LISTEN env)")
+		"address to listen on (default 127.0.0.1:7880 or HARNESS_SERVE_LISTEN env)")
 	flag.Parse()
 
 	// UNIT-8: an unrecognised non-flag argument is now a hard error instead
@@ -129,6 +130,17 @@ func main() {
 		logging.Configure(logDir)
 	}
 	log.Info("harness-served.boot", "pid", os.Getpid(), "version", Version, "data_dir", dataDir)
+
+	// HARNESSBE-001: take the bearer token out of the environment before
+	// anything can spawn a child (MCP stdio servers start during core boot,
+	// tools inherit os.Environ()), and make this process non-dumpable so its
+	// same-uid tool subprocesses cannot read the token from /proc. Both
+	// served entry points must agree.
+	token := serve.TakeTokenFromEnv()
+	if herr := serve.HardenProcess(); herr != nil {
+		log.Error("harness-served: cannot make the process non-dumpable; refusing to serve", "err", herr)
+		os.Exit(1)
+	}
 
 	// Spec 091 FR-004: served mode inverts the host-mode allow-all MCP
 	// default. The whitelist (KENAZ_MCP_ALLOWLIST) is parsed and applied
@@ -275,7 +287,6 @@ func main() {
 	// host was already signed in at boot and never retried.
 	fleetEnroll := servedfleet.Start(ctx, api, authCfg, authSession, log)
 
-	token := os.Getenv(serve.EnvToken)
 	addr := *listenAddr
 	if addr == "" {
 		addr = os.Getenv(serve.EnvListenAddr)
