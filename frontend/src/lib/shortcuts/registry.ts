@@ -2,13 +2,15 @@
  * shortcuts/registry — single source of truth for every keyboard shortcut
  * in the harness (keyboard-shortcuts-settings-01KQ8TDR plan §2.1).
  *
- * Pure data + small helpers; no Vue imports. Components and composables
- * READ from this file; they never hard-code binding strings.
+ * Pure data + small helpers; no Vue component imports. Components and
+ * composables READ from this file; they never hard-code binding strings.
  *
  * Binding format: `Modifier+Modifier+Key` with modifiers in fixed order
  * Cmd|Ctrl|Alt|Shift. Registry stores canonical form using `Cmd`
  * (translated to `Ctrl` on Win/Linux at evaluation/display time).
  */
+
+import { isServedMode } from '@/lib/useServedMode';
 
 export type ShortcutCategory = 'Chat' | 'Navigation' | 'Editing' | 'Selection';
 export type ShortcutScope = 'global' | 'chat' | 'modal' | 'sidebar';
@@ -24,6 +26,14 @@ export interface ShortcutDef {
   scope: ShortcutScope;
   /** Canonical default binding using `Cmd` for the primary modifier. */
   defaultBinding: string;
+  /**
+   * Default used instead of `defaultBinding` in served mode (the harness
+   * running in a browser or in the Kenaz workbench window). Set only where
+   * the desktop default cannot reach the page there: inside Kenaz the host
+   * menu owns ⌘, ("Kenaz Settings…") and takes the key before the page
+   * sees it, and in a browser ⌘, opens the browser's own settings.
+   */
+  servedDefaultBinding?: string;
   /**
    * True for keys the platform or the composer handles directly (Enter,
    * Shift+Enter, Escape). They are listed so the cheat sheet is complete,
@@ -130,6 +140,9 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
     category: 'Navigation',
     scope: 'global',
     defaultBinding: 'Cmd+,',
+    // ⌘, never reaches the page in served mode (see servedDefaultBinding).
+    // ⌘⇧S is free in the harness, in Kenaz's menus and in browsers.
+    servedDefaultBinding: 'Cmd+Shift+S',
   },
   {
     id: 'nav.open-tools',
@@ -168,6 +181,16 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
   },
 ];
 
+/**
+ * defaultBindingFor — the default binding of `def` in the current mode:
+ * `servedDefaultBinding` when the harness is served and the entry has one,
+ * else `defaultBinding`. `served` defaults to the detected mode.
+ */
+export function defaultBindingFor(def: ShortcutDef, served: boolean = isServedMode()): string {
+  if (served && def.servedDefaultBinding) return def.servedDefaultBinding;
+  return def.defaultBinding;
+}
+
 /** Index by id for O(1) lookup. */
 const BY_ID = new Map<string, ShortcutDef>(SHORTCUTS.map((s) => [s.id, s]));
 
@@ -181,7 +204,7 @@ export function getShortcut(id: string): ShortcutDef | undefined {
  *
  * If `overrides` contains a non-empty entry for `id`, that wins, except
  * for a `fixed` entry, which always reports its default. Otherwise falls
- * back to the registry default. Returns `undefined`
+ * back to the registry default for the current mode (defaultBindingFor). Returns `undefined`
  * only when `id` is unknown.
  */
 export function resolveBinding(
@@ -195,7 +218,7 @@ export function resolveBinding(
   if (def.fixed) return def.defaultBinding;
   const override = overrides[id];
   if (override && override.trim() !== '') return override;
-  return def.defaultBinding;
+  return defaultBindingFor(def);
 }
 
 /**

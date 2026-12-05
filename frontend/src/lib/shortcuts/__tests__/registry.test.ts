@@ -5,6 +5,7 @@ import {
   resolveBinding,
   groupByCategory,
   getShortcut,
+  defaultBindingFor,
 } from '../registry';
 
 describe('shortcuts/registry', () => {
@@ -108,5 +109,21 @@ describe('shortcuts/registry', () => {
   it('help.cheat-sheet uses ?', () => {
     const s = SHORTCUTS.find((x) => x.id === 'help.cheat-sheet');
     expect(s?.defaultBinding).toBe('?');
+  });
+});
+
+describe('nav.open-settings per mode', () => {
+  it('keeps ⌘, on the desktop build and uses ⌘⇧S when served', () => {
+    const def = getShortcut('nav.open-settings');
+    expect(def).toBeDefined();
+    // test-setup.ts stubs the Wails bridge, so this is desktop mode.
+    expect(resolveBinding('nav.open-settings', {})).toBe('Cmd+,');
+    expect(defaultBindingFor(def!, false)).toBe('Cmd+,');
+    expect(defaultBindingFor(def!, true)).toBe('Cmd+Shift+S');
+  });
+
+  it('entries without a served default keep their default when served', () => {
+    const def = getShortcut('nav.new-session');
+    expect(defaultBindingFor(def!, true)).toBe(def!.defaultBinding);
   });
 });
