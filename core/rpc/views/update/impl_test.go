@@ -167,7 +167,7 @@ func TestStartCheck_PopulatesInMemoryMirror(t *testing.T) {
 			Available:        true,
 			DownloadURL:      "https://example/kenaz-0.4.1.tar.gz",
 			Sha256:           "abc",
-			Notes:            "https://docs.kameas.ai/release/0.4.1",
+			Notes:            "https://kenaz.kameas.ai/docs/release/0.4.1",
 		},
 	}
 	m := New(Config{Service: svc, CurrentVersion: "v0.4.0"})

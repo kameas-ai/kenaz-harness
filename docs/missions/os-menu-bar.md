@@ -60,7 +60,7 @@ View
 
 Help
   Keyboard Shortcuts         → menu:cheat-sheet:toggle
-  Documentation…             → https://docs.kameas.ai
+  Documentation…             → https://kenaz.kameas.ai/docs/
   Report Issue…              → https://github.com/kameas-ai/kenaz-harness/issues/new
   ───────────────
   Check for Updates…         → update.StartCheck (label changes on state)
@@ -172,7 +172,7 @@ The UserMenu status pill (avatar + env badge + sign-in/out) is not part of
 - [ ] ⌘F fires exactly once (no double-fire with in-app keydown handler)
 - [ ] View → Theme → Dark switches theme; checkmark moves to Dark within 100 ms
 - [ ] Help → Check for Updates triggers an update check
-- [ ] Help → Documentation opens https://docs.kameas.ai in browser
+- [ ] Help → Documentation opens https://kenaz.kameas.ai/docs/ in browser
 - [ ] File → Open Recent lists recent sessions (or "No recent sessions")
 - [ ] Clicking a recent session navigates there
 - [ ] No "Account" / "Sign In" / "Sign Out" items anywhere in the menu bar
