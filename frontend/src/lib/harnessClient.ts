@@ -5865,6 +5865,16 @@ export function createServedHarnessClient(opts?: {
       list: () => transport.call<Project[]>('Projects_List'),
     },
 
+    // Message search is served (HARNESSUI-011): it reads the same session
+    // messages Sessions_ListMessages already serves. Unified search also
+    // reaches memory and audit, which the workbench does not expose, so it
+    // stays unported and rejects with ServedUnsupportedError.
+    search: {
+      ...base.search,
+      sessions: (query: string, filters?: SearchFilters) =>
+        transport.call<SearchHit[]>('Search_Sessions', { query, filters: filters ?? {} }),
+    },
+
     // The whole Documents flow — list, open, edit with conflict detection,
     // preview, build a local site into the workspace — completes inside a
     // workbench, so every method is wired (contracts/documents-rpc.md §5).

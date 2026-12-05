@@ -70,6 +70,7 @@ import (
 	elicitview "github.com/kameas-ai/kenaz-harness/core/rpc/views/elicit"
 	llmview "github.com/kameas-ai/kenaz-harness/core/rpc/views/llm"
 	permissionsview "github.com/kameas-ai/kenaz-harness/core/rpc/views/permissions"
+	searchview "github.com/kameas-ai/kenaz-harness/core/rpc/views/search"
 	sessionsview "github.com/kameas-ai/kenaz-harness/core/rpc/views/sessions"
 	"github.com/kameas-ai/kenaz-harness/core/rpc/views/settings"
 	"github.com/kameas-ai/kenaz-harness/core/serve/authbroker"
@@ -627,6 +628,23 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 
 	case "Sessions_List":
 		return s.api.Sessions().List(ctx)
+
+	// Search_Sessions is read-only full-text search over session
+	// messages — the same messages Sessions_List / Sessions_ListMessages
+	// already serve — so a workbench user's Cmd+F stops answering
+	// "No results" to every query (HARNESSUI-011). Search_Unified is NOT
+	// served: it also reaches memory and audit, which this surface does
+	// not expose.
+	case "Search_Sessions":
+		var p struct {
+			Query   string                   `json:"query"`
+			Filters searchview.SearchFilters `json:"filters"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, errors.New("Search_Sessions: bad params: " + err.Error())
+		}
+		p.Filters.Corpora = nil
+		return s.api.Search().Search(ctx, p.Query, p.Filters)
 
 	case "Sessions_Get":
 		var p struct {

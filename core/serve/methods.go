@@ -68,6 +68,7 @@ var (
 		"Permissions_ListPending",
 		"Permissions_Resolve",
 		"Projects_List",
+		"Search_Sessions",
 		"Serve_ListMethods",
 		"Sessions_AppendMessage",
 		"Sessions_Create",
