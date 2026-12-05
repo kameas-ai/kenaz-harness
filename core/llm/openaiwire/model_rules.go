@@ -1,6 +1,11 @@
 package openaiwire
 
-import "strings"
+import (
+	"strings"
+	"sync"
+
+	"github.com/kameas-ai/kenaz-harness/core/logging"
+)
 
 // toolsNeedNoReasoning lists model-id prefixes whose Chat Completions
 // endpoint accepts function calling only with reasoning_effort "none".
@@ -9,7 +14,27 @@ import "strings"
 // `reasoning_effort` set to `none`." — developers.openai.com/api/docs/
 // models/gpt-6-luna (read 2026-12-05). The same page gives `medium` as
 // the default effort, so leaving the field unset is not enough.
+//
+// frontend/src/lib/reasoningRules.ts mirrors this list so the reasoning
+// chip can say that the setting has no effect in chat;
+// TestToolsNeedNoReasoning_FrontendMirror keeps the two in step.
 var toolsNeedNoReasoning = []string{"gpt-6-luna"}
+
+// ToolsForceNoReasoning reports whether model is one whose Chat
+// Completions endpoint runs tools only with reasoning_effort "none", so
+// ApplyOpenAIChatCompletionsRules overrides any effort on a request that
+// carries tools.
+func ToolsForceNoReasoning(model string) bool {
+	return hasPrefixFold(model, toolsNeedNoReasoning)
+}
+
+// effortOverrideLogged holds the models for which the debug line about an
+// overridden effort has been written, so it appears once per process per
+// model, not on every turn.
+var effortOverrideLogged sync.Map
+
+// rulesLogger is the logger for that line; tests swap it.
+var rulesLogger = logging.L
 
 // ApplyOpenAIChatCompletionsRules adjusts a body built by
 // BuildRequestBody for the rules OpenAI's own Chat Completions endpoint
@@ -35,7 +60,7 @@ var toolsNeedNoReasoning = []string{"gpt-6-luna"}
 //   - temperature is dropped while reasoning is on (effort other than
 //     "none"): the model accepts only the default temperature then.
 func ApplyOpenAIChatCompletionsRules(out map[string]any, model string) {
-	if !hasPrefixFold(model, toolsNeedNoReasoning) {
+	if !ToolsForceNoReasoning(model) {
 		return
 	}
 	if v, ok := out["max_tokens"]; ok {
@@ -46,6 +71,14 @@ func ApplyOpenAIChatCompletionsRules(out map[string]any, model string) {
 	}
 	switch {
 	case hasTools(out):
+		if eff, _ := out["reasoning_effort"].(string); eff != "" && eff != "none" {
+			if _, seen := effortOverrideLogged.LoadOrStore(strings.ToLower(model), true); !seen {
+				rulesLogger().Debug("llm.openai.reasoning_off_with_tools",
+					"model", model,
+					"requested_effort", eff,
+					"reason", "chat completions runs tools on this model only with reasoning_effort none")
+			}
+		}
 		out["reasoning_effort"] = "none"
 	default:
 		if _, set := out["reasoning_effort"]; !set {
