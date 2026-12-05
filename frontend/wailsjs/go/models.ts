@@ -9829,6 +9829,26 @@ export namespace toolexposure {
 
 export namespace toolloop {
 	
+	export class ConfirmArg {
+	    name: string;
+	    kind: string;
+	    value: string;
+	    truncated?: boolean;
+	    redacted?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfirmArg(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.value = source["value"];
+	        this.truncated = source["truncated"];
+	        this.redacted = source["redacted"];
+	    }
+	}
 	export class ConfirmRequest {
 	    session_id: string;
 	    call_id: string;
@@ -9836,6 +9856,7 @@ export namespace toolloop {
 	    server: string;
 	    tool: string;
 	    args_summary: string;
+	    args?: ConfirmArg[];
 	    reason?: string;
 	    has_risk_rating?: boolean;
 	    risk_score?: number;
@@ -9855,6 +9876,7 @@ export namespace toolloop {
 	        this.server = source["server"];
 	        this.tool = source["tool"];
 	        this.args_summary = source["args_summary"];
+	        this.args = this.convertValues(source["args"], ConfirmArg);
 	        this.reason = source["reason"];
 	        this.has_risk_rating = source["has_risk_rating"];
 	        this.risk_score = source["risk_score"];
@@ -9862,6 +9884,24 @@ export namespace toolloop {
 	        this.risk_threshold = source["risk_threshold"];
 	        this.risk_rationale = source["risk_rationale"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class permRule {
 	    server: string;
