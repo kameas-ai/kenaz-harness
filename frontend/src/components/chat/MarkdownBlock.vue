@@ -56,6 +56,7 @@ import { sanitize, sanitizeKatexOutput } from '@/lib/markdown/sanitize';
 import { openSafeLink, openInNewWindow } from '@/lib/markdown/links';
 import { HarnessClientKey } from '@/lib/harnessClientContext';
 import type { HarnessClient } from '@/lib/harnessClient';
+import { servedUnavailable } from '@/lib/servedCapabilities';
 
 const props = defineProps<{
   /** Raw markdown source string. */
@@ -326,6 +327,8 @@ const html = computed(() => {
 
 const rootRef = useTemplateRef<HTMLElement>('root');
 
+const saveArtifactAvailable = servedUnavailable('session.saveArtifact') === null;
+
 /** Insert / update header bars above each .code-block-wrap. */
 function mountHeaders() {
   const root = rootRef.value;
@@ -367,8 +370,10 @@ function mountHeaders() {
     copyBtn.textContent = 'copy';
     btnGroup.appendChild(copyBtn);
 
-    // Save button (only when session context and client are present)
-    if (props.sessionId && props.messageId && client) {
+    // Save button (only when session context and client are present, and
+    // not in the workbench build: Sessions_SaveAsArtifact is not served,
+    // so the button would fail there, silently — HARNESSUI-010).
+    if (props.sessionId && props.messageId && client && saveArtifactAvailable) {
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'code-header-btn';

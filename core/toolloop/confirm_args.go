@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"sort"
+	"strconv"
 	"sync"
 	"unicode/utf8"
 
@@ -36,10 +37,12 @@ type ConfirmArg struct {
 	Kind string `json:"kind"`
 	// Value is the redacted value: the string itself for a string, the
 	// JSON encoding (indented) for anything else. Capped at
-	// MaxConfirmArgValueBytes.
+	// MaxConfirmArgValueBytes by keeping its start and its end and
+	// dropping the middle (see headAndTail).
 	Value string `json:"value"`
-	// Truncated is true when Value was cut at the cap. The dialog says
-	// so rather than presenting a partial value as the whole.
+	// Truncated is true when the middle of Value was cut out to fit the
+	// cap. The dialog says so rather than presenting a partial value as
+	// the whole.
 	Truncated bool `json:"truncated,omitempty"`
 	// Redacted is true when the redaction rule replaced any part of
 	// this argument.
@@ -165,12 +168,32 @@ func displayOne(p *redact.Pipeline, name string, v any) (ConfirmArg, bool) {
 		arg.Value = string(b)
 	}
 	if len(arg.Value) > MaxConfirmArgValueBytes {
-		cut := MaxConfirmArgValueBytes
-		for cut > 0 && !utf8.RuneStart(arg.Value[cut]) {
-			cut--
-		}
-		arg.Value = arg.Value[:cut]
+		arg.Value = headAndTail(arg.Value)
 		arg.Truncated = true
 	}
 	return arg, true
+}
+
+// confirmArgTailBytes is how much of the END of an over-cap value the
+// dialog keeps. The dangerous part of a long argument is as likely to be
+// at the end as at the start (`<64 KiB of padding> && rm -rf ~`, a
+// payload appended to a long file body), so a capped value keeps both
+// ends and drops the middle, never just the head (HARNESSUI-004).
+const confirmArgTailBytes = 16 << 10
+
+// headAndTail cuts v (longer than MaxConfirmArgValueBytes) to its first
+// and last bytes, on rune boundaries, with a marker naming how much of
+// the middle was left out. The result is at most MaxConfirmArgValueBytes.
+func headAndTail(v string) string {
+	tailStart := len(v) - confirmArgTailBytes
+	for tailStart < len(v) && !utf8.RuneStart(v[tailStart]) {
+		tailStart++
+	}
+	// Reserve room for the marker (its digits are bounded by len(v)).
+	headEnd := MaxConfirmArgValueBytes - (len(v) - tailStart) - 64
+	for headEnd > 0 && !utf8.RuneStart(v[headEnd]) {
+		headEnd--
+	}
+	omitted := tailStart - headEnd
+	return v[:headEnd] + "\n\n… [" + strconv.Itoa(omitted) + " bytes omitted from the middle] …\n\n" + v[tailStart:]
 }

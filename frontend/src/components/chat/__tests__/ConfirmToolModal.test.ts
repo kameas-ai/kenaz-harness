@@ -344,16 +344,19 @@ describe('ConfirmToolModal', () => {
     w.unmount();
   });
 
-  it('previews a long value and expands to the full value on request', async () => {
+  it('previews a long value by its start and end, and expands to the full value', async () => {
     const { w } = mountModal();
     await flushPromises();
-    const long = 'x'.repeat(1000) + 'TAIL';
+    // The dangerous part of a long command is often at the end.
+    const long = 'echo ' + 'x'.repeat(1000) + 'MIDDLE' + 'y'.repeat(1000) + ' && rm -rf ~';
     emit(row({ call_id: 'c1', args: [{ name: 'body', kind: 'string', value: long }] }));
     await flushPromises();
 
     const value = () => q('confirm-tool-arg-value-c1-body')!.textContent!;
-    expect(value()).not.toContain('TAIL');
-    expect(value().endsWith('…')).toBe(true);
+    expect(value().startsWith('echo ')).toBe(true);
+    expect(value().endsWith('&& rm -rf ~')).toBe(true);
+    expect(value()).not.toContain('MIDDLE');
+    expect(value()).toContain(' … ');
     const expand = q('confirm-tool-arg-expand-c1-body')!;
     expect(expand.getAttribute('aria-expanded')).toBe('false');
     expand.click();
@@ -374,7 +377,7 @@ describe('ConfirmToolModal', () => {
     await flushPromises();
     const arg = q('confirm-tool-arg-c1-token')!.textContent!;
     expect(arg).toContain('secrets hidden');
-    expect(arg).toContain('only the first 64 KB is shown');
+    expect(arg).toContain('the start and the end are shown');
     w.unmount();
   });
 

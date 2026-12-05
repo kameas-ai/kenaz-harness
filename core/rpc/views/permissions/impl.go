@@ -1,7 +1,6 @@
 package permissions
 
 import (
-	"time"
 	"context"
 	"errors"
 	"log/slog"
@@ -9,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kameas-ai/kenaz-harness/core/policy/cedar"
 )

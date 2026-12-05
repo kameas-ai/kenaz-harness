@@ -59,8 +59,9 @@
  * informed approval (MCP 2025-06-18 Tools › Security Considerations:
  * clients SHOULD show tool inputs before calling the server; OWASP
  * LLM06:2025 human-in-the-loop). The server has already redacted them
- * with the event-log rule and capped each at 64 KiB; here a long value
- * shows a short preview with a control to expand the whole of it.
+ * with the event-log rule and capped each at 64 KiB (start and end kept,
+ * middle dropped); here a long value shows its start and end with a
+ * control to expand the whole of it.
  * `args_summary` is the fallback when a row has no `args`.
  *
  * "Approve all" approves exactly the rows on screen, once each, by
@@ -194,12 +195,22 @@ function needsExpand(arg: ToolConfirmArg): boolean {
   return arg.value.length > PREVIEW_CHARS || arg.value.split('\n').length > PREVIEW_LINES;
 }
 
+/**
+ * The collapsed view keeps the START and the END of a long value: the
+ * part that matters (`… && rm -rf ~`, a recipient appended last) can sit
+ * at either end, and a head-only preview would hide it behind a control
+ * the user may never press.
+ */
 function previewOf(arg: ToolConfirmArg): string {
-  let v = arg.value;
+  if (!needsExpand(arg)) return arg.value;
+  const v = arg.value;
+  const half = PREVIEW_LINES / 2;
   const lines = v.split('\n');
-  if (lines.length > PREVIEW_LINES) v = lines.slice(0, PREVIEW_LINES).join('\n');
-  if (v.length > PREVIEW_CHARS) v = v.slice(0, PREVIEW_CHARS);
-  return v === arg.value ? v : `${v}…`;
+  let head = lines.length > PREVIEW_LINES ? lines.slice(0, half).join('\n') : v;
+  let tail = lines.length > PREVIEW_LINES ? lines.slice(-half).join('\n') : v;
+  if (head.length > PREVIEW_CHARS / 2) head = head.slice(0, PREVIEW_CHARS / 2);
+  if (tail.length > PREVIEW_CHARS / 2) tail = tail.slice(-PREVIEW_CHARS / 2);
+  return `${head} … ${tail}`;
 }
 
 /** Expanded values, keyed by `${call_id}:${name}`. */
@@ -631,7 +642,7 @@ defineExpose({
                     <span
                       v-if="arg.truncated"
                       class="font-ui text-eyebrow text-signal-warn"
-                    >Longer than 64 KB; only the first 64 KB is shown.</span>
+                    >Longer than 64 KB: the start and the end are shown, the middle is left out.</span>
                   </div>
                 </div>
               </dl>
