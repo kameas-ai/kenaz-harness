@@ -25,6 +25,7 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/bundle/channels"
 	httpchannel "github.com/kameas-ai/kenaz-harness/core/bundle/channels/http"
 	"github.com/kameas-ai/kenaz-harness/core/bundle/channels/localpath"
+	"github.com/kameas-ai/kenaz-harness/core/bundle/integrity"
 	"github.com/kameas-ai/kenaz-harness/core/secrets"
 )
 
@@ -74,6 +75,13 @@ artifacts:
 		WithCAS(CASFromCache(realCAS)),
 		WithChannelRegistry(reg),
 		WithSecretsResolver(secrets.NoopResolver{}),
+		// This test is about the fetch leg, and its fixture is unsigned.
+		// Since HARNESSBE-011 the default ("optional") requires a
+		// signature for every channel but local_path, so the test names
+		// the operator's explicit opt-out ("forbidden": no signature
+		// checking) instead. TestInstall_HTTPMirror_UnsignedRefusedByDefault
+		// covers the default.
+		WithSigningPolicyFunc(func() integrity.SigningPolicy { return integrity.SigningForbidden }),
 	)
 
 	got, err := api.Install(context.Background(), InstallRequest{Kind: httpchannel.Kind, URL: srv.URL})
@@ -99,5 +107,60 @@ artifacts:
 	}
 	if len(got2.Artifacts) != 1 || got2.Artifacts[0].ContentHash != digest {
 		t.Fatalf("Get = %+v, want 1 artifact with digest %s", got2.Artifacts, digest)
+	}
+}
+
+// HARNESSBE-011: under the default policy an unsigned bundle from a mirror
+// is refused before any artifact is fetched or any lockfile row written.
+// Before the fix "optional" installed it.
+func TestInstall_HTTPMirror_UnsignedRefusedByDefault(t *testing.T) {
+	var artifactFetched bool
+	mux := http.NewServeMux()
+	mux.HandleFunc("/kenaz.yaml", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("schema_version: 1\nname: remote-bundle\nversion: 1.0.0\nlicense: MIT\nartifacts:\n  - name: p\n    kind: policy\n    path: p.toml\n    content_hash: \"" + sha256Hex([]byte("x")) + "\"\n"))
+	})
+	mux.HandleFunc("/p.toml", func(w http.ResponseWriter, r *http.Request) {
+		artifactFetched = true
+		_, _ = w.Write([]byte("x"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	reg := channels.NewRegistry()
+	if err := reg.Register(httpchannel.Kind, httpchannel.Factory); err != nil {
+		t.Fatal(err)
+	}
+	rw := &memReadWriter{}
+	realCAS, err := cache.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := NewAPI(WithReader(rw), WithWriter(rw), WithCAS(CASFromCache(realCAS)),
+		WithChannelRegistry(reg), WithSecretsResolver(secrets.NoopResolver{}))
+
+	_, err = api.Install(context.Background(), InstallRequest{Kind: httpchannel.Kind, URL: srv.URL})
+	if err == nil || !strings.Contains(err.Error(), "no signatures") {
+		t.Fatalf("Install = %v, want a refusal for the unsigned remote bundle", err)
+	}
+	if artifactFetched {
+		t.Fatal("an artifact was fetched before the signature check refused the bundle")
+	}
+}
+
+func TestEffectiveSigningPolicy(t *testing.T) {
+	for _, c := range []struct {
+		in   integrity.SigningPolicy
+		kind string
+		want integrity.SigningPolicy
+	}{
+		{integrity.SigningOptional, "local_path", integrity.SigningOptional},
+		{integrity.SigningOptional, "http_mirror", integrity.SigningRequired},
+		{integrity.SigningOptional, "git", integrity.SigningRequired},
+		{integrity.SigningRequired, "local_path", integrity.SigningRequired},
+		{integrity.SigningForbidden, "http_mirror", integrity.SigningForbidden},
+	} {
+		if got := effectiveSigningPolicy(c.in, c.kind); got != c.want {
+			t.Errorf("effectiveSigningPolicy(%v, %q) = %v, want %v", c.in, c.kind, got, c.want)
+		}
 	}
 }
