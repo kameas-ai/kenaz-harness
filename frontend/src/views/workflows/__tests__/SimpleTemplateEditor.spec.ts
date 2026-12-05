@@ -175,6 +175,23 @@ describe('SimpleTemplateEditor', () => {
     expect(err.text()).toContain('name is required');
   });
 
+  // HARNESSUI-027: the URL is not pre-filled, and an http template cannot
+  // be saved without one.
+  it('starts with an empty URL and refuses to save the http template without one', async () => {
+    const save = vi.fn();
+    const client = createFakeWorkflowsClient({ save });
+    const wrapper = mount(SimpleTemplateEditor, { props: { client } });
+    await wrapper.find<HTMLSelectElement>('[data-testid="template-picker"]').setValue('http_save');
+    await wrapper.find<HTMLInputElement>('[data-testid="template-name"]').setValue('Poll');
+    const urlInput = wrapper.find<HTMLInputElement>('[data-testid="template-url"]');
+    expect(urlInput.element.value).toBe('');
+    expect(urlInput.attributes('placeholder')).toBeTruthy();
+    await wrapper.find('[data-testid="template-save"]').trigger('click');
+    await flushPromises();
+    expect(save).not.toHaveBeenCalled();
+    expect(wrapper.find('[data-testid="template-editor-error"]').text()).toContain('URL');
+  });
+
   describe('assembleYaml matches the Go-validated fixtures byte-for-byte', () => {
     // Canonical input set: only "name" set, everything else left at its
     // default. Matches core/workflows/testdata/starter_templates/*.yaml
@@ -189,6 +206,13 @@ describe('SimpleTemplateEditor', () => {
       await wrapper
         .find<HTMLInputElement>('[data-testid="template-name"]')
         .setValue('Test Workflow');
+      // The URL field starts empty (HARNESSUI-027), so the fixture's URL
+      // is typed in, as a user must.
+      if (templateId === 'http_save') {
+        await wrapper
+          .find<HTMLInputElement>('[data-testid="template-url"]')
+          .setValue('https://example.com/');
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       return (wrapper.vm as any).assembleYaml() as string;
     }
