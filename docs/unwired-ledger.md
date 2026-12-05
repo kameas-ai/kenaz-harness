@@ -363,7 +363,28 @@ increments it; the memory store mirrors it; `session.Manager` exposes it and
 both list paths return it. Test on real sqlite AND from the newest
 `testdata/upgrade/` snapshot (blind spots 2 and 3): archive, sweep, assert
 `SweptCount` equals the deleted rows and the marker renders.
-**Owner:** unclaimed. Proposed: the repo owner, to assign.
+**Owner:** Nick Wisner (repo owner), named by the PR #527 review on
+2026-12-05 because nobody had claimed it; hand it on when a mission takes
+the exit change.
+
+### 2026-12-05 (sweep wave 2, HARNESSUI-012) · five advertised shortcuts removed — dispositions
+
+Each was listed in the cheat sheet and rebindable in Settings with no
+handler. Removed from `frontend/src/lib/shortcuts/registry.ts`; the
+`registryWired.spec.ts` gate now fails on any rebindable entry without a
+handler.
+
+- `selection.select-all-msg` (Cmd+A): **live substitute**, the platform's
+  select-all.
+- `chat.regenerate` (Cmd+R): **no producer and no product intent** today;
+  there is no regenerate action to bind to.
+- `nav.prev-session` / `nav.next-session` / `nav.toggle-sidebar`
+  (Cmd+[ / Cmd+] / Cmd+\\): **escalated, not settled.** The intent is real
+  (keyboard navigation of the left rail) but no handler or rail API exists;
+  the lie (an advertised key that does nothing) is ended here. Re-adding
+  them is the job of a left-rail keyboard mission, with the handler in the
+  same change. Owner: Nick Wisner (repo owner), to decide whether that
+  mission is wanted.
 
 ### 2026-10-16 (provider-credentials-client-01PCCLI01 WP04) · Fleet credential groundwork with no producer yet — dated
 
