@@ -390,9 +390,16 @@ watch(
 );
 
 const switcherOpen = ref(false);
+const switcherTrigger = ref<HTMLButtonElement | null>(null);
 function toggleSwitcher() {
   switcherOpen.value = !switcherOpen.value;
   if (switcherOpen.value) toolsMenuOpen.value = false;
+}
+/** Escape closes the model list and puts focus back on its button. */
+function closeSwitcher() {
+  if (!switcherOpen.value) return;
+  switcherOpen.value = false;
+  switcherTrigger.value?.focus();
 }
 
 // Composer Tools menu (tool-context-budget-01TCBUD01 WP06, FR-K2). Opened
@@ -2588,11 +2595,18 @@ async function onShared() {
           class="relative flex items-center justify-between gap-3 border-t border-border-muted bg-surface-0 px-4 py-1.5 font-ui text-caption text-ink-dim"
           data-testid="session-status-bar"
         >
+          <!-- A disclosure, not an ARIA menu: the list holds plain buttons
+               and no menu keyboard model (HARNESSUI-028, WAI-ARIA APG
+               disclosure pattern; WCAG 2.2 SC 4.1.2). -->
           <button
+            ref="switcherTrigger"
             type="button"
             class="flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 hover:bg-surface-2 hover:text-ink"
             :data-testid="'session-model-switcher'"
+            :aria-expanded="switcherOpen"
+            aria-controls="session-model-switcher-list"
             @click="toggleSwitcher"
+            @keydown.esc="closeSwitcher"
           >
             <span class="uppercase tracking-eyebrow text-ink-subtle">
               model
@@ -2610,8 +2624,12 @@ async function onShared() {
           </button>
           <div
             v-if="switcherOpen"
+            id="session-model-switcher-list"
             class="absolute z-30 bottom-full mb-1 left-3 max-h-72 w-80 overflow-y-auto rounded-sm border border-border-muted bg-surface-1 shadow-lg"
-            role="menu"
+            role="group"
+            aria-label="Choose a model"
+            data-testid="session-model-switcher-list"
+            @keydown.esc="closeSwitcher"
           >
             <div
               class="px-3 py-1.5 text-eyebrow uppercase tracking-eyebrow text-ink-subtle border-b border-border-muted"
@@ -2631,6 +2649,7 @@ async function onShared() {
                   ? 'text-accent'
                   : 'text-ink'
               "
+              :aria-current="c.providerId === activeProviderId && c.modelId === activeModelId ? 'true' : undefined"
               @click="pickModel(c.providerId, c.modelId)"
             >
               <div class="font-mono text-xs">{{ c.modelId }}</div>
@@ -2644,10 +2663,18 @@ async function onShared() {
             >
               Other families (cross-family blocked)
             </div>
+            <p
+              v-if="otherFamilyChoices.length > 0"
+              class="px-3 pb-1 text-eyebrow text-ink-dim"
+              data-testid="session-model-switcher-blocked-reason"
+            >
+              Switching family mid-conversation would change tokenisers. Start a new session to use one of these.
+            </p>
             <div
               v-for="c in otherFamilyChoices"
               :key="`disabled-${c.providerId}::${c.modelId}`"
               class="block w-full px-3 py-1.5 text-left text-sm font-ui text-ink-dim opacity-60 cursor-not-allowed"
+              aria-disabled="true"
               :title="
                 `Different family (${c.family}) — would swap tokenisers ` +
                 `mid-conversation. Start a new session to use this model.`
