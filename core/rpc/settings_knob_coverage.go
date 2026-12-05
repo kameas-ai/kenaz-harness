@@ -861,6 +861,13 @@ func init() {
 			"per spec §1.13 from trust-surfaces-that-fire-01PMZ202).",
 	)
 	knobcoverage.Register[settings.Settings](
+		"MarkdownExtensions",
+		"frontend-consumed renderer dial (HARNESSUI-NEW-1): App.vue and "+
+			"SettingsView.vue load it into markdownExtensionsRef, which "+
+			"components/rendering/MarkdownBlock.vue injects to decide whether "+
+			"math and diagram blocks render. Go stores and validates it only.",
+	)
+	knobcoverage.Register[settings.Settings](
 		"KeyboardShortcuts",
 		"controls-and-readouts-that-tell-the-truth-01PMZ808 WP09/UNIT-5: "+
 			"Shell.vue's shortcutOverrides, consumed by onGlobalKeydown "+

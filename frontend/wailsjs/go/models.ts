@@ -8904,6 +8904,7 @@ export namespace settings {
 	    branchAdvisorDefaultModel?: ProviderProfileRef;
 	    keyboardShortcuts?: Record<string, string>;
 	    keyboardShortcutsPreset?: string;
+	    markdownExtensions?: string;
 	    fsRequestAccessDisabled?: boolean;
 	    searchDisabled?: boolean;
 	    autonomy?: number[];
@@ -9016,6 +9017,7 @@ export namespace settings {
 	        this.branchAdvisorDefaultModel = this.convertValues(source["branchAdvisorDefaultModel"], ProviderProfileRef);
 	        this.keyboardShortcuts = source["keyboardShortcuts"];
 	        this.keyboardShortcutsPreset = source["keyboardShortcutsPreset"];
+	        this.markdownExtensions = source["markdownExtensions"];
 	        this.fsRequestAccessDisabled = source["fsRequestAccessDisabled"];
 	        this.searchDisabled = source["searchDisabled"];
 	        this.autonomy = source["autonomy"];
