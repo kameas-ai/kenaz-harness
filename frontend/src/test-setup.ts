@@ -42,6 +42,108 @@
   }
 }
 
+// ── happy-dom: NodeIterator that survives removal of its reference node ──────
+// Per DOM §6.1 (NodeIterator pre-removing steps), when the node an iterator
+// last returned is removed, the iterator moves its reference so the next
+// nextNode() continues with whatever now follows. Browsers and jsdom do this.
+// happy-dom 20.x does not: after DOMPurify removes one disallowed node, the
+// iterator stops, so every later sibling goes unsanitised under test —
+// `<script>1</script><i onclick=x>z</i><script>2</script>` came back with the
+// handler and the second script intact. That made sanitizer tests pass for
+// the wrong reason (HARNESSUI-001). The product is unaffected; real webviews
+// are spec-compliant.
+//
+// The shim replaces Document.prototype.createNodeIterator with a small
+// tree-order iterator that remembers the node before its reference and
+// resumes from there if the reference was detached. It must run before
+// anything imports dompurify (DOMPurify captures the method at load). The
+// probe skips the patch once happy-dom gets this right.
+{
+  const probeRoot = document.createElement('div');
+  probeRoot.innerHTML = '<b></b><i></i>';
+  const probe = document.createNodeIterator(probeRoot, 0x1);
+  probe.nextNode(); // root
+  const b = probe.nextNode();
+  b?.parentNode?.removeChild(b);
+  const afterRemoval = probe.nextNode();
+  if (!afterRemoval || (afterRemoval as Element).tagName !== 'I') {
+    const following = (node: Node, root: Node): Node | null => {
+      if (node.firstChild) return node.firstChild;
+      let cur: Node | null = node;
+      while (cur && cur !== root) {
+        if (cur.nextSibling) return cur.nextSibling;
+        cur = cur.parentNode;
+      }
+      return null;
+    };
+    const preceding = (node: Node, root: Node): Node | null => {
+      if (node === root) return null;
+      let prev = node.previousSibling;
+      if (!prev) return node.parentNode;
+      while (prev.lastChild) prev = prev.lastChild;
+      return prev;
+    };
+    const contains = (root: Node, node: Node): boolean => {
+      for (let cur: Node | null = node; cur; cur = cur.parentNode) if (cur === root) return true;
+      return false;
+    };
+    // Patch the prototype that actually owns the method (happy-dom's
+    // documents do not inherit it from window.Document.prototype).
+    let owner: object | null = Object.getPrototypeOf(document) as object;
+    while (owner && !Object.prototype.hasOwnProperty.call(owner, 'createNodeIterator')) {
+      owner = Object.getPrototypeOf(owner) as object | null;
+    }
+    Object.defineProperty(owner ?? window.Document.prototype, 'createNodeIterator', {
+      configurable: true,
+      writable: true,
+      value(
+        this: Document,
+        root: Node,
+        whatToShow = 0xffffffff,
+        filter: NodeFilter | null = null,
+      ): NodeIterator {
+        let reference: Node | null = null;
+        let anchor: Node | null = null; // node before `reference` when it was returned
+        const accept = (n: Node): boolean => {
+          if (!((whatToShow >>> 0) & (1 << (n.nodeType - 1)))) return false;
+          if (!filter) return true;
+          const fn = typeof filter === 'function' ? filter : filter.acceptNode.bind(filter);
+          return fn(n) === 1;
+        };
+        const it = {
+          root,
+          whatToShow,
+          filter,
+          get referenceNode() {
+            return reference ?? root;
+          },
+          pointerBeforeReferenceNode: reference === null,
+          nextNode(): Node | null {
+            let cand: Node | null;
+            if (reference === null) cand = root;
+            else if (contains(root, reference)) cand = following(reference, root);
+            // Reference was removed: resume after the node that preceded it,
+            // which yields whatever now occupies its old position.
+            else if (anchor && contains(root, anchor)) cand = following(anchor, root);
+            else cand = null;
+            while (cand && !accept(cand)) cand = following(cand, root);
+            if (cand) {
+              anchor = preceding(cand, root);
+              reference = cand;
+            }
+            return cand;
+          },
+          previousNode(): Node | null {
+            throw new Error('test-setup NodeIterator shim: previousNode is not implemented');
+          },
+          detach() {},
+        };
+        return it as unknown as NodeIterator;
+      },
+    });
+  }
+}
+
 // ── Wails bridge stub ────────────────────────────────────────────────────────
 // useServedMode() detects served mode by checking for the absence of
 // window.go.rpc.Bindings (the Wails-injected binding surface).  In tests the
