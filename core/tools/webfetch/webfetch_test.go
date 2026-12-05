@@ -47,6 +47,10 @@ func setupResolver(t *testing.T, secretMap map[string][]byte) (*refs.Resolver, *
 			Description: "test secret",
 			Scope:       secrets.ScopeSession,
 			KindHint:    secrets.KindHintBearer,
+			// The hosts these tests send to (httptest on loopback, and the
+			// unresolvable host of the error-path test). HARNESSBE-003: an
+			// unbound secret is refused for every destination.
+			AllowedHosts: []string{"127.0.0.1", "this-host-does-not-exist.invalid"},
 		}
 		idx.Add(entry, plain)
 	}
@@ -289,8 +293,8 @@ func TestWebFetch_HardenedClient_HappyPath(t *testing.T) {
 	if result.Status != http.StatusOK {
 		t.Errorf("status = %d, want 200", result.Status)
 	}
-	if result.Body != "ok" {
-		t.Errorf("body = %q, want %q", result.Body, "ok")
+	if want := `<source url="` + srv.URL + `">ok</source>`; result.Body != want {
+		t.Errorf("body = %q, want %q", result.Body, want)
 	}
 }
 

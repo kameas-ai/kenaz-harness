@@ -17,8 +17,11 @@
 // GET  /healthz — unauthenticated; returns 200 {"ok":true}
 //
 // GET  / (and all other paths) — serves the embedded dist-served bundle.
-// GET / always injects the bearer token as a <meta name="harness-token"> tag
-// in place of the <!--HARNESS_TOKEN_META--> placeholder in served.html.
+// The page shell (served.html) carries the bearer token in a
+// <meta name="harness-token"> tag ONLY for a client that bootstrapTrust
+// vouches for (guard.go): the Mac forwarder through the enforcing in-guest
+// app gate, or an off-box peer. Any other local client — the agent's own
+// tools included — gets 403 for the shell and never sees the token.
 //
 // # Auth
 //
@@ -28,7 +31,11 @@
 //
 // where <token> matches HARNESS_SERVE_TOKEN.  Comparison is constant-time.
 // A missing or wrong token yields 401.  When HARNESS_SERVE_TOKEN is empty the
-// server still starts but every request is allowed through — local-dev only.
+// server mints a random per-process token: there is no unauthenticated mode.
+//
+// Every route but /healthz also checks Host (IP literal, localhost, or
+// HARNESS_SERVE_ALLOWED_HOSTS), and /rpc, /ws and every non-GET request check
+// that a present Origin is the request's own origin. See guard.go.
 //
 // # Embedding the bundle
 //
@@ -77,8 +84,13 @@ import (
 )
 
 const (
-	// DefaultListenAddr is the default bind address for serve mode.
-	DefaultListenAddr = "0.0.0.0:7880"
+	// DefaultListenAddr is the default bind address for serve mode when
+	// neither --listen nor HARNESS_SERVE_LISTEN is given: loopback only.
+	// The workbench passes --listen 0.0.0.0:7880 explicitly
+	// (kenaz-workbench nix/apps/kenaz-harness/live-entrypoint.sh), because
+	// on an image without the in-guest app gate the Mac forwarder dials the
+	// guest's network address directly.
+	DefaultListenAddr = "127.0.0.1:7880"
 
 	// EnvListenAddr is the env var that overrides the default listen address.
 	EnvListenAddr = "HARNESS_SERVE_LISTEN"
@@ -167,6 +179,13 @@ type Server struct {
 	elicit      elicitview.ElicitAPI   // nil → falls back to api.Elicit(); injected for a stable pending surface
 	queueCap    int                    // per-WS-client frame queue depth; 0 → defaultStreamQueueCap
 	connectors  *connectors.Supervisor // nil → Connectors_* report "not provisioned" (spec 091 D11)
+
+	// minted is true when no token was configured and New generated one.
+	minted bool
+	// allowedHosts holds the extra DNS names from EnvAllowedHosts.
+	allowedHosts map[string]bool
+	// bootstrapTrust decides who receives the token in the page shell.
+	bootstrapTrust bootstrapTrustFunc
 
 	// baseCtx is the server's lifetime context, captured in Serve. It is
 	// the context handed to RPCs that spawn work OUTLIVING the HTTP
@@ -258,7 +277,9 @@ func WithStreamQueueCap(n int) ServerOption {
 // staticFS is the embedded frontend/dist-served bundle (pass the fs.FS
 // sub-rooted at the dist-served directory).  When nil, GET / returns 404.
 //
-// If token is empty, auth is disabled (local dev).
+// If token is empty it is taken from HARNESS_SERVE_TOKEN (and removed from
+// the environment, see [TakeTokenFromEnv]); if that is empty too, New mints
+// a random per-process token. Auth is never off.
 //
 // opts are optional [ServerOption] values, e.g. [WithAuthSession].
 func New(api *rpc.API, addr, token string, staticFS fs.FS, log *slog.Logger, opts ...ServerOption) *Server {
@@ -269,18 +290,31 @@ func New(api *rpc.API, addr, token string, staticFS fs.FS, log *slog.Logger, opt
 		}
 	}
 	if token == "" {
-		token = os.Getenv(EnvToken)
+		token = TakeTokenFromEnv()
+	}
+	minted := false
+	if token == "" {
+		t, err := mintToken()
+		if err != nil {
+			// crypto/rand failing is not recoverable; refusing to serve is
+			// the fail-closed answer.
+			panic("serve: cannot mint a bearer token: " + err.Error())
+		}
+		token, minted = t, true
 	}
 	if log == nil {
 		log = slog.Default()
 	}
 
 	s := &Server{
-		api:      api,
-		bus:      api.EventBus(),
-		token:    token,
-		staticFS: staticFS,
-		log:      log,
+		api:            api,
+		bus:            api.EventBus(),
+		token:          token,
+		minted:         minted,
+		staticFS:       staticFS,
+		log:            log,
+		allowedHosts:   parseAllowedHosts(os.Getenv(EnvAllowedHosts)),
+		bootstrapTrust: newBootstrapPolicy().trust,
 	}
 	for _, o := range opts {
 		o(s)
@@ -296,7 +330,9 @@ func New(api *rpc.API, addr, token string, staticFS fs.FS, log *slog.Logger, opt
 	//  extracted from the offered list in checkAuth() (before upgrade).
 	wsServer := websocket.Server{
 		Handshake: func(cfg *websocket.Config, req *http.Request) error {
-			// Check origin (mirrors the default Handler behaviour).
+			// Parse Origin (mirrors the default Handler). guardMiddleware
+			// has already refused a present Origin that is not this
+			// request's own origin, before the upgrade.
 			var err error
 			cfg.Origin, err = websocket.Origin(cfg, req)
 			if err != nil {
@@ -321,14 +357,14 @@ func New(api *rpc.API, addr, token string, staticFS fs.FS, log *slog.Logger, opt
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.Handle("/ws", s.authMiddleware(&wsServer))
 	mux.Handle("/rpc", s.authMiddleware(http.HandlerFunc(s.handleRPC)))
-	// All other paths are served from the embedded static bundle.
-	// Static assets are public (no auth) because the HTML page itself carries
-	// the token via the injected meta tag — the JS reads it on boot.
+	// All other paths are served from the embedded static bundle. Assets
+	// are public (they hold no secret); the page shell carries the token
+	// only for a client bootstrapTrust vouches for (serveIndex).
 	mux.HandleFunc("/", s.handleStatic)
 
 	s.srv = &http.Server{
 		Addr:              addr,
-		Handler:           mux,
+		Handler:           s.guardMiddleware(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return s
@@ -346,9 +382,14 @@ func (s *Server) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	tokenSource := "configured"
+	if s.minted {
+		tokenSource = "minted"
+	}
 	s.log.Info("harness.serve.listening",
 		"addr", s.srv.Addr,
-		"auth", s.token != "",
+		"auth", true,
+		"token_source", tokenSource,
 	)
 
 	// Shut down when the context is cancelled. Recover panics (FR-003).
@@ -380,8 +421,8 @@ func (s *Server) Addr() string { return s.srv.Addr }
 
 // ─── auth middleware ───────────────────────────────────────────────────────
 
-// authMiddleware wraps h with bearer-token validation.  When no token is
-// configured it is a pass-through (local dev).
+// authMiddleware wraps h with bearer-token validation. There is always a
+// token (New mints one when none is configured).
 func (s *Server) authMiddleware(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !s.checkAuth(r) {
@@ -404,7 +445,7 @@ func (s *Server) authMiddleware(h http.Handler) http.Handler {
 //     the matching sub-protocol label.
 func (s *Server) checkAuth(r *http.Request) bool {
 	if s.token == "" {
-		return true // auth disabled — local dev
+		return false // unreachable: New always sets a token; fail closed regardless
 	}
 	// Path 1: Authorization header.
 	hdr := r.Header.Get("Authorization")
@@ -496,17 +537,29 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
+// untrustedShellBody is the page a client gets when bootstrapTrust does not
+// vouch for it. It names what to do, and carries no token.
+const untrustedShellBody = "This page is available only through Kenaz.\n" +
+	"Open the workbench in Kenaz (1.49.0 or later) to use the harness.\n"
+
 // serveIndex reads served.html from the embedded FS, injects the token meta
-// tag in place of <!--HARNESS_TOKEN_META-->, and writes it to w.
-func (s *Server) serveIndex(w http.ResponseWriter, _ *http.Request) {
+// tag in place of <!--HARNESS_TOKEN_META--> for a trusted client, and writes
+// it to w. Any other client gets 403 and no token (HARNESSBE-001).
+func (s *Server) serveIndex(w http.ResponseWriter, r *http.Request) {
+	if ok, reason := s.bootstrapTrust(r); !ok {
+		s.log.Warn("harness.serve.shell_refused", "reason", reason)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(untrustedShellBody))
+		return
+	}
 	raw, err := fs.ReadFile(s.staticFS, "served.html")
 	if err != nil {
 		http.Error(w, "served.html not found in bundle", http.StatusInternalServerError)
 		return
 	}
 
-	// Build the meta tag.  When no token is configured, inject an empty tag so
-	// the JS still finds the element and treats auth as disabled.
 	metaTag := fmt.Sprintf(`<meta name="harness-token" content=%q />`,
 		s.token)
 	injected := bytes.ReplaceAll(raw, []byte(tokenPlaceholder), []byte(metaTag))
@@ -542,6 +595,12 @@ type RPCResponse struct {
 func (s *Server) handleRPC(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	// A browser can send a cross-site "simple" POST (text/plain) without a
+	// preflight; requiring application/json closes that shape outright.
+	if !isJSONContentType(r.Header.Get("Content-Type")) {
+		writeJSON(w, http.StatusUnsupportedMediaType, RPCResponse{Error: "content type must be application/json"})
 		return
 	}
 	var req RPCRequest

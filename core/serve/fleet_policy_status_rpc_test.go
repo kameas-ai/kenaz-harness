@@ -9,7 +9,7 @@ import (
 // bundle is applied and whether fleet rules are in force. Both methods were
 // desktop-only, so the served FleetHealthChip could never render.
 func TestServedRPC_FleetPolicyStatusIsReachable(t *testing.T) {
-	_, baseURL, cancel := newTestServer(t, "")
+	_, baseURL, cancel := newTestServer(t, "tok")
 	defer cancel()
 
 	for _, method := range []string{"Settings_FleetConfigPullStatus", "Settings_FleetHealth"} {
