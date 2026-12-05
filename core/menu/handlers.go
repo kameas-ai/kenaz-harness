@@ -280,7 +280,7 @@ func (h *Handlers) onAboutDialog(_ *wailsmenu.CallbackData) {
 
 // onDocumentation opens the documentation URL in the system browser.
 func (h *Handlers) onDocumentation(_ *wailsmenu.CallbackData) {
-	runtime.BrowserOpenURL(h.appCtx(), "https://docs.kameas.ai")
+	runtime.BrowserOpenURL(h.appCtx(), "https://kenaz.kameas.ai/docs/")
 }
 
 // onReportIssue opens the issue tracker in the system browser.

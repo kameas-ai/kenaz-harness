@@ -558,7 +558,7 @@ func TestService_PrereleaseFallback(t *testing.T) {
 }
 
 // rewriteTransport rewrites the host of every request to base. Lets
-// the test target docs.kameas.ai URLs against a httptest server
+// the test target downloads.kameas.ai URLs against a httptest server
 // without monkey-patching package-level constants.
 type rewriteTransport struct {
 	base string

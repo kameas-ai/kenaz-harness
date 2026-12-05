@@ -162,7 +162,7 @@ func (s *service) checkChannel(ctx context.Context, channel string) (Info, error
 	m, err := fetchManifest(ctx, s.client, url)
 	if errors.Is(err, errManifestNotFound) && channel == "prerelease" && s.cfg.ManifestURL == "" {
 		// TODO(v0.4.x): once the prerelease manifest ships at
-		// docs.kameas.ai we drop this fallback. Today we log and
+		// downloads.kameas.ai we drop this fallback. Today we log and
 		// fall back to stable so prerelease subscribers still see
 		// updates.
 		logging.L().Warn("update.manifest.prerelease_missing", "fallback", "stable")

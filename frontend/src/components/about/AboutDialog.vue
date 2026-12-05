@@ -84,13 +84,13 @@ onMounted(async () => {
       </p>
 
       <a
-        href="https://docs.kameas.ai"
+        href="https://kenaz.kameas.ai/docs/"
         target="_blank"
         rel="noopener noreferrer"
         class="font-ui text-xs text-accent hover:underline"
         data-testid="about-docs-link"
       >
-        docs.kameas.ai
+        kenaz.kameas.ai/docs
       </a>
     </div>
   </BaseDialog>
