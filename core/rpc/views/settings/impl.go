@@ -1678,7 +1678,25 @@ func (a *API) Get(_ context.Context) (Settings, error) {
 	return a.store.LoadAll()
 }
 
-// Set persists every field.
+// keepDedicatedSetterFields copies into next the stored value of every
+// field a dedicated setter owns, so a whole-record save built from a
+// stale snapshot cannot revert them (HARNESSUI-017). Each field listed
+// here has its own setter, and no UI writes it through Set.
+func keepDedicatedSetterFields(next *Settings, cur *Settings) {
+	next.AutoTitleDisabled = cur.AutoTitleDisabled
+	next.ChatCustomInstructions = cur.ChatCustomInstructions
+	next.EmbedderProviderProfileID = cur.EmbedderProviderProfileID
+	next.EmbedderModelOverride = cur.EmbedderModelOverride
+	next.ShowPerMessageTokenMeter = cur.ShowPerMessageTokenMeter
+	next.MultimodalInputDisabled = cur.MultimodalInputDisabled
+	next.AutoCaptureGeneratedImagesDisabled = cur.AutoCaptureGeneratedImagesDisabled
+	next.MaxGeneratedImageBytes = cur.MaxGeneratedImageBytes
+	next.AutoResumeOnKeyRotationDisabled = cur.AutoResumeOnKeyRotationDisabled
+	next.MonthlyCostNotifyUSD = cur.MonthlyCostNotifyUSD
+}
+
+// Set persists every field except the ones listed below, which only
+// their own setters may write.
 func (a *API) Set(ctx context.Context, s Settings) error {
 	// A whole-settings save is also a tool-exposure write: vet the user
 	// layer like SetToolExposure does, but only when it differs from the
@@ -1709,6 +1727,15 @@ func (a *API) Set(ctx context.Context, s Settings) error {
 	//   - The Fleet device-name fields are written only by
 	//     SetFleetDeviceName, so a stale copy cannot turn sharing back on or
 	//     swap the name the org sees.
+	//   - Fields with their own setter, which Settings › General writes
+	//     through that setter and never through this record
+	//     (HARNESSUI-017): auto-title, chat custom instructions, the
+	//     embedder pair, the per-message token meter, multimodal input,
+	//     generated-image capture and size cap, auto-resume on key
+	//     rotation, and the monthly cost notice. The page keeps one
+	//     record snapshot from load time; when another control saved that
+	//     stale snapshot, these fields reverted to their load-time values
+	//     while their toggles still showed the new ones.
 	// The keep happens inside Update, under the store lock, so a
 	// confirmation or toggle landing between the read and the write cannot
 	// be reverted. If the stored settings cannot be read the save is
@@ -1728,6 +1755,7 @@ func (a *API) Set(ctx context.Context, s Settings) error {
 		// asking, so only its own action writes it (L09 R6).
 		s.PolicyDefault = cur.PolicyDefault
 		s.PolicyDefaultNoticeSeen = cur.PolicyDefaultNoticeSeen
+		keepDedicatedSetterFields(&s, cur)
 		*cur = s
 		return nil
 	}); err != nil {
