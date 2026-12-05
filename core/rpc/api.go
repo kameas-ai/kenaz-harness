@@ -85,6 +85,7 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/mcp/dispatch"
 	"github.com/kameas-ai/kenaz-harness/core/mcp/recipes"
 	"github.com/kameas-ai/kenaz-harness/core/mcp/stdio"
+	mcptransport "github.com/kameas-ai/kenaz-harness/core/mcp/transport"
 	mcphttp "github.com/kameas-ai/kenaz-harness/core/mcp/transport/http"
 	mcpsse "github.com/kameas-ai/kenaz-harness/core/mcp/transport/sse"
 	corememory "github.com/kameas-ai/kenaz-harness/core/memory"
@@ -2363,6 +2364,8 @@ func New(c *core.Core, opts ...Option) *API {
 	// fleet-session-truth-01DOGF0A FR-9: enroll reports the real build
 	// version (it sent a hard-coded "0.18.0" on every enroll).
 	settingsImpl.SetFleetClientVersion(buildLabel(c))
+	// HARNESSBE-009: MCP servers see the real build in clientInfo.version.
+	mcptransport.SetClientVersion(buildLabel(c))
 	if fleetClient, ferr := fleet.NewClient(fleet.ClientOpts{DataDir: dataDir}); ferr == nil {
 		settingsImpl.SetFleetClient(fleetClient, dataDir)
 	} else {

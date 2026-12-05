@@ -77,7 +77,6 @@ const (
 	SupportedProtocolVersion = transport.SupportedProtocolVersion
 	JSONRPCVersion           = transport.JSONRPCVersion
 	ClientName               = transport.ClientName
-	ClientVersion            = transport.ClientVersion
 
 	MethodInitialize         = transport.MethodInitialize
 	MethodPing               = transport.MethodPing
@@ -467,7 +466,7 @@ func (s *ServerInstance) doInitialize(ctx context.Context, timeout time.Duration
 		Params: InitializeParams{
 			ProtocolVersion: SupportedProtocolVersion,
 			Capabilities:    caps,
-			ClientInfo:      Implementation{Name: ClientName, Version: ClientVersion},
+			ClientInfo:      Implementation{Name: ClientName, Version: transport.ClientVersion()},
 		},
 	}
 	if err := s.framer.Write(req); err != nil {
