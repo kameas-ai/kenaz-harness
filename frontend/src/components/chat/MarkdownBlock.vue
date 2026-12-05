@@ -763,8 +763,17 @@ async function undoSave(): Promise<void> {
 /*
  * .math-display wraps KaTeX display-mode output. We add block-level
  * centering and vertical margin so display equations stand out visually.
- * .math-inline wraps inline KaTeX output; no special block layout needed.
+ * .math-inline wraps inline KaTeX output.
  * .math-fallback is used when KaTeX fails to render (raw TeX in <code>).
+ *
+ * Containment (review-harness-525 O1): KaTeX keeps its inline styles,
+ * and `maxSize` bounds each kern or raise but not their sum, so
+ * `\kern{-20em}\kern{-20em}…` or `\mathrlap` can paint text far outside
+ * the bubble, over other content in the pane. Both wrappers clip: the
+ * display wrapper by its overflow-x scroll box, the inline one as an
+ * inline-block with `overflow: clip`, which (unlike `hidden`) keeps the
+ * box's baseline on the text's, so inline math stays aligned. Checked in
+ * Chrome: the kerned text was painted ~1160px outside before, none after.
  */
 .md-body :deep(.math-display) {
   display: block;
@@ -773,7 +782,17 @@ async function undoSave(): Promise<void> {
   overflow-x: auto;
 }
 .md-body :deep(.math-inline) {
-  display: inline;
+  display: inline-block;
+  max-width: 100%;
+  overflow: clip;
+  vertical-align: baseline;
+}
+/* Model-authored images and SVG cannot outgrow the bubble
+   (review-harness-525 O4). */
+.md-body :deep(img),
+.md-body :deep(svg) {
+  max-width: 100%;
+  height: auto;
 }
 .md-body :deep(.math-fallback) {
   font-family: var(--font-mono);

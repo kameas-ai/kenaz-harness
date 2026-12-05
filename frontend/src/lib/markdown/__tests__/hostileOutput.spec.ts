@@ -87,6 +87,29 @@ describe('sanitize() default profile — hostile fixtures', () => {
     expect(out).not.toContain('<video');
   });
 
+  // review-harness-525 O3: model markup must not pose as the app's own
+  // dialog to a screen reader, nor take a place in the tab order.
+  it('drops role, aria-* and tabindex from model markup', () => {
+    const out = sanitize(
+      '<div role="alertdialog" aria-modal="true" aria-label="Approve bash" tabindex="0">Approve?</div>' +
+        '<span aria-hidden="true" aria-describedby="x" role="button" tabindex="-1">y</span>',
+    );
+    expect(out).not.toMatch(/\brole=/);
+    expect(out).not.toMatch(/\baria-/);
+    expect(out).not.toMatch(/\btabindex=/);
+    expect(out).toContain('Approve?');
+  });
+
+  // review-harness-525 O2: an id or name in model output must not become
+  // a property of window or document (DOM clobbering).
+  it('prefixes id and name so markup cannot clobber globals', () => {
+    const out = sanitize('<a id="go" href="https://example.org">x</a><img name="runtime" src="data:,">');
+    const div = document.createElement('div');
+    div.innerHTML = out;
+    expect(div.querySelector('a')!.id).toBe('user-content-go');
+    expect(div.querySelector('img')!.getAttribute('name')).toBe('user-content-runtime');
+  });
+
   it('keeps only absolute http(s)/mailto hrefs and marks them noopener noreferrer', () => {
     const out = sanitize(
       '<a href="https://example.org">a</a><a href="javascript:alert(1)">b</a>' +
@@ -260,5 +283,27 @@ describe('AskUserQuestion PreviewFrame', () => {
     w.find('a').element.dispatchEvent(ev);
     expect(ev.defaultPrevented).toBe(true);
     expect(client.openExternalURL).toHaveBeenCalledWith('https://example.org');
+  });
+});
+
+// review-harness-525 O1/O4. happy-dom does no layout, so this pins the
+// rules; the behaviour was measured in Chrome (kerned inline math was
+// painted ~1160px outside its container before, none after).
+describe('containment of math, images and SVG in the chat bubble', async () => {
+  const sfc = (await import('@/components/chat/MarkdownBlock.vue?raw')).default as string;
+  const rule = (sel: string) => {
+    const m = sfc.match(new RegExp(sel.replace(/[.()]/g, '\\$&') + '\\s*\\{([^}]*)\\}'));
+    return m ? m[1] : '';
+  };
+  it('inline math clips what KaTeX positions outside it', () => {
+    const r = rule('.md-body :deep(.math-inline)');
+    expect(r).toMatch(/display:\s*inline-block/);
+    expect(r).toMatch(/overflow:\s*clip/);
+  });
+  it('display math is a scroll box, which clips', () => {
+    expect(rule('.md-body :deep(.math-display)')).toMatch(/overflow-x:\s*auto/);
+  });
+  it('images and SVG are bounded by the bubble width', () => {
+    expect(sfc).toMatch(/\.md-body :deep\(img\),\s*\.md-body :deep\(svg\)\s*\{[^}]*max-width:\s*100%/);
   });
 });
