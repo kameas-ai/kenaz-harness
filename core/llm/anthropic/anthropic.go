@@ -515,14 +515,10 @@ func buildRequestBodyAt(req llm.GenerationRequest, prof llm.ProviderProfile, lev
 	// azure/adapter.go and gemini/wire.go wire req.Reasoning without an
 	// inline capability check of their own.
 	if req.Reasoning != nil && req.Reasoning.Enabled && req.Reasoning.BudgetTokens > 0 {
-		budget := req.Reasoning.BudgetTokens
-		if budget >= maxTokens {
-			// Anthropic requires budget_tokens < max_tokens. Clamp rather
-			// than send a request the API will reject outright; the
-			// adjustment keeps at least 1 output token headroom.
-			budget = maxTokens - 1
-		}
+		budget, mt := thinkingBudget(req.Reasoning.BudgetTokens, maxTokens, modelMaxOutput(prof.Model))
 		if budget > 0 {
+			maxTokens = mt
+			out["max_tokens"] = maxTokens
 			out["thinking"] = map[string]any{
 				"type":          "enabled",
 				"budget_tokens": budget,
@@ -1298,3 +1294,56 @@ func (s *stream) handleSSEData(_ string, raw []byte) {
 		s.events <- llm.StreamEvent{Kind: llm.StreamEventKind(env.Type), Raw: trimmed}
 	}
 }
+
+// minThinkingBudget is the smallest budget_tokens the Messages API accepts
+// ("Minimum of 1,024 tokens. The API rejects smaller values.",
+// platform.claude.com/docs/en/build-with-claude/extended-thinking, checked
+// 2026-12-04).
+const minThinkingBudget = 1024
+
+// thinkingBudget returns the budget_tokens and max_tokens to send.
+//
+// Thinking tokens count toward max_tokens, and budget_tokens must be below
+// it. The adapter used to clamp the budget to max_tokens-1, which left the
+// visible answer about one token when the reasoning dial was at or above
+// the graph's max_tokens (HARNESSBE-013). Now max_tokens grows instead, so
+// the answer keeps the room the caller asked for (answer = the incoming
+// max_tokens), up to the model's output cap (modelMax, 0 = unknown). Only
+// when the cap leaves too little room does the budget shrink, never below
+// the API minimum; a cap too small for even that turns thinking off
+// (budget 0) rather than sending a request the API rejects.
+func thinkingBudget(budget, answer, modelMax int) (budgetOut, maxTokensOut int) {
+	if budget < minThinkingBudget {
+		budget = minThinkingBudget
+	}
+	want := budget + answer
+	if modelMax > 0 && want > modelMax {
+		want = modelMax
+	}
+	if budget >= want {
+		budget = want - answer
+	}
+	if budget < minThinkingBudget {
+		return 0, answer
+	}
+	return budget, want
+}
+
+// modelMaxOutput is the catalog's max_output_tokens for an Anthropic model,
+// or 0 when unknown.
+func modelMaxOutput(model string) int {
+	cat := defaultCatalog()
+	if cat == nil {
+		return 0
+	}
+	return cat.MaxOutputTokens(Kind, model)
+}
+
+// defaultCatalog loads the embedded capability catalog once.
+var defaultCatalog = sync.OnceValue(func() *capabilities.Catalog {
+	cat, err := capabilities.LoadDefault()
+	if err != nil {
+		return nil
+	}
+	return cat
+})

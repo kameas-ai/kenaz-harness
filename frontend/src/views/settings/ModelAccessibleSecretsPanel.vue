@@ -9,7 +9,9 @@
  *
  * This panel lets the user:
  *   - View which secrets are currently exposed to the model
- *   - Expose a new secret (locator + description + kind + plaintext)
+ *   - Expose a new secret (locator + description + kind + allowed hosts +
+ *     plaintext). Allowed hosts bind the secret to its destinations:
+ *     web_fetch refuses to send it anywhere else (HARNESSBE-003).
  *   - Revoke an exposed secret
  *
  * IMPORTANT: The `plaintext` field in the expose form is zeroed on the
@@ -32,6 +34,7 @@ const exposeLocator = ref('');
 const exposeDescription = ref('');
 const exposeKind = ref('bearer');
 const exposePlaintext = ref('');
+const exposeHosts = ref('');
 const exposing = ref(false);
 const exposeError = ref<string | null>(null);
 
@@ -48,6 +51,14 @@ async function load() {
   } finally {
     loading.value = false;
   }
+}
+
+/** Split the allowed-hosts field on commas and whitespace. */
+function parseHosts(raw: string): string[] {
+  return raw
+    .split(/[\s,]+/)
+    .map((h) => h.trim())
+    .filter((h) => h.length > 0);
 }
 
 async function expose() {
@@ -67,12 +78,14 @@ async function expose() {
       description: exposeDescription.value.trim(),
       kind: exposeKind.value,
       plaintext: exposePlaintext.value,
+      allowedHosts: parseHosts(exposeHosts.value),
     });
     // Clear form — especially plaintext (FR-005a: no plaintext in state).
     exposeLocator.value = '';
     exposeDescription.value = '';
     exposeKind.value = 'bearer';
     exposePlaintext.value = '';
+    exposeHosts.value = '';
     showExposeForm.value = false;
     await load();
   } catch (err) {
@@ -107,6 +120,7 @@ function cancelExpose() {
   exposeDescription.value = '';
   exposeKind.value = 'bearer';
   exposePlaintext.value = '';
+  exposeHosts.value = '';
 }
 
 onMounted(() => {
@@ -198,6 +212,26 @@ onMounted(() => {
           <option value="raw">Raw value</option>
           <option value="aws_credential">AWS credential</option>
         </select>
+      </div>
+
+      <div class="grid gap-1">
+        <label class="font-ui text-caption text-ink-muted" for="expose-hosts">
+          Allowed hosts
+        </label>
+        <input
+          id="expose-hosts"
+          v-model="exposeHosts"
+          type="text"
+          placeholder="api.github.com, *.example.com"
+          class="rounded-sm border border-border bg-surface-0 px-2 py-1 font-mono text-small text-ink focus:outline-none focus:ring-1 focus:ring-accent"
+          data-testid="expose-hosts-input"
+          aria-describedby="expose-hosts-help"
+          :disabled="exposing"
+        />
+        <p id="expose-hosts-help" class="font-ui text-eyebrow text-ink-dim">
+          web_fetch sends this secret only to these hosts. A secret with hosts listed is not available to shell commands.
+          Leave empty for a secret used only in shell commands; web_fetch will then refuse it.
+        </p>
       </div>
 
       <div class="grid gap-1">
@@ -293,6 +327,7 @@ onMounted(() => {
             <th class="pb-1 pr-4 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">Description</th>
             <th class="pb-1 pr-4 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">Kind</th>
             <th class="pb-1 pr-4 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">Scope</th>
+            <th class="pb-1 pr-4 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">Allowed hosts</th>
             <th class="pb-1 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">Actions</th>
           </tr>
         </thead>
@@ -314,6 +349,12 @@ onMounted(() => {
             </td>
             <td class="py-2 pr-4 font-ui text-caption text-ink-muted">
               {{ row.scope }}
+            </td>
+            <td
+              class="py-2 pr-4 font-mono text-caption text-ink-muted"
+              :data-testid="`secrets-hosts-${row.locator}`"
+            >
+              {{ row.allowedHosts && row.allowedHosts.length ? row.allowedHosts.join(', ') : 'Not bound' }}
             </td>
             <td class="py-2">
               <button

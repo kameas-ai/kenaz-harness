@@ -405,7 +405,9 @@ type RecognizeTemplateResult struct {
 type ProbeCustomEndpointInput struct {
 	// BaseURL is the endpoint root URL (e.g. "https://api.groq.com/openai/v1").
 	BaseURL string `json:"base_url"`
-	// Model is used for probe requests. Falls back to "gpt-3.5-turbo" when empty.
+	// Model is used for probe requests. When empty the probe uses the first
+	// model the endpoint's /models lists, and fails with a "model required"
+	// error when it lists none.
 	Model string `json:"model,omitempty"`
 	// AuthScheme is one of "bearer", "api-key-header", "custom", "none".
 	AuthScheme string `json:"auth_scheme"`
