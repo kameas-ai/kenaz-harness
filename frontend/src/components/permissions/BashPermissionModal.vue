@@ -3,7 +3,8 @@
  * BashPermissionModal — permission modal for bash command requests.
  *
  * Subscribes to `bash:permission-pending` via useEventStream.
- * Queues up to 5 pending requests; overflow auto-denies with a toast.
+ * Queues up to 5 pending requests; overflow auto-denies with a toast
+ * (lib/permissionOverflow.ts).
  *
  * Dangerous-tier ops disable "Allow always" unless the user has
  * enabled Settings.PermissionCacheDangerousOps.
@@ -19,6 +20,7 @@ import BasePermissionModal from './BasePermissionModal.vue';
 import { useEventStream } from '@/lib/useEventStream';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import { usePermissionReconcile } from '@/lib/usePermissionReconcile';
+import { denyOverflow } from '@/lib/permissionOverflow';
 import type { PermissionRequest } from '@/lib/types';
 
 const MAX_QUEUE = 5;
@@ -42,7 +44,7 @@ useEventStream<PermissionRequest>('bash:permission-pending', (payload) => {
   if (queue.value.some((q) => q.request_id === payload.request_id)) return;
   if (queue.value.length >= MAX_QUEUE) {
     // Overflow: auto-deny
-    void client.permissions.resolve(payload.request_id, 'deny').catch(() => {});
+    denyOverflow(client, payload);
     return;
   }
   queue.value = [...queue.value, payload];
@@ -62,6 +64,11 @@ const allowAlwaysUnavailable = computed(
 const chained = computed(() => head.value?.surface?.bash?.chained === true);
 
 const allowAlwaysEnabled = computed(() => {
+  // The label already says "unavailable for chained commands"; the
+  // button must be disabled to match (HARNESSUI-007). The backend writes
+  // no grant for a chained line, so an enabled button would act as
+  // "Allow once" under an "Allow always" label.
+  if (chained.value) return false;
   if (allowAlwaysUnavailable.value) return false;
   if (!head.value?.dangerous_tier) return true;
   return cacheDangerousOps.value;

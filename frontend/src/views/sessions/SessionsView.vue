@@ -46,10 +46,6 @@ import AuthFailureToast from '@/components/chat/AuthFailureToast.vue';
 // replaced by useEventToasts (single toast mechanism).
 import { useEventToasts } from '@/composables/useEventToasts';
 import FallbackActivePill from '@/components/chat/FallbackActivePill.vue';
-import BashPermissionModal from '@/components/permissions/BashPermissionModal.vue';
-import FilesystemPermissionModal from '@/components/permissions/FilesystemPermissionModal.vue';
-import CredentialPermissionModal from '@/components/permissions/CredentialPermissionModal.vue';
-import ToolPermissionModal from '@/components/permissions/ToolPermissionModal.vue';
 import MigrationToast from '@/components/permissions/MigrationToast.vue';
 import ArtifactPreview from '@/views/artifacts/ArtifactPreview.vue';
 import CostCell from '@/components/chat/CostCell.vue';
@@ -2847,11 +2843,9 @@ async function onShared() {
     <AuthFailureToast :auto-resume-enabled="autoResumeOnKeyRotation" />
     <!-- model-fallback-routing-01NDFSEX04 WP05 — fallback-active indicator pill -->
     <FallbackActivePill />
-    <!-- WP08 — universal permission modals (one per family) -->
-    <BashPermissionModal />
-    <FilesystemPermissionModal />
-    <CredentialPermissionModal />
-    <ToolPermissionModal />
+    <!-- The four family permission modals live in App.vue (HARNESSUI-005):
+         a prompt raised while the user is on another route must still be
+         answerable. -->
     <MigrationToast />
     <ArtifactPreview
       :open="artifactPreviewOpen"

@@ -4115,6 +4115,13 @@ export interface PermissionRequest {
   danger_copy?: string;
   // Filesystem-specific
   op?: 'read' | 'write' | 'delete' | 'move' | 'recipe_dir_add';
+  /** When the prompt was raised (RFC 3339). */
+  issued_at?: string;
+  /**
+   * When the registry denies it on its own (RFC 3339). The modal counts
+   * down to this and can push it back via permissions.extend.
+   */
+  deadline_at?: string;
   /**
    * The typed surface the flat fields were projected from
    * (FlatPermissionRequest.Surface). Only the fields a modal reads are

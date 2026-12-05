@@ -56,6 +56,7 @@ import {
 } from 'vue';
 import { useEventStream } from '@/lib/useEventStream';
 import { useHarnessClient } from '@/lib/harnessClientContext';
+import { useSessionLabels } from '@/lib/useSessionLabels';
 import type { ElicitRequest } from '@/lib/types';
 import RadioQuestion from './RadioQuestion.vue';
 import CheckboxQuestion from './CheckboxQuestion.vue';
@@ -66,7 +67,19 @@ import DateQuestion from './DateQuestion.vue';
 import FileQuestion from './FileQuestion.vue';
 import PreviewFrame from './PreviewFrame.vue';
 
+const props = withDefaults(
+  defineProps<{
+    /** The session on screen; labels the asker, never filters. */
+    activeSessionId?: string;
+  }>(),
+  { activeSessionId: '' },
+);
+
 const client = useHarnessClient();
+// The dialog is app-wide, so a question can come from a session that is
+// not on screen. Name it (HARNESSUI-023, MCP elicitation security
+// considerations: "clear indication of which server is requesting").
+const sessions = useSessionLabels(client);
 
 // ── queue ──────────────────────────────────────────────────────────────
 
@@ -111,6 +124,18 @@ async function reconcile() {
 }
 
 const head = computed<ElicitRequest | null>(() => queue.value[0] ?? null);
+
+watch(
+  () => head.value?.session_id,
+  (id) => {
+    if (id) void sessions.hydrate([id]);
+  },
+  { immediate: true },
+);
+
+const headIsForeign = computed(
+  () => !!head.value?.session_id && head.value.session_id !== props.activeSessionId,
+);
 
 const extraPending = computed<number>(() =>
   Math.max(0, queue.value.length - 1),
@@ -285,6 +310,15 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
           data-testid="ask-dialog-eyebrow"
         >
           Question from model
+        </div>
+        <div
+          v-if="head.session_id"
+          class="mt-0.5 flex items-center gap-1.5 font-ui text-eyebrow uppercase tracking-eyebrow"
+          :class="headIsForeign ? 'text-signal-warn' : 'text-ink-subtle'"
+          data-testid="ask-dialog-session"
+        >
+          <span class="truncate">Asked by {{ sessions.label(head.session_id) }}</span>
+          <span v-if="headIsForeign" data-testid="ask-dialog-foreign">· other session</span>
         </div>
 
         <!-- Question text -->

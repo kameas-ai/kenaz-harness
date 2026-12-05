@@ -1362,6 +1362,33 @@ func (r *Registry) ResolveScoped(requestID string, decision PromptDecision, sour
 // frontend can reconcile a stale modal.
 var ErrUnknownRequest = errors.New("cedar/prompt: unknown request id")
 
+// Extend restarts a pending request's timeout from now and returns the
+// new deadline. It is the "I need more time" action of WCAG 2.2 SC 2.2.1
+// Timing Adjustable: the prompt still fails closed (deny) when its
+// deadline passes, but a user who is present can push the deadline back
+// with one action, as many times as they need. Returns ErrUnknownRequest
+// when the request has already resolved, including a timeout that fired
+// while this call waited for the lock.
+func (r *Registry) Extend(requestID string) (time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.pending[requestID]
+	if !ok {
+		return time.Time{}, ErrUnknownRequest
+	}
+	if entry.timer != nil && !entry.timer.Stop() {
+		// The timer already fired; timeoutFire is about to remove the
+		// entry. Too late to extend.
+		return time.Time{}, ErrUnknownRequest
+	}
+	deadline := r.timeNow().Add(r.timeout)
+	entry.request.DeadlineAt = deadline
+	entry.timer = time.AfterFunc(r.timeout, func() {
+		r.timeoutFire(requestID)
+	})
+	return deadline, nil
+}
+
 // timeoutFire is the scheduled callback that resolves a stale request
 // as Deny + "timeout". Idempotent against a concurrent Resolve.
 func (r *Registry) timeoutFire(requestID string) {

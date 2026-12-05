@@ -1050,6 +1050,10 @@ export function Onboarding_Step(arg1) {
   return window['go']['rpc']['Bindings']['Onboarding_Step'](arg1);
 }
 
+export function Permissions_Extend(arg1) {
+  return window['go']['rpc']['Bindings']['Permissions_Extend'](arg1);
+}
+
 export function Permissions_ListGrants(arg1) {
   return window['go']['rpc']['Bindings']['Permissions_ListGrants'](arg1);
 }

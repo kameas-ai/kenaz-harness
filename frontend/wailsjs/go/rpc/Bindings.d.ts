@@ -590,6 +590,8 @@ export function Onboarding_State():Promise<onboarding.OnboardingState>;
 
 export function Onboarding_Step(arg1:onboarding.StepRequest):Promise<onboarding.StepResponse>;
 
+export function Permissions_Extend(arg1:string):Promise<string>;
+
 export function Permissions_ListGrants(arg1:string):Promise<Array<permissions.Grant>>;
 
 export function Permissions_ListPending():Promise<Array<rpc.FlatPermissionRequest>>;

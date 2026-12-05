@@ -1219,6 +1219,18 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 		}
 		return nil, s.api.Permissions().Resolve(ctx, p.RequestID, permissionsview.Decision(p.Decision))
 
+	// Permissions_Extend is the modal's "I need more time" (WCAG 2.2 SC
+	// 2.2.1). Served beside Resolve for the same reason: a countdown the
+	// workbench user cannot extend is a timer they can only lose to.
+	case "Permissions_Extend":
+		var p struct {
+			RequestID string `json:"requestId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, errors.New("Permissions_Extend: bad params: " + err.Error())
+		}
+		return s.api.Permissions().Extend(ctx, p.RequestID)
+
 	// Permissions_ListPending mirrors Elicit_ListPending / Confirm_ListPending
 	// above: a served frontend that reconnects (or a workbench browser tab
 	// that reloads) needs to rebuild its permission-modal queue from the

@@ -64,6 +64,7 @@ var (
 		"LLM_ListProviders",
 		"LLM_StartStream",
 		"LLM_StopStream",
+		"Permissions_Extend",
 		"Permissions_ListPending",
 		"Permissions_Resolve",
 		"Projects_List",

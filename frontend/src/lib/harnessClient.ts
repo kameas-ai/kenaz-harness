@@ -924,6 +924,7 @@ interface WailsBindingsLike {
   Permissions_ListGrants(family: string): Promise<PermissionGrant[]>;
   Permissions_RevokeGrant(id: string): Promise<void>;
   Permissions_Resolve(requestID: string, decision: string): Promise<void>;
+  Permissions_Extend(requestID: string): Promise<string>;
   // consent-surfaces-truth-01PMTR01 WP03 — rehydration on reload.
   Permissions_ListPending(): Promise<PermissionRequest[]>;
   // WP06 — reintegration propose + commit.
@@ -2820,6 +2821,12 @@ export interface PermissionsClient {
    * registry's 5-minute timeout fail-closed denies it.
    */
   listPending(): Promise<PermissionRequest[]>;
+  /**
+   * Restart a pending prompt's timeout ("I need more time", WCAG 2.2
+   * SC 2.2.1). Resolves to the new deadline (RFC 3339). Rejects with the
+   * registry's unknown-request error when the prompt already resolved.
+   */
+  extend(requestID: string): Promise<string>;
 }
 
 /**
@@ -4970,6 +4977,7 @@ export function createHarnessClient(): HarnessClient {
       resolve: (requestID, decision) =>
         b().Permissions_Resolve(requestID, decision),
       listPending: () => b().Permissions_ListPending(),
+      extend: (requestID) => b().Permissions_Extend(requestID),
     },
     memory: {
       listChunks: (filter) => b().Memory_ListChunks(filter ?? {}),
@@ -5913,6 +5921,8 @@ export function createServedHarnessClient(opts?: {
         }),
       listPending: () =>
         transport.call<PermissionRequest[]>('Permissions_ListPending'),
+      extend: (requestID: string) =>
+        transport.call<string>('Permissions_Extend', { requestId: requestID }),
     },
 
     // Settings_FleetSession (fleet-session-truth-01DOGF0A FR-1) plus the two
@@ -6624,6 +6634,7 @@ export function createFakeHarnessClient(
       revokeGrant: noop,
       resolve: noop,
       listPending: async () => [],
+      extend: async () => new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     },
     memory: {
       listChunks: async () => [],

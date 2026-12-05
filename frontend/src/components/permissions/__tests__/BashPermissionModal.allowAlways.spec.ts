@@ -65,6 +65,19 @@ describe('BashPermissionModal — unpersistable pattern', () => {
     expect(shown?.textContent?.trim()).toBe(line);
   });
 
+  // HARNESSUI-007: `chained` alone (the backend did not also set
+  // allow_always_unavailable) must still disable the button its label
+  // calls unavailable.
+  it('disables Allow always for a chained command even without allow_always_unavailable', async () => {
+    const btn = await mountWith({
+      ...pending(false),
+      resource_display: 'ls | wc -l',
+      surface: { bash: { allow_always_unavailable: false, chained: true } },
+    });
+    expect(btn!.disabled).toBe(true);
+    expect(btn!.textContent).toContain('unavailable for chained commands');
+  });
+
   it('keeps Allow always enabled for an ordinary pattern', async () => {
     const btn = await mountWith(pending(false));
     expect(btn).not.toBeNull();

@@ -929,6 +929,14 @@ func (b *Bindings) Permissions_Resolve(requestID string, decision string) error 
 	return b.api.Permissions().Resolve(b.ctx(), requestID, permissionsview.Decision(decision))
 }
 
+// Permissions_Extend restarts a pending prompt's timeout and returns the
+// new deadline (RFC 3339). Backs the permission modal's "I need more
+// time" control (WCAG 2.2 SC 2.2.1 Timing Adjustable).
+func (b *Bindings) Permissions_Extend(requestID string) (string, error) {
+	defer sentry.WrapBinding("Permissions_Extend")()
+	return b.api.Permissions().Extend(b.ctx(), requestID)
+}
+
 // Permissions_ListGrants enumerates accumulated grants — both persisted
 // `<family>_allow_*.cedar` files in <DataDir>/policy/ and the per-process
 // transient (Allow-once) cache. When family is non-empty ("bash" / "fs"
