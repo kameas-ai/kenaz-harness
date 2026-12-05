@@ -151,6 +151,17 @@ describe('SearchModal', () => {
   });
 
   // 3. result-click → router.push
+  // HARNESSUI-011: a failed search used to render 'No results for "…"'.
+  it('a failed search says it failed, not "No results"', async () => {
+    const wrapper = mountModal({ searchError: true });
+    await wrapper.find('input').setValue('anything');
+    vi.advanceTimersByTime(150);
+    await vi.runAllTimersAsync();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-testid="search-error"]').text()).toContain('search failed');
+    expect(wrapper.text()).not.toContain('No results');
+  });
+
   it('navigates to /sessions/<id>#<messageId> when a hit is clicked', async () => {
     const hit = fakeHit({ sessionId: 'sess-42', messageId: 'msg-7' });
     const wrapper = mountModal({ hits: [hit] });

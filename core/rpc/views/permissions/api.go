@@ -98,4 +98,10 @@ type PermissionsAPI interface {
 	// this to reconcile its modal queue on app start / after a hot
 	// reload.
 	ListPending(ctx context.Context) ([]PendingRequest, error)
+
+	// Extend restarts a pending prompt's timeout and returns the new
+	// deadline (RFC 3339, UTC). Backs the modal's "I need more time"
+	// control (WCAG 2.2 SC 2.2.1). Returns cedar.ErrUnknownRequest when
+	// the request has already resolved.
+	Extend(ctx context.Context, requestID string) (string, error)
 }

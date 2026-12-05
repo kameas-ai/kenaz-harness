@@ -77,6 +77,7 @@ import (
 	elicitview "github.com/kameas-ai/kenaz-harness/core/rpc/views/elicit"
 	llmview "github.com/kameas-ai/kenaz-harness/core/rpc/views/llm"
 	permissionsview "github.com/kameas-ai/kenaz-harness/core/rpc/views/permissions"
+	searchview "github.com/kameas-ai/kenaz-harness/core/rpc/views/search"
 	sessionsview "github.com/kameas-ai/kenaz-harness/core/rpc/views/sessions"
 	"github.com/kameas-ai/kenaz-harness/core/rpc/views/settings"
 	"github.com/kameas-ai/kenaz-harness/core/serve/authbroker"
@@ -687,6 +688,23 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 	case "Sessions_List":
 		return s.api.Sessions().List(ctx)
 
+	// Search_Sessions is read-only full-text search over session
+	// messages — the same messages Sessions_List / Sessions_ListMessages
+	// already serve — so a workbench user's Cmd+F stops answering
+	// "No results" to every query (HARNESSUI-011). Search_Unified is NOT
+	// served: it also reaches memory and audit, which this surface does
+	// not expose.
+	case "Search_Sessions":
+		var p struct {
+			Query   string                   `json:"query"`
+			Filters searchview.SearchFilters `json:"filters"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, errors.New("Search_Sessions: bad params: " + err.Error())
+		}
+		p.Filters.Corpora = nil
+		return s.api.Search().Search(ctx, p.Query, p.Filters)
+
 	case "Sessions_Get":
 		var p struct {
 			ID string `json:"id"`
@@ -1277,6 +1295,18 @@ func (s *Server) dispatch(ctx context.Context, method string, params json.RawMes
 			return nil, errors.New("Permissions_Resolve: bad params: " + err.Error())
 		}
 		return nil, s.api.Permissions().Resolve(ctx, p.RequestID, permissionsview.Decision(p.Decision))
+
+	// Permissions_Extend is the modal's "I need more time" (WCAG 2.2 SC
+	// 2.2.1). Served beside Resolve for the same reason: a countdown the
+	// workbench user cannot extend is a timer they can only lose to.
+	case "Permissions_Extend":
+		var p struct {
+			RequestID string `json:"requestId"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, errors.New("Permissions_Extend: bad params: " + err.Error())
+		}
+		return s.api.Permissions().Extend(ctx, p.RequestID)
 
 	// Permissions_ListPending mirrors Elicit_ListPending / Confirm_ListPending
 	// above: a served frontend that reconnects (or a workbench browser tab

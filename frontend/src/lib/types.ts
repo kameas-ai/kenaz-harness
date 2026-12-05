@@ -1724,15 +1724,28 @@ export type MarkdownExtensions = 'basic' | 'math' | 'diagrams' | 'all';
  *
  * Redaction contract: `args_summary` is a STRUCTURAL description only —
  * argument count, names, and JSON kinds ("2 arguments: content (string),
- * path (string)"). It never carries argument values. Do not render it as
- * if it were the call's arguments, and do not ask the backend for them:
- * the whole point of the summary is that the values never cross the RPC
- * boundary.
+ * path (string)"). `args` carries the values being approved
+ * (HARNESSUI-004), already redacted server-side by the event-log rule
+ * (core/toolloop.DisplayArgs → core/event/redact) and capped. Render
+ * `args`; fall back to `args_summary` only when `args` is absent.
  *
  * This replaces the pre-mission ConfirmToolRequest, which described a
  * `llm:tool-confirm-request` topic that nothing published and a
  * `LLM_ResolveConfirm` binding that resolved nothing.
  */
+/** One argument of a parked tool call. Mirrors core/toolloop.ConfirmArg. */
+export interface ToolConfirmArg {
+  name: string;
+  /** JSON kind: string, number, boolean, null, array, object. */
+  kind: string;
+  /** Redacted value; JSON (indented) for non-strings. */
+  value: string;
+  /** Value was cut at the server-side cap (64 KiB). */
+  truncated?: boolean;
+  /** Part of this value was replaced by a redaction placeholder. */
+  redacted?: boolean;
+}
+
 export interface ToolConfirmPending {
   /** Which session is parked. */
   session_id: string;
@@ -1746,6 +1759,11 @@ export interface ToolConfirmPending {
   tool: string;
   /** Structural args description. NEVER argument values. */
   args_summary: string;
+  /**
+   * The argument values being approved, redacted and capped server-side
+   * (core/toolloop.ConfirmArg). Absent for a call with no arguments.
+   */
+  args?: ToolConfirmArg[];
   /** The permission resolver's reason for the confirm_each verdict. */
   reason?: string;
 
@@ -4104,6 +4122,13 @@ export interface PermissionRequest {
   danger_copy?: string;
   // Filesystem-specific
   op?: 'read' | 'write' | 'delete' | 'move' | 'recipe_dir_add';
+  /** When the prompt was raised (RFC 3339). */
+  issued_at?: string;
+  /**
+   * When the registry denies it on its own (RFC 3339). The modal counts
+   * down to this and can push it back via permissions.extend.
+   */
+  deadline_at?: string;
   /**
    * The typed surface the flat fields were projected from
    * (FlatPermissionRequest.Surface). Only the fields a modal reads are

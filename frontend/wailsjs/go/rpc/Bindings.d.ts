@@ -262,6 +262,8 @@ export function ContextBootstrap_Health():Promise<fleet.ContextHealth>;
 
 export function ContextBootstrap_Resume(arg1:string):Promise<rpc.StartBootstrapRunResult>;
 
+export function ContextBootstrap_Sources():Promise<Array<rpc.BootstrapSource>>;
+
 export function ContextBootstrap_Start(arg1:rpc.StartBootstrapRunRequest):Promise<rpc.StartBootstrapRunResult>;
 
 export function ContextBootstrap_Status():Promise<contextbootstrap.RunStatus>;
@@ -589,6 +591,8 @@ export function Onboarding_RunBootstrap(arg1:Array<string>):Promise<string>;
 export function Onboarding_State():Promise<onboarding.OnboardingState>;
 
 export function Onboarding_Step(arg1:onboarding.StepRequest):Promise<onboarding.StepResponse>;
+
+export function Permissions_Extend(arg1:string):Promise<string>;
 
 export function Permissions_ListGrants(arg1:string):Promise<Array<permissions.Grant>>;
 

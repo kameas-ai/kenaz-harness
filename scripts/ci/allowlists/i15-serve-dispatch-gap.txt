@@ -998,6 +998,20 @@
 "Onboarding_RunBootstrap"
 "Onboarding_Step"
 
+# ContextBootstrap_Sources (HARNESSUI-016): the onboarding consent step's
+# connected-tools list. Its only caller is BootstrapStep inside
+# OnboardingDialog, which never opens in served mode for the reason given
+# for Onboarding_* above (Onboarding_State is not served, App.vue skips the
+# dialog on that failure). If it were reached, BootstrapStep shows the error
+# text and offers no Start -- never an invented list. Dated 2026-12-04.
+# Blocker: the onboarding dialog cannot open in a workbench while
+# Onboarding_State and the rest of Onboarding_* above are unserved, so
+# serving this one method would serve a step nobody can reach. It leaves
+# this list in the change that ports (or gates) Onboarding_*.
+# Owner: Nick Wisner (repo owner; nobody had claimed it -- the PR that
+# added it copied the neighbouring group's owner without asking).
+"ContextBootstrap_Sources"
+
 # Reachable from App.vue (shell-level, unconditional) and SettingsView.vue.
 # App.vue's call already degrades honestly (logged, onboarding skipped on
 # failure -- see the Onboarding_Begin/etc. note). Not gated by isServedMode()
@@ -1016,7 +1030,10 @@
 # WP07's classification scope. Dated 2026-08-21. Owner: alec -- likely PORT
 # (session search over already-synced session metadata seems VM-answerable) but
 # not decided here.
-"Search_Sessions"
+# 2026-12-04 (HARNESSUI-011): Search_Sessions PORTED and removed from this
+# list; both search surfaces now show the failure instead of "No results".
+# Search_Unified stays: it also reaches memory and audit, which the served
+# surface does not expose; the palette searches messages only there.
 "Search_Unified"
 
 # Reachable from SessionsView.vue directly, same reasoning as Handoff_* above

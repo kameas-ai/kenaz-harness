@@ -30,6 +30,7 @@
  *   lastCheckedAt : Unix-seconds timestamp of the most recent check
  */
 
+import { ServedUnsupportedError } from './errors';
 export interface UpdateStatus {
   currentVersion: string;
   available: boolean;
@@ -128,9 +129,11 @@ function bridge(): BridgeShape {
       : undefined;
   const b = w?.go?.rpc?.Bindings;
   if (!b) {
-    throw new Error(
-      'window.go.rpc.Bindings is not available. The harness frontend must run inside Wails.',
-    );
+    // No Wails bridge means the served (workbench) build. Throw the same
+    // typed error the served client uses, so views can show the
+    // NotAvailableInServedMode boundary instead of a raw bridge message
+    // (HARNESSUI-018).
+    throw new ServedUnsupportedError('Update_*');
   }
   return b as BridgeShape;
 }

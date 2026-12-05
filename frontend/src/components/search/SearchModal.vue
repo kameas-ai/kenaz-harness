@@ -47,6 +47,12 @@ const dateFrom = ref('');
 const dateTo = ref('');
 const hits = ref<SearchHit[]>([]);
 const loading = ref(false);
+/**
+ * Why the last search failed, or null. A failed search must never read
+ * as "No results" (HARNESSUI-011): that told every workbench user their
+ * words were nowhere in their history.
+ */
+const searchError = ref<string | null>(null);
 const highlightedIndex = ref(-1);
 
 function readFromRoute() {
@@ -119,12 +125,14 @@ async function runSearch() {
   if (roleFilter.value) filters.roleFilter = roleFilter.value;
   if (projectFilter.value) filters.projectId = projectFilter.value;
   loading.value = true;
+  searchError.value = null;
   try {
     const raw = await client.search.sessions(q, filters);
     hits.value = applyDateFilter(raw);
     highlightedIndex.value = hits.value.length > 0 ? 0 : -1;
-  } catch {
+  } catch (e: unknown) {
     hits.value = [];
+    searchError.value = e instanceof Error ? e.message : String(e);
   } finally {
     loading.value = false;
   }
@@ -281,7 +289,7 @@ onBeforeUnmount(() => {
 // ── computed ───────────────────────────────────────────────────────────
 const hasResults = computed(() => hits.value.length > 0);
 const showEmpty = computed(
-  () => !loading.value && query.value.trim() && !hasResults.value,
+  () => !loading.value && query.value.trim() && !hasResults.value && !searchError.value,
 );
 
 // ── project name lookup ────────────────────────────────────────────────
@@ -428,6 +436,16 @@ const projectMap = computed(() => {
               :is="() => renderSnippet(hit.snippet, hit.highlights)"
             />
           </p>
+        </li>
+
+        <!-- failure: never shown as "No results" -->
+        <li
+          v-if="searchError && query.trim() && !loading"
+          class="px-4 py-8 text-center text-sm text-signal-warn"
+          role="alert"
+          data-testid="search-error"
+        >
+          Search failed: {{ searchError }}
         </li>
 
         <!-- empty state -->

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/kameas-ai/kenaz-harness/core/policy/cedar"
 )
@@ -114,6 +115,18 @@ func (a *API) Resolve(_ context.Context, requestID string, decision Decision) er
 	}
 	d, scope := SplitScopedDecision(string(decision))
 	return a.registry.ResolveScoped(requestID, d, cedar.SourceGuest, scope)
+}
+
+// Extend implements PermissionsAPI.Extend.
+func (a *API) Extend(_ context.Context, requestID string) (string, error) {
+	if a == nil || a.registry == nil {
+		return "", ErrRegistryUnavailable
+	}
+	deadline, err := a.registry.Extend(requestID)
+	if err != nil {
+		return "", err
+	}
+	return deadline.UTC().Format(time.RFC3339Nano), nil
 }
 
 // SplitScopedDecision splits "<decision>[:<scope>]" into its parts.

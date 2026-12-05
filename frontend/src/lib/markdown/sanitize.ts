@@ -2,19 +2,138 @@
  * sanitize — DOMPurify wrapper with per-renderer profiles.
  *
  * Usage:
- *   sanitize(html)                  // default profile (GFM)
+ *   sanitize(html)                  // default profile: model / user markdown
  *   sanitize(html, 'katex')         // allows KaTeX class names + MathML
  *   sanitize(html, 'mermaid-svg')   // allows SVG, forbids <foreignObject>
  *
- * Security boundary: every path through MarkdownBlock.vue must call
- * sanitize before inserting into v-html. DOMPurify is the load-bearing
- * XSS guard — never bypass it.
+ * Security boundary: every path that puts model output, tool output or
+ * artifact text into the DOM must call sanitize() before inserting it
+ * with v-html / innerHTML. This module is the only place that may call
+ * DOMPurify (HARNESSUI-001); `__tests__/sanitizeBoundary.spec.ts` fails
+ * the build when another file imports it. Model output is untrusted
+ * wherever it is used (OWASP Top 10 for LLM Applications 2025, LLM05
+ * Improper Output Handling).
+ *
+ * What the default profile removes, beyond DOMPurify's own defaults:
+ *   - inline `style` (F-005): CSS can draw a full-window overlay;
+ *   - `class` tokens outside a short allowlist: the app's own utility
+ *     classes (`fixed inset-0 z-50` …) would otherwise do the same thing;
+ *   - form controls, dialogs and embedded media (fake prompts and
+ *     buttons that look like the app's own);
+ *   - link targets other than absolute http(s) and mailto URLs. Kept
+ *     links get `target="_blank" rel="noopener noreferrer"`, and the
+ *     renderers open them through `openSafeLink` (lib/markdown/links.ts)
+ *     instead of navigating the app (HARNESSUI-003).
  */
 import DOMPurify from 'dompurify';
+import { isSafeLinkHref } from './links';
 
 export type SanitizeProfile = 'default' | 'katex' | 'mermaid-svg';
 
 type DomPurifyConfig = Parameters<typeof DOMPurify.sanitize>[1];
+
+/**
+ * A private DOMPurify instance, so the hooks below apply only to calls made
+ * through this module and never leak into a third-party caller of the
+ * shared default instance.
+ */
+const purifier = DOMPurify(window);
+
+/** Which profile the current (synchronous) sanitize call runs under. */
+let activeProfile: SanitizeProfile = 'default';
+
+/**
+ * Class tokens model-authored markup may keep under the default profile.
+ * marked emits `language-*` on fenced code; the chat renderer wraps code
+ * and math in the three named containers. Everything else is dropped so
+ * markup cannot borrow the app's layout classes.
+ */
+const DEFAULT_CLASS_ALLOW = /^(language-[\w+#.-]+|code-block-wrap|math-inline|math-display)$/;
+
+/**
+ * Tags removed under the default profile: controls that can pose as the
+ * app's own prompts, and elements that load or embed outside content.
+ * GFM task lists keep their checkbox (see the hook below).
+ */
+const DEFAULT_FORBID_TAGS = [
+  'form',
+  'button',
+  'select',
+  'option',
+  'optgroup',
+  'textarea',
+  'datalist',
+  'fieldset',
+  'dialog',
+  'template',
+  'iframe',
+  'frame',
+  'frameset',
+  'object',
+  'embed',
+  'video',
+  'audio',
+  'source',
+  'track',
+  'picture',
+  'meta',
+  'link',
+  'base',
+  'style',
+];
+
+purifier.addHook('afterSanitizeAttributes', (node) => {
+  const el = node as Element;
+  if (!el || typeof el.getAttribute !== 'function') return;
+  const tag = (el.nodeName || '').toLowerCase();
+
+  // Links: keep only absolute http(s) / mailto, and open them away from
+  // the app. Applies to every profile (mermaid SVG can carry <a> too).
+  if (tag === 'a') {
+    const href = el.getAttribute('href');
+    if (href !== null && !isSafeLinkHref(href)) {
+      el.removeAttribute('href');
+    }
+    el.removeAttribute('xlink:href');
+    if (el.hasAttribute('href')) {
+      el.setAttribute('target', '_blank');
+      el.setAttribute('rel', 'noopener noreferrer');
+    } else {
+      el.removeAttribute('target');
+      el.removeAttribute('rel');
+    }
+  }
+
+  if (activeProfile !== 'default') return;
+
+  // `popover` / `autofocus` can lift markup into the top layer or steal
+  // focus from the composer.
+  el.removeAttribute('popover');
+  el.removeAttribute('autofocus');
+
+  if (el.hasAttribute('class')) {
+    const kept = (el.getAttribute('class') ?? '')
+      .split(/\s+/)
+      .filter((c) => DEFAULT_CLASS_ALLOW.test(c));
+    if (kept.length) el.setAttribute('class', kept.join(' '));
+    else el.removeAttribute('class');
+  }
+
+  // GFM task lists render `<input type="checkbox" disabled>`; any other
+  // input is a fake control and is emptied of meaning.
+  if (tag === 'input') {
+    if ((el.getAttribute('type') ?? '').toLowerCase() !== 'checkbox') {
+      el.parentNode?.removeChild(el);
+      return;
+    }
+    for (const attr of Array.from(el.attributes)) {
+      if (!['type', 'checked', 'disabled'].includes(attr.name)) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    el.setAttribute('disabled', '');
+  }
+});
 
 /** Tags DOMPurify allows in its default set that we always keep. */
 const BASE_CONFIG: DomPurifyConfig = {
@@ -34,7 +153,7 @@ const BASE_CONFIG: DomPurifyConfig = {
   // FORBID_ATTR overrides ADD_ATTR so SVG profiles that add `style` back
   // (mermaid output) are also blocked here — accept the trade-off; the
   // safe rendering path is class names from tokens.css, not inline CSS.
-  FORBID_ATTR: ['style'],
+  FORBID_ATTR: ['style', 'popover', 'autofocus', 'formaction', 'srcset'],
 };
 
 /**
@@ -352,31 +471,60 @@ const SVG_EXTRA_ATTRS = [
 ];
 
 export function sanitize(html: string, profile: SanitizeProfile = 'default'): string {
-  if (profile === 'katex') {
-    return DOMPurify.sanitize(html, {
+  activeProfile = profile;
+  try {
+    if (profile === 'katex') {
+      return purifier.sanitize(html, {
+        ...BASE_CONFIG,
+        ADD_TAGS: KATEX_EXTRA_TAGS,
+        ADD_ATTR: [...(BASE_CONFIG!.ADD_ATTR as string[]), ...KATEX_EXTRA_ATTRS],
+        RETURN_DOM_FRAGMENT: false,
+        RETURN_DOM: false,
+      }) as string;
+    }
+
+    if (profile === 'mermaid-svg') {
+      return purifier.sanitize(html, {
+        ...BASE_CONFIG,
+        ADD_TAGS: SVG_EXTRA_TAGS,
+        ADD_ATTR: [...(BASE_CONFIG!.ADD_ATTR as string[]), ...SVG_EXTRA_ATTRS],
+        FORBID_TAGS: ['foreignObject', 'script', 'iframe'],
+        RETURN_DOM_FRAGMENT: false,
+        RETURN_DOM: false,
+      }) as string;
+    }
+
+    // default — GFM HTML from model, tool or artifact text.
+    return purifier.sanitize(html, {
       ...BASE_CONFIG,
+      FORBID_TAGS: DEFAULT_FORBID_TAGS,
+      RETURN_DOM_FRAGMENT: false,
+      RETURN_DOM: false,
+    }) as string;
+  } finally {
+    activeProfile = 'default';
+  }
+}
+
+/**
+ * Sanitise markup that KaTeX itself generated (renderToString with
+ * `trust: false`). KaTeX lays math out with inline `style` (heights,
+ * vertical offsets), so this path keeps `style` that the default
+ * profile forbids. Never pass anything but KaTeX output here: the
+ * styles are only safe because KaTeX builds them from validated sizes
+ * and colours, and the caller bounds sizes with `maxSize`.
+ */
+export function sanitizeKatexOutput(html: string): string {
+  activeProfile = 'katex';
+  try {
+    return purifier.sanitize(html, {
       ADD_TAGS: KATEX_EXTRA_TAGS,
-      ADD_ATTR: [...(BASE_CONFIG!.ADD_ATTR as string[]), ...KATEX_EXTRA_ATTRS],
+      ADD_ATTR: ['class', 'aria-hidden', 'focusable', ...KATEX_EXTRA_ATTRS],
+      FORBID_TAGS: ['foreignObject', 'script', 'iframe', 'style', 'a'],
       RETURN_DOM_FRAGMENT: false,
       RETURN_DOM: false,
     }) as string;
+  } finally {
+    activeProfile = 'default';
   }
-
-  if (profile === 'mermaid-svg') {
-    return DOMPurify.sanitize(html, {
-      ...BASE_CONFIG,
-      ADD_TAGS: SVG_EXTRA_TAGS,
-      ADD_ATTR: [...(BASE_CONFIG!.ADD_ATTR as string[]), ...SVG_EXTRA_ATTRS],
-      FORBID_TAGS: ['foreignObject', 'script', 'iframe'],
-      RETURN_DOM_FRAGMENT: false,
-      RETURN_DOM: false,
-    }) as string;
-  }
-
-  // default — GFM HTML only
-  return DOMPurify.sanitize(html, {
-    ...BASE_CONFIG,
-    RETURN_DOM_FRAGMENT: false,
-    RETURN_DOM: false,
-  }) as string;
 }

@@ -11,6 +11,7 @@ import {
   createFakeUpdateClient,
   type UpdateStatus,
 } from '@/lib/updateClient';
+import { ServedUnsupportedError } from '@/lib/errors';
 
 interface FakeBindings {
   Update_Status: ReturnType<typeof vi.fn>;
@@ -65,10 +66,14 @@ describe('createUpdateClient (live bridge)', () => {
     uninstallBindings();
   });
 
-  it('throws when the bridge is missing', () => {
+  // HARNESSUI-018: with no Wails bridge (the served build) the client
+  // throws the typed ServedUnsupportedError views can classify, not a raw
+  // "must run inside Wails" message.
+  it('throws ServedUnsupportedError when the bridge is missing', () => {
     uninstallBindings();
     const client = createUpdateClient();
-    expect(() => client.status()).toThrow(/window\.go\.rpc\.Bindings/);
+    expect(() => client.status()).toThrow(ServedUnsupportedError);
+    expect(() => client.status()).toThrow(/Update_\*/);
   });
 
   it('round-trips status() through Update_Status', async () => {

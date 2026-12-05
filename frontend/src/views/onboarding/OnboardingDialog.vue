@@ -41,8 +41,6 @@ const client = useHarnessClient();
 //   starter-pick — curated starter selection (assistant handoff)
 const phase = ref<'phase1' | 'bootstrap' | 'starter-pick'>('phase1');
 
-// Default connector list seeded into BootstrapStep when the recipe is unavailable.
-const defaultBootstrapSources = ['gmail', 'slack', 'github'];
 const card = ref<OnboardingCard | null>(null);
 const currentState = ref<string>('welcome');
 const fieldValues = ref<Record<string, string>>({});
@@ -74,30 +72,28 @@ async function refreshCard() {
   }
 }
 
+/**
+ * The starters are whatever the backend ships (onboarding.listStarters,
+ * the same list restartPhase2 resolves ids against). There is no local
+ * fallback list: an invented starter could only ever fail when picked
+ * ("unknown starter"), so an empty or failed load shows an honest empty
+ * state with "Just chat" instead (HARNESSUI-015).
+ */
+const startersError = ref<string | null>(null);
+
 async function loadStarters() {
+  startersError.value = null;
   try {
-    const list = await client.onboarding.listStarters();
-    if (list.length > 0) {
-      starters.value = list;
-    } else {
-      // Fallback embedded starters if backend returns empty.
-      starters.value = [
-        { id: 'code', title: 'Set me up for code work', description: 'Anthropic Claude + filesystem + git MCP.' },
-        { id: 'writing', title: 'Set me up for writing', description: 'Claude + filesystem + brave-search.' },
-        { id: 'research', title: 'Set me up for research', description: 'Claude + brave-search + fetch + arxiv.' },
-        { id: 'data', title: 'Set me up for data analysis', description: 'Claude + python-runtime.' },
-        { id: 'chat', title: 'Just chat', description: 'Skip the assisted setup.' },
-      ];
-    }
-  } catch {
-    starters.value = [
-      { id: 'code', title: 'Set me up for code work', description: 'Anthropic Claude + filesystem + git MCP.' },
-      { id: 'writing', title: 'Set me up for writing', description: 'Claude + filesystem + brave-search.' },
-      { id: 'research', title: 'Set me up for research', description: 'Claude + brave-search + fetch + arxiv.' },
-      { id: 'data', title: 'Set me up for data analysis', description: 'Claude + python-runtime.' },
-      { id: 'chat', title: 'Just chat', description: 'Skip the assisted setup.' },
-    ];
+    starters.value = await client.onboarding.listStarters();
+  } catch (e: unknown) {
+    starters.value = [];
+    startersError.value = e instanceof Error ? e.message : String(e);
   }
+}
+
+async function justChat() {
+  try { await client.onboarding.dismiss(); } catch { /* best-effort */ }
+  emit('close');
 }
 
 async function onAction(id: string) {
@@ -237,28 +233,36 @@ watch(
           <p class="dialog-bootstrap-heading">Build your personal context</p>
           <p class="dialog-bootstrap-sub">
             Let Kenaz learn from your connected tools to build a personal context graph.
-            You can skip this and run it later from Settings.
+            You can skip this step.
           </p>
-          <BootstrapStep
-            :sources="defaultBootstrapSources"
-            @done="onBootstrapDone"
-          />
+          <BootstrapStep @done="onBootstrapDone" />
           <div class="dialog-actions dialog-bootstrap-actions">
             <button @click="skipBootstrap">Skip for now</button>
           </div>
         </template>
 
         <template v-else-if="phase === 'starter-pick'">
-          <p>Pick a starter — the onboarding agent will configure the harness for that workflow.</p>
-          <p v-if="errorMsg" class="dialog-error">{{ errorMsg }}</p>
-          <ul class="starter-list">
-            <li v-for="s in starters" :key="s.id">
-              <button class="starter-card" :disabled="submitting" @click="onPickStarter(s)">
-                <strong>{{ s.title }}</strong>
-                <span>{{ s.description }}</span>
-              </button>
-            </li>
-          </ul>
+          <template v-if="starters.length > 0">
+            <p>Pick a starter — the onboarding agent will configure the harness for that workflow.</p>
+            <p v-if="errorMsg" class="dialog-error">{{ errorMsg }}</p>
+            <ul class="starter-list" data-testid="starter-list">
+              <li v-for="s in starters" :key="s.id">
+                <button class="starter-card" :disabled="submitting" @click="onPickStarter(s)">
+                  <strong>{{ s.title }}</strong>
+                  <span>{{ s.description }}</span>
+                </button>
+              </li>
+            </ul>
+          </template>
+          <template v-else>
+            <p data-testid="starters-empty">No starters are available, so there is nothing to set up here.</p>
+            <p v-if="startersError" class="dialog-error" data-testid="starters-error">
+              Could not load starters: {{ startersError }}
+            </p>
+          </template>
+          <div v-if="!starters.some((s) => s.id === 'chat')" class="dialog-actions">
+            <button class="primary" data-testid="starter-just-chat" @click="justChat">Just chat</button>
+          </div>
         </template>
       </section>
     </div>

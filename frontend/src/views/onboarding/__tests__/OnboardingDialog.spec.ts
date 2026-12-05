@@ -167,3 +167,63 @@ describe('OnboardingDialog', () => {
     expect(wrapper2.find('[data-testid="bootstrap-step"]').exists()).toBe(true);
   });
 });
+
+// HARNESSUI-015: the starter list is the backend's, or an honest empty
+// state. The five invented starters (code, writing, research, data, chat)
+// are gone: picking one could only ever fail with "unknown starter".
+describe('OnboardingDialog — starters', () => {
+  async function toStarterPick(listStarters: () => Promise<unknown>) {
+    const client = createFakeHarnessClient({
+      onboarding: {
+        begin: async () => ({
+          state: 'welcome',
+          card: { title: 'Welcome', actions: [{ id: 'next', label: 'Get started', primary: true }] },
+        }),
+        step: async () => ({ state: 'done', card: { title: 'Done' } }),
+        listStarters,
+        dismiss: vi.fn().mockResolvedValue(undefined),
+        restartPhase2: vi.fn().mockResolvedValue({ sessionId: 's-1' }),
+        runBootstrap: vi.fn().mockResolvedValue(''),
+      } as any,
+    });
+    const wrapper = mount(OnboardingDialog, {
+      props: { open: true },
+      global: { provide: { [HarnessClientKey as symbol]: client } },
+    });
+    await flushPromises();
+    await wrapper.findAll('button').find((b) => b.text().includes('Get started'))!.trigger('click');
+    await flushPromises();
+    await wrapper.findAll('button').find((b) => b.text().includes('Skip for now'))!.trigger('click');
+    await flushPromises();
+    return { wrapper, client };
+  }
+
+  it('an empty list shows an empty state and no invented starters', async () => {
+    const { wrapper } = await toStarterPick(async () => []);
+    expect(wrapper.find('[data-testid="starters-empty"]').exists()).toBe(true);
+    for (const t of ['code work', 'writing', 'research', 'data analysis']) {
+      expect(wrapper.text()).not.toContain(t);
+    }
+    expect(wrapper.find('[data-testid="starter-just-chat"]').exists()).toBe(true);
+  });
+
+  it('a failed load shows the error and Just chat, which dismisses', async () => {
+    const { wrapper, client } = await toStarterPick(async () => {
+      throw new Error('starters file unreadable');
+    });
+    expect(wrapper.find('[data-testid="starters-error"]').text()).toContain('starters file unreadable');
+    expect(wrapper.text()).not.toContain('Set me up for code work');
+    await wrapper.find('[data-testid="starter-just-chat"]').trigger('click');
+    await flushPromises();
+    expect(client.onboarding.dismiss).toHaveBeenCalled();
+    expect(wrapper.emitted('close')).toBeTruthy();
+  });
+
+  it('renders the backend starters when there are some', async () => {
+    const { wrapper } = await toStarterPick(async () => [
+      { id: 'ops', title: 'Set me up for ops', description: 'From the backend.' },
+    ]);
+    expect(wrapper.find('[data-testid="starter-list"]').text()).toContain('Set me up for ops');
+    expect(wrapper.find('[data-testid="starters-empty"]').exists()).toBe(false);
+  });
+});

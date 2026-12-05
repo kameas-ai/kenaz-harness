@@ -28,6 +28,7 @@ export type ServedSurface =
   | 'nav.knowledge'
   | 'nav.library'
   | 'nav.settings'
+  | 'nav.permissions'
   // Settings › Authoring
   | 'graphs'
   // Session chrome
@@ -36,7 +37,9 @@ export type ServedSurface =
   | 'session.purgeRemote'
   | 'session.export'
   | 'session.move'
-  | 'session.suggestTitle';
+  | 'session.suggestTitle'
+  | 'session.resume'
+  | 'session.saveArtifact';
 
 const DESKTOP_ONLY_HINT = 'Configure it in Kenaz on the host.';
 
@@ -52,6 +55,11 @@ export const SERVED_SURFACES: Readonly<Record<ServedSurface, string | null>> = {
   // Fleet telemetry consent and Agent Profiles are served; the rest of
   // Settings says so on the page.
   'nav.settings': null,
+  // Permissions_ListGrants / RevokeGrant / the dials and BlockedRequests_*
+  // are not in methods.go; Permissions_Resolve / Extend / ListPending are,
+  // so prompts still work (HARNESSUI-018).
+  'nav.permissions':
+    'Saved permission grants are not available in the workbench. Permission prompts still appear here when a tool asks.',
   graphs: 'Agent graph authoring and runs are not available in the workbench.',
   'session.syncToFleet': 'Fleet sync is not available in the workbench.',
   'session.share': 'Sharing is not available in the workbench.',
@@ -60,6 +68,14 @@ export const SERVED_SURFACES: Readonly<Record<ServedSurface, string | null>> = {
   // Sessions_MoveToProject and Sessions_SuggestTitle are in methods.go.
   'session.move': null,
   'session.suggestTitle': null,
+  // Sessions_ResumeMessage reopens the stream over a desktop-only path;
+  // it is not in methods.go (HARNESSUI-008).
+  'session.resume':
+    'Resuming a dropped reply is not available in the workbench. Send your request again.',
+  // Sessions_SaveAsArtifact and the Artifacts_* views (Library › Captured)
+  // are not in methods.go, so a saved artifact would have nowhere to be
+  // seen even if the save were routed (HARNESSUI-010).
+  'session.saveArtifact': 'Saving messages as artifacts is not available in the workbench.',
 };
 
 /**

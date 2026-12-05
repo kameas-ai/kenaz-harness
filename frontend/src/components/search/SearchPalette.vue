@@ -5,6 +5,7 @@ import { Search } from '@/shell/icons';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import type { SearchHit, SearchHighlight } from '@/lib/harnessClient';
 import { useSearchPalette } from '@/lib/useSearchPalette';
+import { isServedMode } from '@/lib/useServedMode';
 
 /**
  * SearchPalette — floating ⌘K search overlay.
@@ -40,6 +41,14 @@ const inputEl = ref<HTMLInputElement | null>(null);
 const query = ref('');
 const hits = ref<SearchHit[]>([]);
 const loading = ref(false);
+/** Why the last search failed, or null — never shown as "No results". */
+const searchError = ref<string | null>(null);
+/**
+ * The workbench serves message search only (Search_Sessions); unified
+ * search also reaches memory and audit, which it does not expose. There
+ * the palette searches messages and says so (HARNESSUI-011).
+ */
+const messagesOnly = isServedMode();
 const highlightedIndex = ref(-1);
 const resultListEl = ref<HTMLElement | null>(null);
 
@@ -47,6 +56,12 @@ const resultListEl = ref<HTMLElement | null>(null);
 /** All corpus identifiers available for filtering. */
 const ALL_CORPORA = ['messages', 'artifacts', 'memory', 'corpus', 'audit'] as const;
 type CorpusId = (typeof ALL_CORPORA)[number];
+/**
+ * Corpora offered as filter chips. "corpus" is still searched (no filter
+ * = every corpus) but has no chip: the Corpora surface it names was
+ * retired into Knowledge › Curated.
+ */
+const CHIP_CORPORA: readonly CorpusId[] = ['messages', 'artifacts', 'memory', 'audit'];
 
 /** Human-readable label for each corpus. */
 const CORPUS_LABEL: Record<CorpusId, string> = {
@@ -72,8 +87,8 @@ function toggleCorpus(c: CorpusId) {
   } else {
     next.add(c);
   }
-  // If all corpora are selected, treat it as "no filter".
-  if (next.size === ALL_CORPORA.length) {
+  // If every chip is selected, treat it as "no filter".
+  if (next.size === CHIP_CORPORA.length) {
     activeCorpora.value = new Set();
   } else {
     activeCorpora.value = next;
@@ -124,12 +139,19 @@ async function runSearch() {
     return;
   }
   loading.value = true;
+  searchError.value = null;
   try {
-    const corpora = corpusFilterArg();
-    hits.value = await client.search.unified(q, corpora ? { corpora } : {});
+    if (messagesOnly) {
+      const raw = await client.search.sessions(q, {});
+      hits.value = raw.map((h) => ({ ...h, corpus: h.corpus ?? 'messages' }));
+    } else {
+      const corpora = corpusFilterArg();
+      hits.value = await client.search.unified(q, corpora ? { corpora } : {});
+    }
     highlightedIndex.value = hits.value.length > 0 ? 0 : -1;
-  } catch {
+  } catch (e: unknown) {
     hits.value = [];
+    searchError.value = e instanceof Error ? e.message : String(e);
   } finally {
     loading.value = false;
   }
@@ -223,10 +245,22 @@ function openHit(hit: SearchHit) {
   if (hit.sessionId) {
     const hash = hit.messageId ? `#${hit.messageId}` : '';
     void router.push(`/sessions/${hit.sessionId}${hash}`);
+    return;
   }
-  // Artifacts, memory, corpus, audit hits without a session — no navigation
-  // for now; the palette simply closes.
+  // A hit with no session opens the surface that lists its corpus, so
+  // the click is never a silent close (HARNESSUI-011). These views do not
+  // yet focus a single item from a link.
+  const home = CORPUS_HOME[hit.corpus ?? ''];
+  if (home) void router.push(home);
 }
+
+/** Where each non-message corpus lives in the app. */
+const CORPUS_HOME: Record<string, string> = {
+  artifacts: '/library/captured',
+  memory: '/knowledge/learned',
+  corpus: '/knowledge/curated',
+  audit: '/audit',
+};
 
 // ── snippet rendering (no v-html) ──────────────────────────────────────
 function renderSnippet(text: string, highlights: SearchHighlight[]): VNode[] {
@@ -276,7 +310,7 @@ function relativeTime(iso: string): string {
 // ── computed ───────────────────────────────────────────────────────────
 const hasResults = computed(() => hits.value.length > 0);
 const showEmpty = computed(
-  () => !loading.value && query.value.trim() && !hasResults.value,
+  () => !loading.value && query.value.trim() && !hasResults.value && !searchError.value,
 );
 
 onBeforeUnmount(() => {
@@ -347,7 +381,7 @@ onBeforeUnmount(() => {
         data-testid="search-palette-corpus-filters"
       >
         <button
-          v-for="c in ALL_CORPORA"
+          v-for="c in (messagesOnly ? [] : CHIP_CORPORA)"
           :key="c"
           type="button"
           class="px-2 py-0.5 rounded-full text-caption font-medium border transition-opacity"
@@ -420,6 +454,16 @@ onBeforeUnmount(() => {
           </p>
         </li>
 
+        <!-- Failure — never shown as "No results" -->
+        <li
+          v-if="searchError && query.trim() && !loading"
+          class="px-4 py-8 text-center text-sm text-signal-warn"
+          role="alert"
+          data-testid="search-palette-error"
+        >
+          Search failed: {{ searchError }}
+        </li>
+
         <!-- Empty state — no results for a query -->
         <li
           v-if="showEmpty"
@@ -436,7 +480,9 @@ onBeforeUnmount(() => {
           class="px-4 py-8 text-center text-sm text-ink-subtle"
           data-testid="search-palette-placeholder"
         >
-          Type to search across messages, artifacts, memory, corpus, and audit
+          {{ messagesOnly
+            ? 'Type to search your messages'
+            : 'Type to search across messages, artifacts, memory, corpus, and audit' }}
         </li>
       </ul>
 

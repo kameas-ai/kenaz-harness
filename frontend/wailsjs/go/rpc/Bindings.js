@@ -394,6 +394,10 @@ export function ContextBootstrap_Resume(arg1) {
   return window['go']['rpc']['Bindings']['ContextBootstrap_Resume'](arg1);
 }
 
+export function ContextBootstrap_Sources() {
+  return window['go']['rpc']['Bindings']['ContextBootstrap_Sources']();
+}
+
 export function ContextBootstrap_Start(arg1) {
   return window['go']['rpc']['Bindings']['ContextBootstrap_Start'](arg1);
 }
@@ -1048,6 +1052,10 @@ export function Onboarding_State() {
 
 export function Onboarding_Step(arg1) {
   return window['go']['rpc']['Bindings']['Onboarding_Step'](arg1);
+}
+
+export function Permissions_Extend(arg1) {
+  return window['go']['rpc']['Bindings']['Permissions_Extend'](arg1);
 }
 
 export function Permissions_ListGrants(arg1) {

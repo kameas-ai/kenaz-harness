@@ -924,6 +924,7 @@ interface WailsBindingsLike {
   Permissions_ListGrants(family: string): Promise<PermissionGrant[]>;
   Permissions_RevokeGrant(id: string): Promise<void>;
   Permissions_Resolve(requestID: string, decision: string): Promise<void>;
+  Permissions_Extend(requestID: string): Promise<string>;
   // consent-surfaces-truth-01PMTR01 WP03 — rehydration on reload.
   Permissions_ListPending(): Promise<PermissionRequest[]>;
   // WP06 — reintegration propose + commit.
@@ -958,6 +959,7 @@ interface WailsBindingsLike {
   ContextBootstrap_Status(): Promise<ContextBootstrapRunStatus>;
   ContextBootstrap_Resume(runID: string): Promise<StartBootstrapRunResult>;
   ContextBootstrap_Health(): Promise<ContextHealth>;
+  ContextBootstrap_Sources(): Promise<BootstrapSource[]>;
 
   // ── Elicitation (ask-user-question-interactive-01KZNP3G WP04-WP06) ──
   //
@@ -2820,6 +2822,12 @@ export interface PermissionsClient {
    * registry's 5-minute timeout fail-closed denies it.
    */
   listPending(): Promise<PermissionRequest[]>;
+  /**
+   * Restart a pending prompt's timeout ("I need more time", WCAG 2.2
+   * SC 2.2.1). Resolves to the new deadline (RFC 3339). Rejects with the
+   * registry's unknown-request error when the prompt already resolved.
+   */
+  extend(requestID: string): Promise<string>;
 }
 
 /**
@@ -3691,6 +3699,17 @@ export interface ContextBootstrapClient {
   resume(runID: string): Promise<StartBootstrapRunResult>;
   /** Read the context-graph health rollup for the compact card. */
   health(): Promise<ContextHealth>;
+  /**
+   * Connectors a run could read right now: recipe connectors whose MCP
+   * server is running. The onboarding consent step offers only these.
+   */
+  sources(): Promise<BootstrapSource[]>;
+}
+
+/** One connector a bootstrap run may read. Mirrors rpc.BootstrapSource. */
+export interface BootstrapSource {
+  id: string;
+  label: string;
 }
 
 /**
@@ -4970,6 +4989,7 @@ export function createHarnessClient(): HarnessClient {
       resolve: (requestID, decision) =>
         b().Permissions_Resolve(requestID, decision),
       listPending: () => b().Permissions_ListPending(),
+      extend: (requestID) => b().Permissions_Extend(requestID),
     },
     memory: {
       listChunks: (filter) => b().Memory_ListChunks(filter ?? {}),
@@ -5186,6 +5206,7 @@ export function createHarnessClient(): HarnessClient {
       status: () => b().ContextBootstrap_Status(),
       resume: (runID) => b().ContextBootstrap_Resume(runID),
       health: () => b().ContextBootstrap_Health(),
+      sources: () => b().ContextBootstrap_Sources(),
     },
     elicit: {
       submitAnswer: (requestID, answerJSON, cancelled) =>
@@ -5844,6 +5865,16 @@ export function createServedHarnessClient(opts?: {
       list: () => transport.call<Project[]>('Projects_List'),
     },
 
+    // Message search is served (HARNESSUI-011): it reads the same session
+    // messages Sessions_ListMessages already serves. Unified search also
+    // reaches memory and audit, which the workbench does not expose, so it
+    // stays unported and rejects with ServedUnsupportedError.
+    search: {
+      ...base.search,
+      sessions: (query: string, filters?: SearchFilters) =>
+        transport.call<SearchHit[]>('Search_Sessions', { query, filters: filters ?? {} }),
+    },
+
     // The whole Documents flow — list, open, edit with conflict detection,
     // preview, build a local site into the workspace — completes inside a
     // workbench, so every method is wired (contracts/documents-rpc.md §5).
@@ -5913,6 +5944,8 @@ export function createServedHarnessClient(opts?: {
         }),
       listPending: () =>
         transport.call<PermissionRequest[]>('Permissions_ListPending'),
+      extend: (requestID: string) =>
+        transport.call<string>('Permissions_Extend', { requestId: requestID }),
     },
 
     // Settings_FleetSession (fleet-session-truth-01DOGF0A FR-1) plus the two
@@ -6624,6 +6657,7 @@ export function createFakeHarnessClient(
       revokeGrant: noop,
       resolve: noop,
       listPending: async () => [],
+      extend: async () => new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     },
     memory: {
       listChunks: async () => [],
@@ -7174,6 +7208,7 @@ export function createFakeHarnessClient(
       status: async () => ({ run_id: '', phase: 'idle', connectors: [], total_nodes_written: 0 }),
       resume: async () => ({ run_id: '', recipe_version: '', status: 'idle', fleet_backed: false }),
       health: async () => ({ total_nodes: 0, nodes_by_source_kind: {}, connected_sources: [] }),
+      sources: async () => [],
     },
     elicit: {
       submitAnswer: noop,

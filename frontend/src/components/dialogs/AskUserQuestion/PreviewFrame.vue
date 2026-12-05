@@ -19,9 +19,11 @@
  * path — remote URLs are blocked by the app's CSP (connect-src 'none').
  */
 
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
+import { HarnessClientKey } from '@/lib/harnessClientContext';
 import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { sanitize } from '@/lib/markdown/sanitize';
+import { openSafeLink, openInNewWindow } from '@/lib/markdown/links';
 
 export type PreviewKind =
   | 'markdown'
@@ -49,14 +51,14 @@ const props = withDefaults(
 const markdownHtml = computed<string>(() => {
   if (props.kind !== 'markdown') return '';
   const raw = marked(props.content, { async: false }) as string;
-  return DOMPurify.sanitize(raw);
+  return sanitize(raw);
 });
 
 // ── html ───────────────────────────────────────────────────────────────
 
 const sanitisedHtml = computed<string>(() => {
   if (props.kind !== 'html') return '';
-  return DOMPurify.sanitize(props.content);
+  return sanitize(props.content);
 });
 
 // ── diff ───────────────────────────────────────────────────────────────
@@ -112,6 +114,15 @@ const imageSrc = computed<string>(() => {
   // Block remote URLs — return empty so the placeholder renders.
   return '';
 });
+
+// Links in previewed content open in the user's browser, never in the
+// app's own window (HARNESSUI-003).
+const linkClient = inject(HarnessClientKey, null);
+function onContentClick(event: MouseEvent): void {
+  openSafeLink(event, (url) =>
+    linkClient ? linkClient.openExternalURL(url) : openInNewWindow(url),
+  );
+}
 </script>
 
 <template>
@@ -137,7 +148,7 @@ const imageSrc = computed<string>(() => {
     </div>
 
     <!-- Content area -->
-    <div class="flex-1 overflow-auto p-4">
+    <div class="flex-1 overflow-auto p-4" @click="onContentClick">
       <!-- markdown -->
       <div
         v-if="kind === 'markdown'"
