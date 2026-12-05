@@ -10,12 +10,36 @@
  *      reactive state, so they fire an event instead).
  *
  * Visuals stay deliberately neutral: a small, low-contrast pill with
- * the toast message and an optional Undo link. Auto-dismiss after 5s.
+ * the toast message and an optional Undo link. A plain toast leaves
+ * after 5s, paused while the pointer is over it or focus is inside it;
+ * one with Undo or actions stays until dismissed (useToastQueue).
  */
+
 import { onBeforeUnmount, onMounted } from 'vue';
-import { push, dismiss, invokeUndo, invokeAction, useToastQueue } from '@/composables/useToastQueue';
+import {
+  push,
+  dismiss,
+  invokeUndo,
+  invokeAction,
+  pause,
+  resume,
+  useToastQueue,
+} from '@/composables/useToastQueue';
 
 const { toasts } = useToastQueue();
+
+/** Resume only when focus has left the toast, not moved within it. */
+function onFocusOut(id: number, evt: FocusEvent) {
+  const to = evt.relatedTarget as Node | null;
+  if (to && (evt.currentTarget as HTMLElement).contains(to)) return;
+  resume(id);
+}
+
+/** Leaving with the pointer does not restart the timer while focus is inside. */
+function onMouseLeave(id: number, evt: MouseEvent) {
+  if ((evt.currentTarget as HTMLElement).contains(document.activeElement)) return;
+  resume(id);
+}
 
 interface MdToastDetail {
   message: string;
@@ -45,6 +69,10 @@ onBeforeUnmount(() => {
       class="toast"
       :data-testid="`toast-${t.id}`"
       role="status"
+      @mouseenter="pause(t.id)"
+      @mouseleave="onMouseLeave(t.id, $event)"
+      @focusin="pause(t.id)"
+      @focusout="onFocusOut(t.id, $event)"
     >
       <span class="toast-msg">{{ t.message }}</span>
       <button
