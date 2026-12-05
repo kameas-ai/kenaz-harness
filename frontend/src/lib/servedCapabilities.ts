@@ -36,7 +36,9 @@ export type ServedSurface =
   | 'session.purgeRemote'
   | 'session.export'
   | 'session.move'
-  | 'session.suggestTitle';
+  | 'session.suggestTitle'
+  | 'session.resume'
+  | 'session.saveArtifact';
 
 const DESKTOP_ONLY_HINT = 'Configure it in Kenaz on the host.';
 
@@ -60,6 +62,14 @@ export const SERVED_SURFACES: Readonly<Record<ServedSurface, string | null>> = {
   // Sessions_MoveToProject and Sessions_SuggestTitle are in methods.go.
   'session.move': null,
   'session.suggestTitle': null,
+  // Sessions_ResumeMessage reopens the stream over a desktop-only path;
+  // it is not in methods.go (HARNESSUI-008).
+  'session.resume':
+    'Resuming a dropped reply is not available in the workbench. Send your request again.',
+  // Sessions_SaveAsArtifact and the Artifacts_* views (Library › Captured)
+  // are not in methods.go, so a saved artifact would have nowhere to be
+  // seen even if the save were routed (HARNESSUI-010).
+  'session.saveArtifact': 'Saving messages as artifacts is not available in the workbench.',
 };
 
 /**

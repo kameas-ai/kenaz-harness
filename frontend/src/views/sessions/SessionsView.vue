@@ -59,6 +59,8 @@ import AdviceAutoActedBanner from '@/components/chat/AdviceAutoActedBanner.vue';
 import ShareSessionDialog from '@/views/sessions/ShareSessionDialog.vue';
 import HandoffInboxPanel from '@/views/sessions/HandoffInboxPanel.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
+import TextPromptDialog from '@/components/ui/TextPromptDialog.vue';
+import { push as pushToast } from '@/composables/useToastQueue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { useArtifacts, useHarnessClient, useSessions } from '@/lib/useHarnessAPI';
 import { useSession, streamTruncatedCopy } from '@/lib/useSession';
@@ -1243,8 +1245,14 @@ async function onResumeMessage(messageId: string) {
   try {
     await client.sessions.resumeMessage(sid, messageId);
   } catch (e) {
-    // resumeMessage opens a stream; errors surface via the stream-closed event
-    console.warn('resume failed', e);
+    // A rejected resume never opened a stream, so no stream event will
+    // report it: say so here rather than leaving the click silent
+    // (HARNESSUI-008).
+    const msg = e instanceof Error ? e.message : String(e);
+    pushToast(`Could not resume the reply: ${msg}. Send your request again.`, {
+      level: 'error',
+      durationMs: 8000,
+    });
   }
 }
 
@@ -1503,22 +1511,28 @@ function defaultArtifactTitle(content: string): string {
   return flat.slice(0, 60) || 'pinned message';
 }
 
-async function onSaveArtifactFromMessage(m: Message) {
+// Save-as-artifact asks for a title in an in-app dialog, not
+// window.prompt (HARNESSUI-010), and is not offered where the save cannot
+// work (served mode: no Artifacts_* routes).
+const saveArtifactAvailable = servedUnavailable('session.saveArtifact') === null;
+const saveArtifactTarget = ref<Message | null>(null);
+const saveArtifactSuggested = computed(() =>
+  saveArtifactTarget.value ? defaultArtifactTitle(saveArtifactTarget.value.content) : '',
+);
+
+function onSaveArtifactFromMessage(m: Message) {
   if (!sessionId.value || !m.id) return;
-  const suggested = defaultArtifactTitle(m.content);
-  const title =
-    typeof window !== 'undefined' && typeof window.prompt === 'function'
-      ? window.prompt('Save as artifact — title:', suggested)
-      : suggested;
-  if (title === null) return;
-  const trimmed = title.trim() || suggested;
+  saveArtifactTarget.value = m;
+}
+
+async function confirmSaveArtifact(title: string) {
+  const m = saveArtifactTarget.value;
+  saveArtifactTarget.value = null;
+  if (!m || !sessionId.value || !m.id) return;
+  const trimmed = title.trim() || defaultArtifactTitle(m.content);
   lastArtifactError.value = null;
   try {
-    await sessionArtifacts.saveFromMessage(
-      sessionId.value,
-      m.id,
-      trimmed,
-    );
+    await sessionArtifacts.saveFromMessage(sessionId.value, m.id, trimmed);
   } catch (err) {
     lastArtifactError.value = err instanceof Error ? err.message : String(err);
   }
@@ -2374,7 +2388,7 @@ async function onShared() {
                 :error-message="session.error.value"
                 :error-kind="session.errorKind.value"
                 :rememberable="memoryEnabled"
-                :saveable="true"
+                :saveable="saveArtifactAvailable"
                 :project-id="session.session.value?.projectId ?? ''"
                 :artifacts-by-message="artifactsByMessage"
                 :swept-count="session.sweptCount.value"
@@ -2410,7 +2424,7 @@ async function onShared() {
             :error-message="session.error.value"
             :error-kind="session.errorKind.value"
             :rememberable="memoryEnabled"
-            :saveable="true"
+            :saveable="saveArtifactAvailable"
             :project-id="session.session.value?.projectId ?? ''"
             :artifacts-by-message="artifactsByMessage"
             :swept-count="session.sweptCount.value"
@@ -2864,6 +2878,15 @@ async function onShared() {
       @shared="onShared"
     />
     <!-- Remote purge confirm (fleet-enforcement-truth-01PMZ505 WP13) -->
+    <TextPromptDialog
+      :open="saveArtifactTarget !== null"
+      title="Save as artifact"
+      label="Title"
+      :initial-value="saveArtifactSuggested"
+      confirm-label="Save"
+      @confirm="confirmSaveArtifact"
+      @cancel="saveArtifactTarget = null"
+    />
     <ConfirmDialog
       v-bind="confirmState"
       @confirm="confirmState.resolve(true)"

@@ -43,6 +43,7 @@ import type {
   MessageRole,
   ToolCall,
 } from '@/lib/types';
+import { servedUnavailable } from '@/lib/servedCapabilities';
 
 const props = defineProps<{
   role: MessageRole;
@@ -450,9 +451,17 @@ const stoppedByUser = computed(
 // had its own case here but it was byte-identical to the default arm
 // (engineer-truth-pass-01PMTP01 WP06, finding B14) — collapsed rather
 // than inventing new copy for a kind nothing currently distinguishes.
+// Resume reopens the stream through a route the workbench build does not
+// serve (HARNESSUI-008): there the button would do nothing, so it is not
+// offered and the copy says what to do instead.
+const resumeUnavailable = computed(() => servedUnavailable('session.resume'));
+
 const partialOutputCopy = computed(() => {
   if (!props.streamingRecoverable) {
     return 'Connection lost mid-tool-call — please re-send your request.';
+  }
+  if (resumeUnavailable.value) {
+    return `Connection lost — partial reply preserved. ${resumeUnavailable.value}`;
   }
   if (props.streamingFailureKind === 'auth') {
     return 'Connection lost — partial reply preserved (auth issue).';
@@ -744,7 +753,7 @@ function onResumeClick() {
           {{ partialOutputCopy }}
         </span>
         <button
-          v-if="streamingRecoverable && messageId"
+          v-if="streamingRecoverable && messageId && !resumeUnavailable"
           type="button"
           class="ml-1 px-1.5 py-0.5 rounded border border-accent/60 text-accent hover:bg-accent/10 normal-case tracking-normal"
           data-testid="message-partial-resume-button"
