@@ -1097,9 +1097,10 @@ func (a *kernelToolAdapter) promptConfirmEach(
 		BatchID:   batchID,
 		Server:    server,
 		Tool:      tool,
-		// Structural description only — never raw argument values.
 		ArgsSummary: toolloop.SummarizeArgs(call.Args),
-		Reason:      reason,
+		// The values being approved, redacted and capped (HARNESSUI-004).
+		Args:   toolloop.DisplayArgs(call.Args),
+		Reason: reason,
 	}
 	if riskDetail != nil {
 		req.HasRiskRating = true

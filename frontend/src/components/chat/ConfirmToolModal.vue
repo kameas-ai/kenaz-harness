@@ -52,18 +52,27 @@
  * from a session OTHER than the active one are visually marked. The fix
  * is attribution, not filtering.
  *
- * ## Redaction
+ * ## What the user is approving (HARNESSUI-004)
  *
- * `args_summary` is a STRUCTURAL description ("2 arguments: content
- * (string), path (string)"). Argument values never cross the RPC
- * boundary, so there is nothing here to pretty-print — showing the
- * summary verbatim is showing everything there is.
+ * Each row shows the call's argument VALUES (`row.args`): the path a
+ * write goes to, the recipient, the body. Approval without them is not
+ * informed approval (MCP 2025-06-18 Tools › Security Considerations:
+ * clients SHOULD show tool inputs before calling the server; OWASP
+ * LLM06:2025 human-in-the-loop). The server has already redacted them
+ * with the event-log rule and capped each at 64 KiB; here a long value
+ * shows a short preview with a control to expand the whole of it.
+ * `args_summary` is the fallback when a row has no `args`.
+ *
+ * "Approve all" approves exactly the rows on screen, once each, by
+ * call id — never "whatever else is parked under this batch id", which
+ * could include a call that has not reached this dialog yet. Nothing is
+ * remembered except where the row's own session box is ticked.
  */
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useEventStream } from '@/lib/useEventStream';
 import { useHarnessClient } from '@/lib/harnessClientContext';
-import type { ToolConfirmPending } from '@/lib/types';
+import type { ToolConfirmArg, ToolConfirmPending } from '@/lib/types';
 
 const props = withDefaults(
   defineProps<{
@@ -173,6 +182,40 @@ function dropRows(callIDs: string[]) {
   if (armedAlways.value !== null && gone.has(armedAlways.value)) {
     disarmAll();
   }
+}
+
+// ── argument values ────────────────────────────────────────────────────
+
+/** Preview length before a value needs the expand control. */
+const PREVIEW_CHARS = 240;
+const PREVIEW_LINES = 4;
+
+function needsExpand(arg: ToolConfirmArg): boolean {
+  return arg.value.length > PREVIEW_CHARS || arg.value.split('\n').length > PREVIEW_LINES;
+}
+
+function previewOf(arg: ToolConfirmArg): string {
+  let v = arg.value;
+  const lines = v.split('\n');
+  if (lines.length > PREVIEW_LINES) v = lines.slice(0, PREVIEW_LINES).join('\n');
+  if (v.length > PREVIEW_CHARS) v = v.slice(0, PREVIEW_CHARS);
+  return v === arg.value ? v : `${v}…`;
+}
+
+/** Expanded values, keyed by `${call_id}:${name}`. */
+const expanded = ref<Record<string, boolean>>({});
+
+function argKey(row: ToolConfirmPending, arg: ToolConfirmArg): string {
+  return `${row.call_id}:${arg.name}`;
+}
+
+function isExpanded(row: ToolConfirmPending, arg: ToolConfirmArg): boolean {
+  return expanded.value[argKey(row, arg)] === true;
+}
+
+function toggleExpanded(row: ToolConfirmPending, arg: ToolConfirmArg) {
+  const k = argKey(row, arg);
+  expanded.value = { ...expanded.value, [k]: !expanded.value[k] };
 }
 
 // ── session attribution ────────────────────────────────────────────────
@@ -389,25 +432,28 @@ async function alwaysAllow(row: ToolConfirmPending) {
 
 async function approveAll() {
   disarmAll();
-  const batchID = activeBatchID.value;
-  if (!batchID) return;
-  const ids = activeRows.value.map((r) => r.call_id);
-  // A batch-level "remember" applies only where the user ticked the row.
-  // Rather than guess, approve-all carries remember=false and the ticked
-  // rows are approved individually first.
-  const ticked = activeRows.value.filter((r) => rememberFor(r.call_id));
+  const visible = [...activeRows.value];
+  if (visible.length === 0) return;
+  const ids = visible.map((r) => r.call_id);
+  // Exactly the rows on screen, once each, by call id. approveBatch would
+  // also approve any row parked under this batch id that has not reached
+  // the dialog yet — a call the user never saw. Per-row "allow for this
+  // session" ticks are honoured; nothing else is remembered.
   await run(
     async () => {
-      for (const row of ticked) {
-        await client.confirm.resolve(
-          row.session_id,
-          row.call_id,
-          true,
-          'approved by user',
-          true,
-        );
+      for (const row of visible) {
+        try {
+          await client.confirm.resolve(
+            row.session_id,
+            row.call_id,
+            true,
+            'approved by user (approve all)',
+            rememberFor(row.call_id),
+          );
+        } catch (err) {
+          if (!isAlreadyResolved(err)) throw err;
+        }
       }
-      await client.confirm.approveBatch(batchID, false);
     },
     () => dropRows(ids),
   );
@@ -548,8 +594,49 @@ defineExpose({
               <div class="truncate font-mono text-small text-accent">
                 {{ row.server }}.{{ row.tool }}
               </div>
-              <!-- Structural summary only — never argument values. -->
+              <!-- The values being approved, redacted server-side. -->
+              <dl
+                v-if="row.args && row.args.length"
+                class="mt-1.5 flex flex-col gap-1.5"
+                :data-testid="`confirm-tool-args-${row.call_id}`"
+              >
+                <div
+                  v-for="arg in row.args"
+                  :key="arg.name"
+                  class="min-w-0"
+                  :data-testid="`confirm-tool-arg-${row.call_id}-${arg.name}`"
+                >
+                  <dt class="font-mono text-caption text-ink-subtle">
+                    {{ arg.name }}
+                    <span
+                      v-if="arg.redacted"
+                      class="ml-1 font-ui text-eyebrow uppercase tracking-eyebrow text-signal-warn"
+                    >secrets hidden</span>
+                  </dt>
+                  <dd
+                    class="mt-0.5 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-surface-1 px-2 py-1 font-mono text-caption text-ink"
+                    :data-testid="`confirm-tool-arg-value-${row.call_id}-${arg.name}`"
+                  >{{ isExpanded(row, arg) ? arg.value : previewOf(arg) }}</dd>
+                  <div class="mt-0.5 flex flex-wrap items-center gap-2">
+                    <button
+                      v-if="needsExpand(arg)"
+                      type="button"
+                      class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent hover:underline"
+                      :aria-expanded="isExpanded(row, arg)"
+                      :data-testid="`confirm-tool-arg-expand-${row.call_id}-${arg.name}`"
+                      @click="toggleExpanded(row, arg)"
+                    >
+                      {{ isExpanded(row, arg) ? 'Show less' : `Show full value (${arg.value.length.toLocaleString()} characters)` }}
+                    </button>
+                    <span
+                      v-if="arg.truncated"
+                      class="font-ui text-eyebrow text-signal-warn"
+                    >Longer than 64 KB; only the first 64 KB is shown.</span>
+                  </div>
+                </div>
+              </dl>
               <div
+                v-else
                 class="mt-1 truncate font-ui text-caption text-ink-muted"
                 :data-testid="`confirm-tool-args-${row.call_id}`"
                 :title="row.args_summary"
@@ -698,6 +785,16 @@ defineExpose({
           Decide later
         </button>
       </div>
+
+      <p
+        v-if="activeRows.length > 1"
+        class="mt-2 font-ui text-caption text-ink-subtle"
+        data-testid="confirm-tool-approve-all-scope"
+      >
+        Approve all runs these {{ activeRows.length }} calls once, with the values shown,
+        and saves no rule. Where you ticked "Allow for this session", that tool
+        also runs without asking for the rest of this session, until the harness restarts.
+      </p>
 
       <div
         v-if="queuedBehind > 0"

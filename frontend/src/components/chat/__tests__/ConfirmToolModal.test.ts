@@ -191,7 +191,7 @@ describe('ConfirmToolModal', () => {
     w.unmount();
   });
 
-  it('shows the structural args summary verbatim and never fabricates values', async () => {
+  it('falls back to the structural args summary when a row carries no values', async () => {
     const { w } = mountModal();
     await flushPromises();
     emit(row({ call_id: 'c1', args_summary: '1 argument: path (string)' }));
@@ -285,7 +285,7 @@ describe('ConfirmToolModal', () => {
     w.unmount();
   });
 
-  it('approve-all resolves the whole batch', async () => {
+  it('approve-all approves exactly the rows on screen, once each, by call id', async () => {
     const { w, confirm } = mountModal();
     await flushPromises();
     emit(row({ call_id: 'c1' }));
@@ -295,8 +295,97 @@ describe('ConfirmToolModal', () => {
     q('confirm-tool-approve-all')!.click();
     await flushPromises();
 
-    expect(confirm.approveBatch).toHaveBeenCalledWith('batch-1', false);
+    // Never the batch-wide approve: it would also approve a row parked
+    // under this batch id that has not reached the dialog yet.
+    expect(confirm.approveBatch).not.toHaveBeenCalled();
+    expect(confirm.resolve).toHaveBeenCalledTimes(2);
+    expect(confirm.resolve).toHaveBeenCalledWith('sess-1', 'c1', true, 'approved by user (approve all)', false);
+    expect(confirm.resolve).toHaveBeenCalledWith('sess-1', 'c2', true, 'approved by user (approve all)', false);
     expect(q('confirm-tool-modal')).toBeNull();
+    w.unmount();
+  });
+
+  it('approve-all says what it grants and for how long', async () => {
+    const { w } = mountModal();
+    await flushPromises();
+    emit(row({ call_id: 'c1' }));
+    emit(row({ call_id: 'c2' }));
+    await flushPromises();
+
+    const scope = q('confirm-tool-approve-all-scope')!.textContent!.replace(/\s+/g, ' ');
+    expect(scope).toContain('runs these 2 calls once');
+    expect(scope).toContain('saves no rule');
+    expect(scope).toContain('until the harness restarts');
+    w.unmount();
+  });
+
+  // HARNESSUI-004: the user approves the values, not a list of names.
+  it('shows the argument values being approved', async () => {
+    const { w } = mountModal();
+    await flushPromises();
+    emit(
+      row({
+        call_id: 'c1',
+        server: 'filesystem',
+        tool: 'write_file',
+        args_summary: '2 arguments: content (string), path (string)',
+        args: [
+          { name: 'content', kind: 'string', value: 'hello' },
+          { name: 'path', kind: 'string', value: '/tmp/x' },
+        ],
+      }),
+    );
+    await flushPromises();
+
+    expect(q('confirm-tool-arg-value-c1-path')!.textContent).toBe('/tmp/x');
+    expect(q('confirm-tool-arg-value-c1-content')!.textContent).toBe('hello');
+    // The values replace the structural line rather than sitting beside it.
+    expect(q('confirm-tool-args-c1')!.textContent).not.toContain('2 arguments');
+    w.unmount();
+  });
+
+  it('previews a long value and expands to the full value on request', async () => {
+    const { w } = mountModal();
+    await flushPromises();
+    const long = 'x'.repeat(1000) + 'TAIL';
+    emit(row({ call_id: 'c1', args: [{ name: 'body', kind: 'string', value: long }] }));
+    await flushPromises();
+
+    const value = () => q('confirm-tool-arg-value-c1-body')!.textContent!;
+    expect(value()).not.toContain('TAIL');
+    expect(value().endsWith('…')).toBe(true);
+    const expand = q('confirm-tool-arg-expand-c1-body')!;
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    expand.click();
+    await flushPromises();
+    expect(value()).toBe(long);
+    w.unmount();
+  });
+
+  it('marks redacted and server-truncated values', async () => {
+    const { w } = mountModal();
+    await flushPromises();
+    emit(
+      row({
+        call_id: 'c1',
+        args: [{ name: 'token', kind: 'string', value: 'redacted:abcd', redacted: true, truncated: true }],
+      }),
+    );
+    await flushPromises();
+    const arg = q('confirm-tool-arg-c1-token')!.textContent!;
+    expect(arg).toContain('secrets hidden');
+    expect(arg).toContain('only the first 64 KB is shown');
+    w.unmount();
+  });
+
+  it('renders argument values as text, never as markup', async () => {
+    const { w } = mountModal();
+    await flushPromises();
+    emit(row({ call_id: 'c1', args: [{ name: 'html', kind: 'string', value: '<img src=x onerror=alert(1)>' }] }));
+    await flushPromises();
+    const dd = q('confirm-tool-arg-value-c1-html')!;
+    expect(dd.querySelector('img')).toBeNull();
+    expect(dd.textContent).toBe('<img src=x onerror=alert(1)>');
     w.unmount();
   });
 
