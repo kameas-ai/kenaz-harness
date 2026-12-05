@@ -13,6 +13,8 @@ import { PERMISSION_FAMILY_ICONS, AlertTriangle } from '@/shell/icons';
 import { computed, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import SettingsShell from '@/views/settings/SettingsShell.vue';
+import NotAvailableInServedMode from '@/components/ui/NotAvailableInServedMode.vue';
+import { servedUnavailable } from '@/lib/servedCapabilities';
 import PermissionDialsPanel from '@/components/settings/PermissionDialsPanel.vue';
 import PolicyDefaultSetting from '@/components/permissions/PolicyDefaultSetting.vue';
 import BashPermissionsPanel from '@/views/settings/BashPermissionsPanel.vue';
@@ -70,10 +72,25 @@ watch(
   },
   { immediate: true },
 );
+
+// In the workbench the grant lists, dials and blocked-request queue have
+// no served RPCs; say so once instead of showing raw transport errors in
+// every panel (HARNESSUI-018).
+const servedReason = servedUnavailable('nav.permissions');
 </script>
 
 <template>
   <SettingsShell
+    v-if="servedReason"
+    data-testid="permissions-view"
+    number="06"
+    section="SETTINGS"
+    title="Permissions"
+  >
+    <NotAvailableInServedMode feature="Permissions" :reason="servedReason" />
+  </SettingsShell>
+  <SettingsShell
+    v-else
     data-testid="permissions-view"
     number="06"
     section="SETTINGS"

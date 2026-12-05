@@ -62,12 +62,14 @@ interface Tab {
    *  Segment-bounded (railPathMatches), like the app LeftRail. */
   matchPrefix?: string;
   /**
-   * Hide the tab in a served (browser) build. For surfaces whose RPCs have
-   * no serve dispatch case, where the route would only render a
-   * NotAvailableInServedMode panel (D-701) — mirrors the LeftRail's
-   * `!served` entries.
+   * Show the tab in a served (workbench) build. Default false: a tab is
+   * hidden there unless its page works over the served RPCs
+   * (core/serve/methods.go). Before, only two tabs opted OUT, so about
+   * seventeen tabs in the workbench led to one generic "Other settings"
+   * panel or to raw RPC errors (HARNESSUI-018). Opt-in keeps a new
+   * desktop-only tab from appearing in the workbench by default.
    */
-  desktopOnly?: boolean;
+  servedOk?: boolean;
   /**
    * Optional query-param marker used to keep two tabs that share the
    * same path distinguishable (e.g. General and Updates both live under
@@ -89,7 +91,9 @@ const groups: ReadonlyArray<TabGroup> = [
   {
     label: 'App',
     tabs: [
-      { to: '/settings', label: 'General', icon: SlidersHorizontal },
+      // Served: /settings renders the workbench settings page (Fleet
+      // telemetry, Models, Agent Profiles — all served RPCs).
+      { to: '/settings', label: 'General', icon: SlidersHorizontal, servedOk: true },
       // fleet-auth-foundation-01NDFSEX08 WP06 — Account (fleet identity) sub-tab.
       { to: '/settings?tab=account', label: 'Account', query: 'account', icon: CircleUser },
       { to: '/settings?tab=updates', label: 'Updates', query: 'updates', icon: Download },
@@ -115,7 +119,6 @@ const groups: ReadonlyArray<TabGroup> = [
         label: 'Agent graphs',
         matchPrefix: '/agentgraph',
         icon: Layers,
-        desktopOnly: true,
       },
       { to: '/settings?tab=compaction', label: 'Compaction', query: 'compaction', icon: Archive },
       { to: '/settings?tab=slashcmds', label: 'Slash Commands', query: 'slashcmds', icon: Command },
@@ -134,7 +137,8 @@ const groups: ReadonlyArray<TabGroup> = [
   {
     label: 'Integrations',
     tabs: [
-      { to: '/providers', label: 'Providers', icon: Plug },
+      // Served read-only: LLM_ListProviders is in methods.go.
+      { to: '/providers', label: 'Providers', icon: Plug, servedOk: true },
       { to: '/bundles', label: 'Bundles', icon: Package },
       { to: '/settings?tab=secrets', label: 'Secrets', query: 'secrets', icon: KeyRound },
       { to: '/settings?tab=llm-routing', label: 'LLM Routing', query: 'llm-routing', icon: Route },
@@ -147,7 +151,6 @@ const groups: ReadonlyArray<TabGroup> = [
         label: 'MCP Servers',
         query: 'mcp-servers',
         icon: Server,
-        desktopOnly: true,
       },
       // acp-orchestration-integration-01NDFSEX06 WP05 — ACP Peers tab.
       { to: '/settings?tab=peers', label: 'Peers', query: 'peers', icon: Globe },
@@ -190,7 +193,7 @@ const groups: ReadonlyArray<TabGroup> = [
 const visibleGroups = computed<ReadonlyArray<TabGroup>>(() => {
   const served = isServedMode();
   return groups
-    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => !(served && t.desktopOnly)) }))
+    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => !served || t.servedOk === true) }))
     .filter((g) => g.tabs.length > 0);
 });
 

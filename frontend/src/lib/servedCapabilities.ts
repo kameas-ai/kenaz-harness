@@ -28,6 +28,7 @@ export type ServedSurface =
   | 'nav.knowledge'
   | 'nav.library'
   | 'nav.settings'
+  | 'nav.permissions'
   // Settings › Authoring
   | 'graphs'
   // Session chrome
@@ -54,6 +55,11 @@ export const SERVED_SURFACES: Readonly<Record<ServedSurface, string | null>> = {
   // Fleet telemetry consent and Agent Profiles are served; the rest of
   // Settings says so on the page.
   'nav.settings': null,
+  // Permissions_ListGrants / RevokeGrant / the dials and BlockedRequests_*
+  // are not in methods.go; Permissions_Resolve / Extend / ListPending are,
+  // so prompts still work (HARNESSUI-018).
+  'nav.permissions':
+    'Saved permission grants are not available in the workbench. Permission prompts still appear here when a tool asks.',
   graphs: 'Agent graph authoring and runs are not available in the workbench.',
   'session.syncToFleet': 'Fleet sync is not available in the workbench.',
   'session.share': 'Sharing is not available in the workbench.',
