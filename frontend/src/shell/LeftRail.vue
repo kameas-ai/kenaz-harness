@@ -629,10 +629,15 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
     >
       <!-- Projects header + add affordance -->
       <div class="flex items-center gap-1 px-2 pt-1 pb-1">
+        <!-- Below two-col the rail is 56px: a visible label would clip
+             mid-word ("PROJE"), so it stays for screen readers only
+             (LIVE-HARNESS-001). The outer span keeps its flex-1 so "+"
+             stays right-aligned either way. -->
         <span
-          class="flex-1 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
+          class="flex-1 min-w-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
+          data-testid="projects-label"
         >
-          Projects
+          <span class="sr-only two-col:not-sr-only">Projects</span>
         </span>
         <button
           type="button"
@@ -691,6 +696,8 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                 class="flex-1 min-w-0 flex items-center gap-1 px-2 py-1.5 rounded-sm text-left text-sm font-ui text-ink-muted hover:text-ink hover:bg-surface-2"
                 :data-testid="`project-header-${project.id}`"
                 :aria-expanded="!isCollapsed(project.id)"
+                :aria-label="`Project ${project.name}`"
+                :title="project.name"
                 @click="toggleCollapsed(project.id)"
                 @contextmenu="openProjectMenu(project, $event)"
               >
@@ -761,6 +768,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                     : 'text-ink-muted hover:text-ink hover:bg-surface-2'
                 "
                 :title="session.name || session.id"
+                :aria-label="session.name || 'Untitled session'"
                 :aria-current="activeSessionId === session.id ? 'page' : undefined"
                 :data-testid="`open-session-${session.id}`"
                 @click="openSession(session.id)"
@@ -810,7 +818,8 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
           @dragleave="onProjectDragLeave($event, '__loose__')"
           @drop="onProjectDrop($event, '__loose__')"
         >
-          Global
+          <span class="sr-only two-col:not-sr-only">Global</span>
+          <span class="two-col:hidden block h-px bg-border-muted" aria-hidden="true"></span>
         </div>
         <!-- Branch-tree view (branching-ux-polish-01KQ8TD7 WP03) -->
         <ul v-if="BRANCHING_POLISH_ENABLED" class="space-y-0.5" data-testid="loose-sessions-tree">
@@ -894,6 +903,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                   : 'text-ink-muted hover:text-ink hover:bg-surface-2'
               "
               :title="session.name || session.id"
+                :aria-label="session.name || 'Untitled session'"
               :aria-current="activeSessionId === session.id ? 'page' : undefined"
               :data-testid="`open-session-${session.id}`"
               @click="openSession(session.id)"
@@ -931,8 +941,9 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
       <li
         v-if="sessionList.length === 0 && projectList.length === 0"
         class="px-3 py-2 text-xs text-ink-subtle list-none"
+        data-testid="rail-empty"
       >
-        No sessions yet
+        <span class="sr-only two-col:not-sr-only">No sessions yet</span>
       </li>
 
       <div v-if="sessionList.length > 0" class="mt-2 px-2">

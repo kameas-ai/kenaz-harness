@@ -66,6 +66,7 @@ const isBranch = computed(() => !!props.session.parentSessionId);
             : 'text-ink-muted hover:bg-surface-2 hover:text-ink',
         ]"
         :aria-current="isActive ? 'page' : undefined"
+        :title="session.branchTitle || session.name || 'Untitled session'"
         :data-testid="`open-session-${session.id}`"
         @click="emit('open', session.id)"
       >
