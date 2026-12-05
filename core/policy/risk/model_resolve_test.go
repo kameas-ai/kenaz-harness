@@ -22,7 +22,7 @@ func TestProviderDefaultModel(t *testing.T) {
 		wantUnbenchmarked bool
 	}{
 		{"openrouter", "openrouter", "", "qwen/qwen-2.5-7b-instruct", false},
-		{"openai", "openai", "", "gpt-4o-mini", false},
+		{"openai", "openai", "", "gpt-6-luna", true},
 		{"anthropic", "anthropic", "", "claude-haiku-4-5", false},
 		{"deepseek via custom-openai template", "custom-openai", "deepseek", "deepseek-chat", false},
 		{"other custom-openai template is unbenchmarked", "custom-openai", "groq", "gpt-4o-mini", true},

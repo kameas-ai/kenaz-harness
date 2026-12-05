@@ -6867,7 +6867,7 @@ export function createFakeHarnessClient(
       list: async () => [
         { name: 'help', description: 'List available slash commands.', comingSoon: false },
         { name: 'clear', description: 'Insert a divider in the current chat (history preserved).', comingSoon: false },
-        { name: 'model', description: 'Switch the active model — e.g. /model gpt-4o', comingSoon: false },
+        { name: 'model', description: 'Switch the active model — e.g. /model gpt-6-luna', comingSoon: false },
         { name: 'memorize', description: 'Pin text to long-term memory — e.g. /memorize prefer rg over grep', comingSoon: false },
         { name: 'recall', description: 'Recall memory chunks matching a query — e.g. /recall vim shortcuts', comingSoon: false },
         { name: 'forget', description: 'Forget a memory chunk by id — e.g. /forget mem-abc123', comingSoon: false },

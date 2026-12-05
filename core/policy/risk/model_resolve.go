@@ -68,7 +68,14 @@ func ProviderDefaultModel(kind, templateID string) (model string, unbenchmarked 
 	case "openrouter":
 		return "qwen/qwen-2.5-7b-instruct", false
 	case "openai":
-		return "gpt-4o-mini", false // model-lit-allow: benchmarked default-model id, not classification logic (task #109)
+		// gpt-4o-mini (benchmarked in task #109) shuts down on 2027-01-14;
+		// OpenAI lists gpt-6-luna as its replacement (developers.openai.com/
+		// api/docs/deprecations, read 2026-12-05). Nobody has benchmarked
+		// gpt-6-luna as a rater, so it is reported unbenchmarked. The rater
+		// sends no tools and no effort, so the OpenAI adapter sends
+		// reasoning_effort "none" and the call stays a quick judgment
+		// (HARNESSBE-005).
+		return "gpt-6-luna", true // model-lit-allow: conservative default-model id, not classification logic
 	case "anthropic":
 		// The Anthropic API id. The benchmark ran Haiku 4.5 through
 		// OpenRouter, whose id is "anthropic/claude-haiku-4.5"; the dotted

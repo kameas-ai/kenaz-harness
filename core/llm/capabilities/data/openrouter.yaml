@@ -156,6 +156,23 @@ models:
   # context_window (compaction-convergence-01PMDL05): matches the old
   # "openrouter:openai/gpt-4o" hardcoded-table entry (128000); see the
   # anthropic/claude-sonnet* row above for the same rationale.
+  # gpt-6-luna via OpenRouter (openrouter.ai/openai/gpt-6-luna, read
+  # 2026-12-05: tools, reasoning, response_format accepted). Limits are
+  # OpenAI's own model page values; OpenRouter routes to OpenAI.
+  - match: "openai/gpt-6-luna*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: false
+    json_mode: true
+    reasoning: true
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 1050000
+    max_output_tokens: 128000
   - match: "openai/gpt-4o*"
     streaming: true
     tool_calling: true
