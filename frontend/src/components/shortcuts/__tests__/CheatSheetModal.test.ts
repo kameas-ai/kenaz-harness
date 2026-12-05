@@ -84,8 +84,8 @@ describe('CheatSheetModal', () => {
   });
 
   it('shows override binding when provided', async () => {
-    const wrapper = mountModal({ overrides: { 'chat.send': 'Cmd+Shift+Enter' } });
-    const row = wrapper.find('[data-testid="cheat-sheet-row-chat.send"]');
+    const wrapper = mountModal({ overrides: { 'chat.copy-last': 'Cmd+Shift+Enter' } });
+    const row = wrapper.find('[data-testid="cheat-sheet-row-chat.copy-last"]');
     expect(row.exists()).toBe(true);
     // aria-label on the keycap span shows the binding.
     expect(row.html()).toContain('Cmd+Shift+Enter');

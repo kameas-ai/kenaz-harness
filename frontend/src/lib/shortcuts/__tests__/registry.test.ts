@@ -8,8 +8,17 @@ import {
 } from '../registry';
 
 describe('shortcuts/registry', () => {
-  it('has 17 v1 shortcuts', () => {
-    expect(SHORTCUTS).toHaveLength(17);
+  // 17 in v1; five with no feature behind them were removed on
+  // 2026-12-05 (HARNESSUI-012, see the SHORTCUTS doc comment).
+  it('has 12 shortcuts', () => {
+    expect(SHORTCUTS).toHaveLength(12);
+  });
+
+  it('the composer and modal keys are fixed, and send is plain Enter', () => {
+    expect(getShortcut('chat.send')).toMatchObject({ defaultBinding: 'Enter', fixed: true });
+    expect(getShortcut('chat.newline')?.fixed).toBe(true);
+    expect(getShortcut('editing.dismiss-modal')?.fixed).toBe(true);
+    expect(resolveBinding('chat.send', { 'chat.send': 'Cmd+Enter' })).toBe('Enter');
   });
 
   it('every shortcut has a non-empty id, label, defaultBinding', () => {
@@ -49,17 +58,17 @@ describe('shortcuts/registry', () => {
   });
 
   it('resolveBinding returns default when no override', () => {
-    expect(resolveBinding('chat.send', {})).toBe('Cmd+Enter');
+    expect(resolveBinding('chat.copy-last', {})).toBe('Cmd+Shift+C');
   });
 
   it('resolveBinding returns override when set', () => {
-    expect(resolveBinding('chat.send', { 'chat.send': 'Cmd+Shift+Enter' })).toBe(
+    expect(resolveBinding('chat.copy-last', { 'chat.copy-last': 'Cmd+Shift+Enter' })).toBe(
       'Cmd+Shift+Enter',
     );
   });
 
   it('resolveBinding returns default when override is empty string', () => {
-    expect(resolveBinding('chat.send', { 'chat.send': '' })).toBe('Cmd+Enter');
+    expect(resolveBinding('chat.copy-last', { 'chat.copy-last': '' })).toBe('Cmd+Shift+C');
   });
 
   it('resolveBinding returns undefined for unknown id', () => {
@@ -83,7 +92,7 @@ describe('shortcuts/registry', () => {
   it('chat.send id is present', () => {
     const s = SHORTCUTS.find((x) => x.id === 'chat.send');
     expect(s).toBeDefined();
-    expect(s?.defaultBinding).toBe('Cmd+Enter');
+    expect(s?.defaultBinding).toBe('Enter');
   });
 
   it('nav.focus-search uses Cmd+F', () => {

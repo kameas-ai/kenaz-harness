@@ -18,6 +18,9 @@ import { useHarnessClient } from '@/lib/useHarnessAPI';
 import { matchesEvent } from '@/lib/shortcuts/platform';
 import { resolveBinding } from '@/lib/shortcuts/registry';
 import { setCommandPaletteOverrides } from '@/lib/useCommandPalette';
+import { setShortcutOverrides, useShortcutOverrides } from '@/lib/shortcuts/overrides';
+import { requestNewSessionDialog } from '@/lib/newSessionRequest';
+import { useRouter } from 'vue-router';
 
 /**
  * Shell — the persistent app-level layout (plan §2.1).
@@ -49,8 +52,11 @@ const isLost = computed(() => connection.value === 'lost');
 
 const searchOpen = ref(false);
 const client = useHarnessClient();
+const router = useRouter();
 const cheatSheetOpen = ref(false);
-const shortcutOverrides = ref<Record<string, string>>({});
+// Shared with the chat view and updated by Settings → Keyboard Shortcuts
+// on save, so a rebind applies without a relaunch.
+const shortcutOverrides = useShortcutOverrides();
 
 // ── Resizable left rail ───────────────────────────────────────────────
 // Width is user-dragged and persisted to localStorage (pure UI chrome, no
@@ -164,9 +170,32 @@ function onGlobalKeydown(e: KeyboardEvent) {
     cheatSheetOpen.value = !cheatSheetOpen.value;
     return;
   }
+  // HARNESSUI-012: global navigation shortcuts. On the desktop the OS
+  // menu may take ⌘N / ⌘, first; in the workbench (no native menu) these
+  // are the only handlers.
+  if (matchesId('nav.new-session', e)) {
+    e.preventDefault();
+    requestNewSessionDialog();
+    return;
+  }
+  if (matchesId('nav.open-settings', e)) {
+    e.preventDefault();
+    void router?.push('/settings');
+    return;
+  }
+  if (matchesId('nav.open-tools', e)) {
+    e.preventDefault();
+    void router?.push('/tools');
+    return;
+  }
   if (e.key === 'Escape' && cheatSheetOpen.value) {
     cheatSheetOpen.value = false;
   }
+}
+
+function matchesId(id: string, e: KeyboardEvent): boolean {
+  const binding = resolveBinding(id, shortcutOverrides.value);
+  return !!binding && matchesEvent(binding, e);
 }
 
 onMounted(async () => {
@@ -176,7 +205,7 @@ onMounted(async () => {
   }
   try {
     const s = await client.settings.get();
-    shortcutOverrides.value = s.keyboardShortcuts ?? {};
+    setShortcutOverrides(s.keyboardShortcuts ?? {});
     // useCommandPalette.ts's ⌘K listener is module-level (installed once,
     // outside any component instance — see its own onKey), so a
     // Shell.vue setup-local ref is unreachable from there. Push the

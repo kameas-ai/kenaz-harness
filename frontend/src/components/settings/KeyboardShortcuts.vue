@@ -10,6 +10,8 @@
  * client.settings.get / client.settings.set (the full-settings
  * round-trip, same pattern as the rest of SettingsView).
  */
+import { setShortcutOverrides } from '@/lib/shortcuts/overrides';
+import { setCommandPaletteOverrides } from '@/lib/useCommandPalette';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useHarnessClient } from '@/lib/useHarnessAPI';
 import { debouncedSave } from '@/lib/settings';
@@ -200,6 +202,9 @@ function resetAll() {
 // ── persistence ────────────────────────────────────────────────────────
 
 function persistOverrides() {
+  // Apply now, not at next launch: every handler reads these holders.
+  setShortcutOverrides(overrides.value);
+  setCommandPaletteOverrides(overrides.value);
   debouncedSave(client, {
     ...settings.value,
     keyboardShortcuts: { ...overrides.value },
@@ -360,7 +365,15 @@ watch(overrides, (val) => {
             <!-- Normal mode -->
             <div v-else class="flex items-center gap-2 shrink-0">
               <KeycapDisplay :binding="effectiveBinding(sc.id)" />
+              <span
+                v-if="sc.fixed"
+                class="font-ui text-caption text-ink-dim"
+                :data-testid="`fixed-${sc.id}`"
+              >
+                Fixed
+              </span>
               <button
+                v-else
                 type="button"
                 class="font-ui text-caption text-accent hover:underline"
                 :aria-label="`Record new binding for ${sc.label}`"

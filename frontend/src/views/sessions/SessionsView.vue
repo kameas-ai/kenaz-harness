@@ -14,7 +14,7 @@
  * `wailsjs/*` directly — that's the FR-007 isolation rule.
  */
 
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { isServedMode } from '@/lib/useServedMode';
 import { servedUnavailable } from '@/lib/servedCapabilities';
@@ -91,6 +91,9 @@ import { flattenChoices, inferFamily } from '@/lib/modelFamily';
 import { parseUnsupportedFeatureError } from '@/lib/errors';
 import { mergeTransientByTime } from '@/lib/mergeTransient';
 import { readSessionModel, writeSessionModel } from '@/lib/sessionModelStash';
+import { resolveBinding } from '@/lib/shortcuts/registry';
+import { matchesEvent } from '@/lib/shortcuts/platform';
+import { useShortcutOverrides } from '@/lib/shortcuts/overrides';
 
 const route = useRoute();
 const router = useRouter();
@@ -1373,6 +1376,75 @@ async function refreshCompactionSettings() {
     autoResumeOnKeyRotation.value = true;
   }
 }
+
+// ── chat-scope keyboard shortcuts (HARNESSUI-012) ─────────────────────
+//
+// Resolved through the registry and the user's rebinds, like Shell.vue's
+// global ones. They act on this view, so they live here.
+const shortcutOverrides = useShortcutOverrides();
+function shortcutMatches(id: string, e: KeyboardEvent): boolean {
+  const b = resolveBinding(id, shortcutOverrides.value);
+  return !!b && matchesEvent(b, e);
+}
+
+async function copyLastAssistantMessage(): Promise<void> {
+  const msgs = session.messages.value;
+  let text = '';
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role === 'assistant' && msgs[i].content) {
+      text = msgs[i].content;
+      break;
+    }
+  }
+  if (!text) {
+    pushToast('There is no reply to copy yet.', { level: 'info' });
+    return;
+  }
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    // Same fallback as MessageBubble's copy: the Wails webview can
+    // refuse navigator.clipboard, the runtime binding does not.
+    try {
+      const setter = window.runtime?.ClipboardSetText;
+      if (setter) ok = await setter(text);
+    } catch {
+      ok = false;
+    }
+  }
+  pushToast(ok ? 'Copied the last reply.' : 'Could not copy the last reply.', {
+    level: ok ? 'info' : 'warn',
+  });
+}
+
+function onChatShortcut(e: KeyboardEvent) {
+  if (shortcutMatches('nav.focus-composer', e)) {
+    const composer = document.getElementById('chat-input');
+    if (composer) {
+      e.preventDefault();
+      composer.focus();
+    }
+    return;
+  }
+  if (shortcutMatches('chat.copy-last', e)) {
+    e.preventDefault();
+    void copyLastAssistantMessage();
+    return;
+  }
+  if (shortcutMatches('nav.toggle-full-history', e) && hasSession.value) {
+    e.preventDefault();
+    session.showFullHistory.value = !session.showFullHistory.value;
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onChatShortcut);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onChatShortcut);
+});
 
 onMounted(() => {
   void refreshMemoryFlag();
