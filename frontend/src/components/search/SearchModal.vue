@@ -326,9 +326,12 @@ const projectMap = computed(() => {
           type="text"
           class="flex-1 bg-transparent font-mono text-sm text-ink outline-none placeholder:text-ink-subtle"
           placeholder="Search messages…"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="hits.length > 0"
           aria-label="Search query"
           aria-controls="search-results"
-          aria-activedescendant="search-results"
+          :aria-activedescendant="highlightedIndex >= 0 && highlightedIndex < hits.length ? `search-hit-${highlightedIndex}` : undefined"
           @keydown="onInputKeydown"
         />
         <span v-if="loading" class="text-xs text-ink-subtle">searching…</span>

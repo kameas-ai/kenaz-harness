@@ -165,6 +165,26 @@ describe('SearchPalette', () => {
     wrapper.unmount();
   });
 
+  // HARNESSUI-014: APG combobox semantics on the input.
+  it('the input is a combobox pointing at the highlighted hit', async () => {
+    const { wrapper } = await mountPalette(
+      makeSearchSeed([makeHit({ entityId: 'a', messageId: 'a' }), makeHit({ entityId: 'b', messageId: 'b' })]),
+    );
+    useSearchPalette().open();
+    await nextTick();
+    const input = wrapper.find('[data-testid="search-palette-input"]');
+    await input.setValue('hello');
+    await flushDebounce();
+    await input.trigger('keydown', { key: 'ArrowDown' });
+    const el = input.element;
+    expect(el.getAttribute('role')).toBe('combobox');
+    expect(el.getAttribute('aria-expanded')).toBe('true');
+    const id = el.getAttribute('aria-activedescendant');
+    expect(id).toMatch(/^search-palette-hit-\d+$/);
+    expect(wrapper.find(`#${id}`).attributes('aria-selected')).toBe('true');
+    wrapper.unmount();
+  });
+
   it('closes via Esc keydown in the input', async () => {
     const { wrapper } = await mountPalette();
     useSearchPalette().open();

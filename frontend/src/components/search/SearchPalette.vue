@@ -352,8 +352,12 @@ onBeforeUnmount(() => {
           type="text"
           class="flex-1 bg-transparent font-mono text-sm text-ink outline-none placeholder:text-ink-subtle"
           placeholder="Search messages…"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="hits.length > 0"
           aria-label="Search query"
           aria-controls="search-palette-results"
+          :aria-activedescendant="highlightedIndex >= 0 && highlightedIndex < hits.length ? `search-palette-hit-${highlightedIndex}` : undefined"
           data-testid="search-palette-input"
           @keydown="onInputKeydown"
         />

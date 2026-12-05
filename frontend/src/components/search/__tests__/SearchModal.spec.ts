@@ -206,6 +206,24 @@ describe('SearchModal', () => {
     expect(items[1].classes()).toContain('bg-surface-3');
   });
 
+  // HARNESSUI-014: APG combobox — the input points at the active option,
+  // not at the listbox.
+  it('the input is a combobox whose active descendant is the highlighted hit', async () => {
+    const hits = [fakeHit({ messageId: 'm1' }), fakeHit({ messageId: 'm2' })];
+    const wrapper = mountModal({ hits });
+    await wrapper.find('input').setValue('x');
+    vi.advanceTimersByTime(150);
+    await vi.runAllTimersAsync();
+    await wrapper.vm.$nextTick();
+    await wrapper.find('input').trigger('keydown', { key: 'ArrowDown' });
+    const input = wrapper.find('input').element;
+    expect(input.getAttribute('role')).toBe('combobox');
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+    const id = input.getAttribute('aria-activedescendant');
+    expect(id).not.toBe('search-results');
+    expect(wrapper.find(`#${id}`).attributes('aria-selected')).toBe('true');
+  });
+
   it('Enter on input opens highlighted result', async () => {
     const hit = fakeHit({ sessionId: 's9', messageId: 'm9' });
     const wrapper = mountModal({ hits: [hit] });
