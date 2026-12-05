@@ -6890,6 +6890,7 @@ export namespace rpc {
 	    surface: cedar.PromptSurface;
 	    issued_at: string;
 	    deadline_at: string;
+	    remaining_ms: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new FlatPermissionRequest(source);
@@ -6909,6 +6910,7 @@ export namespace rpc {
 	        this.surface = this.convertValues(source["surface"], cedar.PromptSurface);
 	        this.issued_at = source["issued_at"];
 	        this.deadline_at = source["deadline_at"];
+	        this.remaining_ms = source["remaining_ms"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -8902,6 +8904,7 @@ export namespace settings {
 	    branchAdvisorDefaultModel?: ProviderProfileRef;
 	    keyboardShortcuts?: Record<string, string>;
 	    keyboardShortcutsPreset?: string;
+	    markdownExtensions?: string;
 	    fsRequestAccessDisabled?: boolean;
 	    searchDisabled?: boolean;
 	    autonomy?: number[];
@@ -9014,6 +9017,7 @@ export namespace settings {
 	        this.branchAdvisorDefaultModel = this.convertValues(source["branchAdvisorDefaultModel"], ProviderProfileRef);
 	        this.keyboardShortcuts = source["keyboardShortcuts"];
 	        this.keyboardShortcutsPreset = source["keyboardShortcutsPreset"];
+	        this.markdownExtensions = source["markdownExtensions"];
 	        this.fsRequestAccessDisabled = source["fsRequestAccessDisabled"];
 	        this.searchDisabled = source["searchDisabled"];
 	        this.autonomy = source["autonomy"];

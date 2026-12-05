@@ -15,11 +15,9 @@ const SRC = resolve(__dirname, '../../..');
 /**
  * Files allowed to import DOMPurify, each with its reason.
  * - sanitize.ts: the boundary itself.
- * - markdownToHtml.ts: builds the srcdoc for the sandboxed artifact iframe,
- *   whose own CSP + sandbox are the boundary there (HARNESSUI-020 tracks
- *   moving it onto sanitize()).
+ * markdownToHtml.ts left the list on 2026-12-05: it now calls sanitize().
  */
-const ALLOWED = new Set(['lib/markdown/sanitize.ts', 'views/artifacts/preview/markdownToHtml.ts']);
+const ALLOWED = new Set(['lib/markdown/sanitize.ts']);
 
 function walk(dir: string, out: string[]): void {
   for (const name of readdirSync(dir)) {

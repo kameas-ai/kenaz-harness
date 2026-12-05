@@ -380,6 +380,13 @@ type Settings struct {
 	// ignore the field. (keyboard-shortcuts-settings-01KQ8TDR plan Q1=C)
 	KeyboardShortcutsPreset string `json:"keyboardShortcutsPreset,omitempty"`
 
+	// MarkdownExtensions is the markdown renderer dial Settings › General
+	// writes: "basic", "math", "diagrams" or "all" (frontend
+	// MarkdownExtensions). Empty means "all". The field was missing here,
+	// so every save dropped the choice and it reverted on relaunch
+	// (HARNESSUI-NEW-1). Set clears a value outside that set.
+	MarkdownExtensions string `json:"markdownExtensions,omitempty"`
+
 	// FSRequestAccessDisabled is the inverted persisted bit for the
 	// kenaz__request_filesystem_access built-in. Default ON (zero-value
 	// Disabled → tool enabled) so users can expand filesystem access

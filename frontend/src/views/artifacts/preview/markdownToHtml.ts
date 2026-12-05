@@ -2,7 +2,8 @@
  * markdownToHtml.ts — synchronous marked adapter for converting markdown to
  * HTML before handing it to IframeSandbox (WP05).
  *
- * DOMPurify runs as defence-in-depth before iframe handoff. The iframe's own
+ * sanitize() (the shared DOMPurify boundary) runs as defence-in-depth
+ * before iframe handoff. The iframe's own
  * CSP + sandbox attribute are the primary security boundary; DOMPurify is
  * an additional layer.
  *
@@ -13,7 +14,7 @@
  */
 
 import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { sanitize } from '@/lib/markdown/sanitize';
 
 /**
  * Convert markdown source to a sanitized HTML string.
@@ -24,15 +25,9 @@ export function markdownToHtml(source: string): string {
   // option is not set). Cast to string because the overloaded return type
   // includes Promise<string> for the async variant.
   const raw = marked(source) as string;
-  // DOMPurify defence-in-depth before iframe handoff. The iframe CSP is the
-  // primary guard; DOMPurify catches patterns DOMPurify knows but CSP misses.
-  if (typeof window !== 'undefined' && typeof DOMPurify.sanitize === 'function') {
-    return DOMPurify.sanitize(raw, {
-      // Allow a generous set of HTML elements that appear in typical markdown
-      // output; still blocks script, event handlers, data: hrefs.
-      USE_PROFILES: { html: true },
-    });
-  }
-  // Fallback for non-browser environments (SSR / test with jsdom without DOM).
-  return raw;
+  // The shared default profile (lib/markdown/sanitize.ts), the same one
+  // every other model-output renderer uses: one boundary, one policy
+  // (HARNESSUI-001 follow-up). The iframe's CSP and empty sandbox stay
+  // the primary guard.
+  return sanitize(raw);
 }

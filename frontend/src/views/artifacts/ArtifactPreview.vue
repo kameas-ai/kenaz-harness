@@ -4,11 +4,14 @@
  *
  * Renders by mime-type:
  *   - text/markdown            → StreamingText (marked + DOMPurify pipeline).
- *   - text/html                → sandboxed <iframe sandbox> (no allow flags
- *                                by default). A "Run scripts" toggle adds
- *                                `allow-scripts` to the sandbox; we never
- *                                pair `allow-scripts` with
- *                                `allow-same-origin` (XSS-bypass class).
+ *   - text/html                → sandboxed <iframe sandbox=""> (no allow
+ *                                flags). There is no "Run scripts" toggle:
+ *                                a srcdoc frame inherits the app's CSP,
+ *                                so its inline scripts are blocked
+ *                                whatever the sandbox allows (checked in
+ *                                Chrome, HARNESSUI-020). Running artifact
+ *                                scripts needs a separate opaque-origin
+ *                                route with its own CSP.
  *   - text/* (code, plain)     → <pre> with monospace font.
  *   - image/*                  → ImageLightbox-style <img> rendering.
  *   - everything else          → "Preview not available; download to view".
@@ -101,7 +104,6 @@ const emit = defineEmits<{
   (e: 'deleted', id: string): void;
 }>();
 
-const allowScripts = ref(false);
 const showPromoteConfirm = ref(false);
 const showDeleteConfirm = ref(false);
 const busy = ref(false);
@@ -270,10 +272,6 @@ const dataUrl = computed(() => {
   return `data:${mimeType.value};base64,${bytesB64.value}`;
 });
 
-const iframeSandbox = computed(() =>
-  allowScripts.value ? 'allow-scripts' : '',
-);
-
 const canPromoteToProject = computed(
   () =>
     artifact.value !== null &&
@@ -320,7 +318,6 @@ watch(
   () => props.open,
   (next) => {
     if (next) {
-      allowScripts.value = false;
       showPromoteConfirm.value = false;
       showDeleteConfirm.value = false;
       imageLoadFailed.value = false;
@@ -522,52 +519,17 @@ async function confirmDelete() {
             class="space-y-2"
             data-testid="artifact-preview-html"
           >
-            <div
-              v-if="!allowScripts"
-              class="rounded-sm border border-border-muted bg-surface-1 px-3 py-2 text-caption text-ink-muted flex items-center justify-between gap-2"
+            <p
+              class="rounded-sm border border-border-muted bg-surface-1 px-3 py-2 text-caption text-ink-muted"
+              data-testid="artifact-preview-scripts-note"
             >
-              <span>
-                Scripts are blocked in the preview. Toggle
-                <strong class="text-ink">Run scripts</strong> to load
-                JavaScript inside an isolated sandbox.
-              </span>
-              <button
-                type="button"
-                class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 text-caption text-accent hover:bg-accent-glow"
-                data-testid="artifact-preview-run-scripts"
-                @click="allowScripts = true"
-              >
-                Run scripts
-              </button>
-            </div>
-            <div
-              v-else
-              class="rounded-sm border border-signal-warn bg-surface-1 px-3 py-2 text-caption text-signal-warn flex items-center justify-between gap-2"
-              role="alert"
-              data-testid="artifact-preview-scripts-banner"
-            >
-              <span>
-                Scripts running in an isolated sandbox. The artifact has
-                no access to the harness, your data, or other origins.
-              </span>
-              <button
-                type="button"
-                class="rounded-sm border border-border-muted bg-surface-1 px-2 py-1 text-caption text-ink-muted hover:text-ink"
-                data-testid="artifact-preview-disable-scripts"
-                @click="allowScripts = false"
-              >
-                Disable scripts
-              </button>
-            </div>
+              Scripts in this artifact do not run in the preview.
+            </p>
             <iframe
               class="w-full h-[60vh] rounded-sm border border-border-muted bg-surface-1"
-              :sandbox="iframeSandbox"
+              sandbox=""
               :srcdoc="decodedText"
-              :data-testid="
-                allowScripts
-                  ? 'artifact-preview-iframe-sandboxed-scripts'
-                  : 'artifact-preview-iframe-sandboxed'
-              "
+              data-testid="artifact-preview-iframe-sandboxed"
               title="Artifact preview"
             />
           </div>

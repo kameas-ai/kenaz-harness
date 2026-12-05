@@ -104,10 +104,15 @@ var Detections = []Detection{
 // that day. Both kinds use Sonnet 4.6 rather than 5.5 because the Anthropic
 // adapter still sends budget_tokens, sampling params and forced
 // tool_choice, which 4.6 accepts and 5.5 rejects.
+//
+// OpenAI moved from gpt-4o to gpt-6-luna on 2026-12-05 (HARNESSBE-005):
+// OpenAI's deprecations page lists every gpt-4o snapshot for shutdown on
+// 2027-01-14 with gpt-6-luna as the replacement. Its Chat Completions
+// tool rule is handled in openaiwire.ApplyOpenAIChatCompletionsRules.
 var DefaultModels = map[string]string{
 	"anthropic":  "claude-sonnet-4-6",
 	"openrouter": "anthropic/claude-sonnet-4.6",
-	"openai":     "gpt-4o",
+	"openai":     "gpt-6-luna",
 	"gemini":     "gemini-2.5-flash",
 }
 

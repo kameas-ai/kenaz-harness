@@ -11,7 +11,8 @@
  *      client.permissions.resolve(requestID, decision) and emits
  *      'resolved' so the parent can pop the queue.
  *   4. Esc key = Deny (via BaseDialog). The registry denies on its own
- *      at `deadline_at` (5 minutes after the prompt was raised). The
+ *      5 minutes after the prompt was raised (`remaining_ms` on the
+ *      wire; see "deadline" below for why not `deadline_at`). The
  *      modal shows the time left, warns in the last minute, and offers
  *      "I need more time", which pushes the deadline back server-side
  *      (WCAG 2.2 SC 2.2.1 Timing Adjustable, HARNESSUI-006).
@@ -118,14 +119,26 @@ const familyLabelLower = computed(() => props.familyLabel.toLowerCase());
 
 // ── deadline ─────────────────────────────────────────────────────────
 //
-// The registry owns the clock: it denies the prompt at `deadline_at`.
-// The modal counts down to the same instant, and at zero sends the
-// deny itself so the dialog closes in step (a no-op server-side if the
-// registry already fired). Without `deadline_at` (an old backend) it
-// falls back to the registry's 5-minute budget from first sight.
+// The registry owns the clock: it denies the prompt at its deadline.
+// The modal counts down to the same moment, and when its own count
+// runs out it asks the registry first, so the dialog closes in step.
+//
+// The count is measured on THIS clock only. In a workbench the
+// registry runs on the VM's clock and this webview on the Mac's, so
+// comparing `deadline_at` with Date.now() would deny a prompt the
+// moment it appeared whenever the Mac ran ahead of the VM by more
+// than the time left. The modal therefore takes the time left
+// (`remaining_ms`, or `deadline_at − issued_at` from an older backend,
+// both differences on the registry's own clock) and adds it to
+// Date.now(). Without either it falls back to the registry's 5-minute
+// budget from first sight.
 const FALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
 /** Warn this long before expiry (WCAG 2.2.1 asks for at least 20 s). */
 const WARN_MS = 60 * 1000;
+/** Below this, a registry answer of "still pending" is treated as due. */
+const RECHECK_SLACK_MS = 1000;
+/** How long to wait for the registry's answer before failing closed. */
+const RECHECK_TIMEOUT_MS = 5000;
 
 const deadlineMs = ref<number | null>(null);
 const nowMs = ref(Date.now());
@@ -133,9 +146,23 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 let ticker: ReturnType<typeof setInterval> | null = null;
 const extending = ref(false);
 
-function parseDeadline(r: PermissionRequest): number {
-  const t = r.deadline_at ? Date.parse(r.deadline_at) : NaN;
-  return Number.isFinite(t) ? t : Date.now() + FALLBACK_TIMEOUT_MS;
+/** The registry's budget for one prompt, as the backend reported it. */
+function windowOf(r: PermissionRequest): number {
+  const issued = r.issued_at ? Date.parse(r.issued_at) : NaN;
+  const due = r.deadline_at ? Date.parse(r.deadline_at) : NaN;
+  const span = due - issued;
+  return Number.isFinite(span) && span > 0 ? span : FALLBACK_TIMEOUT_MS;
+}
+
+/** Time left on the registry's clock, or null when the backend gave none. */
+function remainingOf(r: PermissionRequest): number | null {
+  const ms = r.remaining_ms;
+  return typeof ms === 'number' && Number.isFinite(ms) && ms >= 0 ? ms : null;
+}
+
+/** When this webview should treat the prompt as due, on its own clock. */
+function localDeadline(r: PermissionRequest): number {
+  return Date.now() + (remainingOf(r) ?? windowOf(r));
 }
 
 function armDeadline(at: number) {
@@ -143,18 +170,63 @@ function armDeadline(at: number) {
   deadlineMs.value = at;
   nowMs.value = Date.now();
   timer = setTimeout(() => {
-    void decide('deny');
+    void onLocalDeadline();
   }, Math.max(0, at - Date.now()));
   ticker = setInterval(() => {
     nowMs.value = Date.now();
   }, 1000);
 }
 
+/**
+ * The registry's current view of this request: the time it has left,
+ * or null when it no longer has it (or cannot be asked).
+ */
+async function registryRemaining(requestID: string): Promise<number | null | 'gone'> {
+  let bound: ReturnType<typeof setTimeout> | null = null;
+  try {
+    // Bounded: a backend that never answers must not hold the dialog
+    // open past its deadline. No answer in time reads as "cannot be
+    // asked", which the caller treats as due (fail closed: deny).
+    const pending = await Promise.race([
+      client.permissions.listPending(),
+      new Promise<never>((_, reject) => {
+        bound = setTimeout(() => reject(new Error('listPending timed out')), RECHECK_TIMEOUT_MS);
+      }),
+    ]);
+    const live = pending.find((p) => p.request_id === requestID);
+    if (!live) return 'gone';
+    return remainingOf(live);
+  } catch {
+    return null;
+  } finally {
+    if (bound !== null) clearTimeout(bound);
+  }
+}
+
+/**
+ * Our count ran out. Another window may have pushed the deadline back
+ * ("I need more time" is not broadcast), so ask the registry before
+ * denying: if it still gives the request time, count down to that
+ * instead. Otherwise send the deny, which is a no-op server-side when
+ * the registry has already fired.
+ */
+async function onLocalDeadline() {
+  const req = props.request;
+  if (!req) return;
+  const left = await registryRemaining(req.request_id);
+  if (props.request?.request_id !== req.request_id) return;
+  if (typeof left === 'number' && left > RECHECK_SLACK_MS) {
+    armDeadline(Date.now() + left);
+    return;
+  }
+  void decide('deny');
+}
+
 /** Re-arm after a failed decision: never sooner than 30 s, so a deny
  *  that keeps failing at the deadline cannot spin. */
 function startTimer() {
   if (!props.request) return;
-  const at = deadlineMs.value ?? parseDeadline(props.request);
+  const at = deadlineMs.value ?? localDeadline(props.request);
   armDeadline(Math.max(at, Date.now() + 30_000));
 }
 
@@ -185,9 +257,16 @@ async function extend() {
   if (!req || extending.value) return;
   extending.value = true;
   try {
-    const next = await client.permissions.extend(req.request_id);
-    const t = Date.parse(next);
-    armDeadline(Number.isFinite(t) ? t : Date.now() + FALLBACK_TIMEOUT_MS);
+    // The returned deadline is on the registry's clock, so it is not
+    // compared with ours. Extend restarts the registry's full budget;
+    // ask for the exact time left, and fall back to that budget.
+    await client.permissions.extend(req.request_id);
+    const left = await registryRemaining(req.request_id);
+    if (left === 'gone') {
+      expired(req);
+      return;
+    }
+    armDeadline(Date.now() + (left ?? windowOf(req)));
   } catch (err) {
     if (isUnknownRequest(err)) {
       expired(req);
@@ -204,7 +283,7 @@ watch(
   (r) => {
     if (r) {
       deadlineMs.value = null;
-      armDeadline(parseDeadline(r));
+      armDeadline(localDeadline(r));
       void sessions.hydrate([r.session_id]);
     } else {
       clearTimer();

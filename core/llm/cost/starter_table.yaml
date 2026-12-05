@@ -39,6 +39,14 @@ entries:
       output: 4.00
       cached_input_read: 0.08
       cached_input_write: 1.00
+  # gpt-6-luna: developers.openai.com/api/docs/models/gpt-6-luna,
+  # read 2026-12-05.
+  - kind: openai
+    model: gpt-6-luna*
+    per_million_tokens:
+      input: 0.10
+      output: 0.50
+      cached_input_read: 0.01
   - kind: openai
     model: gpt-4o*
     per_million_tokens:

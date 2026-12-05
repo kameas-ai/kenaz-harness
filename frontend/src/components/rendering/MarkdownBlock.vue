@@ -715,6 +715,14 @@ onBeforeUnmount(() => {
   background: var(--surface-2);
 }
 
+/* Model-authored images and SVG cannot outgrow their container
+   (review-harness-525 O4). */
+.md-body :deep(img),
+.md-body :deep(svg) {
+  max-width: 100%;
+  height: auto;
+}
+
 /* Math rendering */
 .md-body :deep(.md-math-block) {
   margin: 0.75em 0;

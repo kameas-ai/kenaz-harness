@@ -346,7 +346,7 @@ onMounted(refresh);
               v-model="entry.model"
               type="text"
               class="rounded border border-border bg-surface-1 px-2 py-1 font-mono text-small text-ink outline-none focus:border-accent"
-              placeholder="openai/gpt-4o"
+              placeholder="openai/gpt-6-luna"
               :data-testid="`llm-routing-entry-model-${idx}`"
             />
           </label>

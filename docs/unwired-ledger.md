@@ -343,6 +343,49 @@ prose and in a TS union; they do not call `MoveKinds()`.
 
 ## Open — ungated findings
 
+### 2026-12-05 (sweep wave 2, HARNESSUI-019) · `ListMessagesResult.SweptCount` is always 0 — dated
+
+`core/rpc/views/sessions/impl.go` `ListMessagesActive` / `ListMessagesAll`
+return `SweptCount: 0`, so `MessageList.vue`'s "N earlier turns no longer
+available" marker can never render, and when the soft-archive sweep
+(`core/agentgraph/compaction/session_sweep.go` →
+`sqlStore.DeleteArchivedBefore`) hard-deletes archived originals the
+transcript loses them with no marker. Nothing claims a count today (the
+marker is simply absent), so this is a missing readout, not a fabricated one.
+
+**Blocker:** no per-session record of what the sweep removed. The DELETE
+runs across sessions and keeps no count; the summary rows do not record
+how many originals they replaced.
+**Exit (the change that deletes this entry):** a `sessions` migration adding
+`swept_message_count INTEGER NOT NULL DEFAULT 0`; `DeleteArchivedBefore`
+selects `session_id, COUNT(*)` for each page inside the same write tx and
+increments it; the memory store mirrors it; `session.Manager` exposes it and
+both list paths return it. Test on real sqlite AND from the newest
+`testdata/upgrade/` snapshot (blind spots 2 and 3): archive, sweep, assert
+`SweptCount` equals the deleted rows and the marker renders.
+**Owner:** Nick Wisner (repo owner), named by the PR #527 review on
+2026-12-05 because nobody had claimed it; hand it on when a mission takes
+the exit change.
+
+### 2026-12-05 (sweep wave 2, HARNESSUI-012) · five advertised shortcuts removed — dispositions
+
+Each was listed in the cheat sheet and rebindable in Settings with no
+handler. Removed from `frontend/src/lib/shortcuts/registry.ts`; the
+`registryWired.spec.ts` gate now fails on any rebindable entry without a
+handler.
+
+- `selection.select-all-msg` (Cmd+A): **live substitute**, the platform's
+  select-all.
+- `chat.regenerate` (Cmd+R): **no producer and no product intent** today;
+  there is no regenerate action to bind to.
+- `nav.prev-session` / `nav.next-session` / `nav.toggle-sidebar`
+  (Cmd+[ / Cmd+] / Cmd+\\): **escalated, not settled.** The intent is real
+  (keyboard navigation of the left rail) but no handler or rail API exists;
+  the lie (an advertised key that does nothing) is ended here. Re-adding
+  them is the job of a left-rail keyboard mission, with the handler in the
+  same change. Owner: Nick Wisner (repo owner), to decide whether that
+  mission is wanted.
+
 ### 2026-10-16 (provider-credentials-client-01PCCLI01 WP04) · Fleet credential groundwork with no producer yet — dated
 
 WP04 lands the local model for Fleet-delivered keys with no Fleet calls, so
@@ -4308,12 +4351,13 @@ Each has a persisted field and (usually) a Wails binding, and changes
 nothing. Grouped by why:
 
 *No implementation at all:*
-`PermissionMode` (the documented "every call prompts" / "all non-dangerous
-permitted" semantics are unimplemented — `EffectivePermissionMode()`'s only
-non-test callers are the two store accessors `FileStore.LoadPermissionMode`
-/ `memoryStore.LoadPermissionMode`, whose only caller in turn is the
-`Settings_GetPermissionMode` binding, so the value round-trips to
-`PermissionDialsPanel.vue` and nothing ever branches on it),
+~~`PermissionMode`~~ (**drained** — was: the documented "every call
+prompts" / "all non-dangerous permitted" semantics were unimplemented and
+the value only round-tripped to `PermissionDialsPanel.vue`. Wired by
+permission-mode-wiring (owner ruling 2026-09-16): `core/rpc/api.go`
+`foldPermissionModeIntoGlobal` folds the preset into the global autonomy
+layer's RiskThreshold, and `settings_knob_coverage.go` registers it.
+Re-verified 2026-12-05 (HARNESSUI-026)),
 ~~`MCPAutoRestartDisabled`~~ (**drained** — was: the stdio supervisor calls
 `attemptRestart()` unconditionally; nothing in `core/mcp` reads any settings
 gate. Wired by connector-lifecycle-truth-01PMZ303 UNIT-9:
@@ -4644,8 +4688,12 @@ flags). WP07's own caller-site pass found several MORE affordances
 reachable from the live, routed chat surface (`SessionsView.vue`,
 `MessageBubble.vue`, `CodeBlock.vue`/`MarkdownBlock.vue`) with no
 `isServedMode()` guard of their own — none is an active data-fabrication
-lie (each fails via an honest `ServedUnsupportedError` today), but none
-has had the WP04-shape port-or-gate review either. Full detail and
+lie, but none had had the WP04-shape port-or-gate review either.
+**Correction (2026-12-05, HARNESSUI-026):** this entry said each "fails
+via an honest `ServedUnsupportedError`". Not all did: Resume on a dropped
+reply did nothing in served mode, and the code-block save failed
+silently. Both are now hidden in served mode with copy saying why
+(HARNESSUI-008, HARNESSUI-010, kenaz-harness #525). Full detail and
 per-binding reasoning: the `untriaged` class in
 `scripts/ci/allowlists/i15-serve-dispatch-gap.txt`. Summary, owner alec
 for all:

@@ -96,6 +96,10 @@ describe('BasePermissionModal — deadline and attribution', () => {
     const extend = vi
       .spyOn(client.permissions, 'extend')
       .mockImplementation(async () => new Date(Date.now() + 5 * 60 * 1000).toISOString());
+    // The registry still holds the request, with its budget restarted.
+    vi.spyOn(client.permissions, 'listPending').mockImplementation(async () =>
+      extend.mock.calls.length > 0 ? [req({ remaining_ms: 5 * 60 * 1000 })] : [req()],
+    );
     mountBase(req());
     await flushPromises();
 
@@ -112,11 +116,109 @@ describe('BasePermissionModal — deadline and attribution', () => {
     expect(q('perm-modal-expiry-warning')).toBeNull();
   });
 
+  it('denies at the deadline when the registry never answers the re-check', async () => {
+    const resolve = vi.spyOn(client.permissions, 'resolve');
+    vi.spyOn(client.permissions, 'listPending').mockImplementation(
+      () => new Promise<PermissionRequest[]>(() => {}),
+    );
+    mountBase(req());
+    await flushPromises();
+    vi.advanceTimersByTime(5 * 60 * 1000 + 10);
+    await flushPromises();
+    expect(resolve).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(5000);
+    await flushPromises();
+    expect(resolve).toHaveBeenCalledWith('r-1', 'deny');
+    expect(resolve).not.toHaveBeenCalledWith('r-1', 'allow');
+  });
+
   it('still denies at the deadline when nobody answers', async () => {
     const resolve = vi.spyOn(client.permissions, 'resolve');
     mountBase(req());
     await flushPromises();
     vi.advanceTimersByTime(5 * 60 * 1000 + 10);
+    await flushPromises();
+    expect(resolve).toHaveBeenCalledWith('r-1', 'deny');
+  });
+
+  // Review O8: in a workbench the registry's timestamps are on the VM's
+  // clock and Date.now() is the Mac's. A Mac running ahead must not
+  // deny the prompt the moment it appears.
+  describe('clock skew between the registry and this webview', () => {
+    const SKEW = 10 * 60 * 1000; // this clock is 10 minutes ahead of the registry's
+    function vmReq(overrides: Partial<PermissionRequest> = {}): PermissionRequest {
+      return req({
+        issued_at: new Date(NOW - SKEW).toISOString(),
+        deadline_at: new Date(NOW - SKEW + 5 * 60 * 1000).toISOString(),
+        ...overrides,
+      });
+    }
+
+    it('counts down from remaining_ms on this clock and does not deny on arrival', async () => {
+      const resolve = vi.spyOn(client.permissions, 'resolve');
+      mountBase(vmReq({ remaining_ms: 5 * 60 * 1000 }));
+      await flushPromises();
+      vi.advanceTimersByTime(1000);
+      await flushPromises();
+      expect(resolve).not.toHaveBeenCalled();
+      expect(q('perm-modal-countdown')!.textContent).toContain('4:59');
+    });
+
+    it('uses deadline_at − issued_at when an older backend sends no remaining_ms', async () => {
+      const resolve = vi.spyOn(client.permissions, 'resolve');
+      mountBase(vmReq());
+      await flushPromises();
+      vi.advanceTimersByTime(1000);
+      await flushPromises();
+      expect(resolve).not.toHaveBeenCalled();
+      expect(q('perm-modal-countdown')!.textContent).toContain('4:59');
+    });
+
+    it('a rehydrated prompt counts the time the registry says is left, not a fresh budget', async () => {
+      mountBase(vmReq({ remaining_ms: 90 * 1000 }));
+      await flushPromises();
+      expect(q('perm-modal-countdown')!.textContent).toContain('1:30');
+    });
+
+    it('"I need more time" does not compare the registry\'s new deadline with this clock', async () => {
+      // The registry answers with a deadline on ITS clock: 5 minutes from
+      // its now, which is already in this clock's past.
+      vi.spyOn(client.permissions, 'extend').mockResolvedValue(
+        new Date(Date.now() - SKEW + 5 * 60 * 1000).toISOString(),
+      );
+      vi.spyOn(client.permissions, 'listPending').mockResolvedValue([
+        vmReq({ remaining_ms: 5 * 60 * 1000 }),
+      ]);
+      const resolve = vi.spyOn(client.permissions, 'resolve');
+      mountBase(vmReq({ remaining_ms: 20 * 1000 }));
+      await flushPromises();
+      q('perm-modal-extend')!.click();
+      await flushPromises();
+      expect(q('perm-modal-countdown')!.textContent).toContain('5:00');
+      vi.advanceTimersByTime(60 * 1000);
+      await flushPromises();
+      expect(resolve).not.toHaveBeenCalled();
+    });
+  });
+
+  // Review O6: "I need more time" in one window is not broadcast. The
+  // other window's count runs out at the old deadline; it must not deny
+  // a request the registry still gives time to.
+  it('asks the registry before auto-denying, and keeps waiting when another window extended it', async () => {
+    const resolve = vi.spyOn(client.permissions, 'resolve');
+    const list = vi
+      .spyOn(client.permissions, 'listPending')
+      .mockResolvedValue([req({ remaining_ms: 4 * 60 * 1000 })]);
+    mountBase(req({ remaining_ms: 60 * 1000 }));
+    await flushPromises();
+    vi.advanceTimersByTime(60 * 1000 + 10);
+    await flushPromises();
+    expect(list).toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(q('perm-modal-countdown')!.textContent).toContain('4:00');
+
+    list.mockResolvedValue([]); // the registry has now let it go
+    vi.advanceTimersByTime(4 * 60 * 1000 + 10);
     await flushPromises();
     expect(resolve).toHaveBeenCalledWith('r-1', 'deny');
   });

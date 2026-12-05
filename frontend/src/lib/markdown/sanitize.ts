@@ -24,6 +24,13 @@
  *     links get `target="_blank" rel="noopener noreferrer"`, and the
  *     renderers open them through `openSafeLink` (lib/markdown/links.ts)
  *     instead of navigating the app (HARNESSUI-003).
+ *   - `role`, `tabindex` and every `aria-*` attribute: markup must not
+ *     announce itself to a screen reader as the app's own dialog
+ *     (`role="alertdialog" aria-modal="true"`) or insert itself into the
+ *     tab order. The renderers add their own ARIA after sanitising;
+ *   - DOM clobbering: `id` and `name` values are prefixed with
+ *     `user-content-` (DOMPurify SANITIZE_NAMED_PROPS), so `<a id="go">`
+ *     can never become `window.go`.
  */
 import DOMPurify from 'dompurify';
 import { isSafeLinkHref } from './links';
@@ -110,6 +117,14 @@ purifier.addHook('afterSanitizeAttributes', (node) => {
   // focus from the composer.
   el.removeAttribute('popover');
   el.removeAttribute('autofocus');
+
+  // Accessibility semantics belong to the app, not to model output
+  // (review-harness-525 O3; WCAG 2.2 SC 4.1.2 Name, Role, Value).
+  el.removeAttribute('role');
+  el.removeAttribute('tabindex');
+  for (const attr of Array.from(el.attributes)) {
+    if (attr.name.startsWith('aria-')) el.removeAttribute(attr.name);
+  }
 
   if (el.hasAttribute('class')) {
     const kept = (el.getAttribute('class') ?? '')
@@ -498,6 +513,7 @@ export function sanitize(html: string, profile: SanitizeProfile = 'default'): st
     return purifier.sanitize(html, {
       ...BASE_CONFIG,
       FORBID_TAGS: DEFAULT_FORBID_TAGS,
+      SANITIZE_NAMED_PROPS: true,
       RETURN_DOM_FRAGMENT: false,
       RETURN_DOM: false,
     }) as string;

@@ -18,8 +18,9 @@
  *     fields directly because the SettingsClient surface stays narrow
  *     until WP03 lands a dedicated setter pair.
  *   - The skip-list reads / writes go through `lib/updateClient.ts`
- *     (the WP04 shim, extended in WP05). Mocked via the fake-bindings
- *     pattern until WP03 wires the real updater.
+ *     (the WP04 shim, extended in WP05), which calls the real updater
+ *     bindings (Update_SkipVersion / ListSkippedVersions /
+ *     UnskipVersion). Tests use the fake client.
  *
  * Style: matches BashPermissionsPanel / CredentialPermissionsPanel —
  * an outer <section> with a SETTINGS-style ALL-CAPS header, the same

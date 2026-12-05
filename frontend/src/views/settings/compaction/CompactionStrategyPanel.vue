@@ -319,9 +319,12 @@ const MOCK_CONTEXT_CAP = 16000;
  *
  * Rules applied (mirrors core/compactionpolicy):
  *  - off    → nothing compacted
- *  - rolling → all but the last `recentN` are folded (use recentN=2 for preview)
+ *  - rolling → all but the last `CompactionRecentWindow` turns are folded
  *  - threshold → if usagePct >= triggerPct, compact oldest `summarizePct` fraction
  */
+/** Settings.CompactionRecentWindow, as the backend reads it (0/unset → 4). */
+const rollingRecentWindow = computed(() => settings.value?.compactionRecentWindow || 4);
+
 const previewResult = computed(() => {
   const usagePct = SAMPLE_TOTAL_TOKENS / MOCK_CONTEXT_CAP;
   const tier = tierExplainRows.value.find(r => r.aggressiveness === compactionTier.value);
@@ -353,8 +356,10 @@ const previewResult = computed(() => {
     };
   }
 
-  // rolling — keep last 2 turns
-  const recentN = 2;
+  // rolling — keep the last `CompactionRecentWindow` turns, the value
+  // the rolling-summary path reads (session_compaction.go; default 4).
+  // The preview used a fixed 2 (HARNESSUI-027).
+  const recentN = Math.min(SAMPLE_TURNS.length, Math.max(0, rollingRecentWindow.value));
   const compacted = SAMPLE_TURNS.slice(0, SAMPLE_TURNS.length - recentN).map(t => t.id);
   const kept = SAMPLE_TURNS.slice(SAMPLE_TURNS.length - recentN).map(t => t.id);
   return { compacted, kept, note: `Rolling mode — all but the last ${recentN} turns summarised on every exchange.` };

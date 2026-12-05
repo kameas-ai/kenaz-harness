@@ -1756,6 +1756,9 @@ func (a *API) Set(ctx context.Context, s Settings) error {
 		s.PolicyDefault = cur.PolicyDefault
 		s.PolicyDefaultNoticeSeen = cur.PolicyDefaultNoticeSeen
 		keepDedicatedSetterFields(&s, cur)
+		if !validMarkdownExtensions(s.MarkdownExtensions) {
+			s.MarkdownExtensions = ""
+		}
 		*cur = s
 		return nil
 	}); err != nil {
@@ -2806,4 +2809,14 @@ func (m *memoryStore) SaveFirstRunOnboardingCompleted(completed bool) error {
 	defer m.mu.Unlock()
 	m.data.FirstRunOnboardingCompleted = completed
 	return nil
+}
+
+// validMarkdownExtensions reports whether v is a renderer dial value the
+// frontend understands ("" means the default, "all").
+func validMarkdownExtensions(v string) bool {
+	switch v {
+	case "", "basic", "math", "diagrams", "all":
+		return true
+	}
+	return false
 }

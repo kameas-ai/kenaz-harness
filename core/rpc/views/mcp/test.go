@@ -189,7 +189,7 @@ func driveHandshake(ctx context.Context, conn mcptransport.Connection) (coremcp.
 		},
 		ClientInfo: mcptransport.Implementation{
 			Name:    mcptransport.ClientName,
-			Version: mcptransport.ClientVersion,
+			Version: mcptransport.ClientVersion(),
 		},
 	})
 	if err != nil {
