@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // GPUVRAMBytes returns the total VRAM reported by the first NVIDIA GPU
@@ -32,6 +34,7 @@ func runNvidiaSMI() (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "nvidia-smi",
 		"--query-gpu=memory.total", "--format=csv,noheader,nounits")
+	cmd.Env = childenv.Environ()
 	out, err := cmd.Output()
 	return string(out), err
 }

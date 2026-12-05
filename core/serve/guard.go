@@ -53,6 +53,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 const (
@@ -87,26 +89,26 @@ func TakeTokenFromEnv() string {
 	return t
 }
 
-// guestSessionSecretEnv are KENAZMETA per-session secrets that the workbench
-// unit hands the served harness through EnvironmentFile
-// (/run/kenaz-meta/kenaz-meta.env) and that the served harness itself never
-// reads. SIGIL_INGEST_TOKEN is the session token Kenaz derives the
-// kenaz-app-gate credential from (kenaz internal/workbench/tartvm/appgate.go:
+// ScrubGuestSessionSecrets removes every per-session secret
+// (childenv.Denied: the served bearer token, the Kenaz session token in both
+// spellings, and the auth-broker token and access token) from this
+// process's environment, so tool subprocesses do not inherit them.
+//
+// SIGIL_INGEST_TOKEN is the session token Kenaz derives the kenaz-app-gate
+// credential from (kenaz internal/workbench/tartvm/appgate.go:
 // HMAC-SHA256(session token, label || workbench id)); HARNESS_VM_TOKEN is
 // the same value for kenaz-harness-vm. A tool that inherited either could
 // compute X-Kenaz-App-Gate, call the gate on 127.0.0.1:27880 and be served
-// the page shell with the bearer token as if it were Kenaz.
-var guestSessionSecretEnv = []string{"SIGIL_INGEST_TOKEN", "HARNESS_VM_TOKEN"}
-
-// ScrubGuestSessionSecrets removes guestSessionSecretEnv from this process's
-// environment so tool subprocesses (started with os.Environ()) do not
-// inherit them. Both served entry points call it next to TakeTokenFromEnv,
-// before anything is spawned.
-func ScrubGuestSessionSecrets() {
-	for _, k := range guestSessionSecretEnv {
-		_ = os.Unsetenv(k)
-	}
-}
+// the page shell with the bearer token as if it were Kenaz. A tool holding
+// KENAZ_AUTH_BROKER_TOKEN can ask the Mac's auth broker for the user's
+// access tokens.
+//
+// Both served entry points call it after TakeTokenFromEnv and
+// authbroker.TakeConfigFromEnv (which keep what the harness needs in
+// memory) and before anything is spawned. Every spawn site also filters
+// its child's environment through core/childenv, so this is one of two
+// layers, not the only one.
+func ScrubGuestSessionSecrets() { childenv.ScrubProcess() }
 
 // HardenProcess makes the served process non-dumpable on Linux (no-op
 // elsewhere), so the same-uid tool subprocesses cannot read the token from

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	"github.com/kameas-ai/kenaz-harness/core/mcp/transport"
 )
 
@@ -125,7 +126,7 @@ func (c *Connection) Open(ctx context.Context) error {
 	// caller's context. The handshake above us still respects ctx
 	// via doInitialize / one-shot deadlines.
 	cmd := exec.Command(spec.Command[0], spec.Command[1:]...)
-	cmd.Env = childEnv(spec)
+	cmd.Env = childenv.Filter(childEnv(spec))
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

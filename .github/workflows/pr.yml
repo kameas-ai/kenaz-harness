@@ -552,6 +552,13 @@ jobs:
           CGO_ENABLED: "1"
         run: bash scripts/ci/check-tool-exposure-gate.sh
 
+      - name: child-env gate
+        # R2 (2026-12-05 sweep). Every process the harness starts takes
+        # exec.Cmd.Env from core/childenv, which removes the per-session
+        # secrets (auth-broker token and access token, Kenaz session token,
+        # served bearer token); os.Environ() is called only there.
+        run: bash scripts/ci/check-child-env.sh
+
       - name: gen_ai span no-content gate
         # llm-call-telemetry-01LLMTEL01 WP01. The gen_ai.chat /
         # kenaz.chat.turn spans emitted for every model provider call

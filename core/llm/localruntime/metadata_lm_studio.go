@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 func init() {
@@ -87,6 +89,7 @@ func fetchLMStudioCLI(ctx context.Context) ([]LocalRuntimeModel, error) {
 	}
 
 	cmd := exec.CommandContext(ctx, path, "ls", "--json")
+	cmd.Env = childenv.Environ()
 	out, err := cmd.Output()
 	if err != nil {
 		// lms present but failed — still return empty, not an error.

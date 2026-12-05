@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	coremcp "github.com/kameas-ai/kenaz-harness/core/mcp"
 	"github.com/kameas-ai/kenaz-harness/core/mcp/transport"
 	"github.com/kameas-ai/kenaz-harness/core/credstore/refs"
@@ -1199,7 +1200,7 @@ func idAsRaw(id int64) json.RawMessage {
 // mergeEnv merges spec env over the inherited process env. An
 // empty value clears the key from the inherited set.
 func mergeEnv(extra map[string]string) []string {
-	base := append([]string(nil), os.Environ()...)
+	base := childenv.Environ()
 	if len(extra) == 0 {
 		return base
 	}

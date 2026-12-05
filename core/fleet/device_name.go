@@ -24,6 +24,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // MaxDeviceNameLen is Fleet's bound on the enroll `hostname` (device name)
@@ -197,7 +199,9 @@ func rawComputerNameFor(goos string, scutil func() (string, error), getenv func(
 func scutilComputerName() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "scutil", "--get", "ComputerName").Output()
+	cmd := exec.CommandContext(ctx, "scutil", "--get", "ComputerName")
+	cmd.Env = childenv.Environ()
+	out, err := cmd.Output()
 	if err != nil {
 		return "", err
 	}
