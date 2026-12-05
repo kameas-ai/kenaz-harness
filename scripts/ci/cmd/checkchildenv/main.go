@@ -43,7 +43,11 @@
 // assignment runs before Start, that the identifier is the same variable
 // (shadowing), or that a helper which returns an *exec.Cmd sets Env on
 // every path. A process started by a third-party library with its own
-// exec call (none today) is invisible. Tests are excluded: they spawn
+// exec call is invisible. One exists today: the desktop build's
+// Wails runtime.BrowserOpenURL (core/rpc/views/shell) opens files and URLs
+// through github.com/pkg/browser, which inherits the process environment.
+// It runs only in the desktop app, whose environment does not carry the
+// served session secrets; served mode has no Wails runtime. Tests are excluded: they spawn
 // children deliberately with whatever environment they need.
 package main
 
