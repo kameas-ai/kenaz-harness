@@ -87,6 +87,27 @@ func TakeTokenFromEnv() string {
 	return t
 }
 
+// guestSessionSecretEnv are KENAZMETA per-session secrets that the workbench
+// unit hands the served harness through EnvironmentFile
+// (/run/kenaz-meta/kenaz-meta.env) and that the served harness itself never
+// reads. SIGIL_INGEST_TOKEN is the session token Kenaz derives the
+// kenaz-app-gate credential from (kenaz internal/workbench/tartvm/appgate.go:
+// HMAC-SHA256(session token, label || workbench id)); HARNESS_VM_TOKEN is
+// the same value for kenaz-harness-vm. A tool that inherited either could
+// compute X-Kenaz-App-Gate, call the gate on 127.0.0.1:27880 and be served
+// the page shell with the bearer token as if it were Kenaz.
+var guestSessionSecretEnv = []string{"SIGIL_INGEST_TOKEN", "HARNESS_VM_TOKEN"}
+
+// ScrubGuestSessionSecrets removes guestSessionSecretEnv from this process's
+// environment so tool subprocesses (started with os.Environ()) do not
+// inherit them. Both served entry points call it next to TakeTokenFromEnv,
+// before anything is spawned.
+func ScrubGuestSessionSecrets() {
+	for _, k := range guestSessionSecretEnv {
+		_ = os.Unsetenv(k)
+	}
+}
+
 // HardenProcess makes the served process non-dumpable on Linux (no-op
 // elsewhere), so the same-uid tool subprocesses cannot read the token from
 // /proc/<pid>/environ or /proc/<pid>/mem. Call it once, early, in served

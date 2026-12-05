@@ -432,6 +432,7 @@ func runServeMode(listenAddr string) {
 	// same-uid tool subprocesses cannot read the token from /proc. Both
 	// served entry points must agree.
 	token := serve.TakeTokenFromEnv()
+	serve.ScrubGuestSessionSecrets()
 	if herr := serve.HardenProcess(); herr != nil {
 		serveLog.Error("harness.serve: cannot make the process non-dumpable; refusing to serve", "err", herr)
 		os.Exit(1)
