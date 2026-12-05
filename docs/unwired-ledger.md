@@ -343,6 +343,28 @@ prose and in a TS union; they do not call `MoveKinds()`.
 
 ## Open — ungated findings
 
+### 2026-12-05 (sweep wave 2, HARNESSUI-019) · `ListMessagesResult.SweptCount` is always 0 — dated
+
+`core/rpc/views/sessions/impl.go` `ListMessagesActive` / `ListMessagesAll`
+return `SweptCount: 0`, so `MessageList.vue`'s "N earlier turns no longer
+available" marker can never render, and when the soft-archive sweep
+(`core/agentgraph/compaction/session_sweep.go` →
+`sqlStore.DeleteArchivedBefore`) hard-deletes archived originals the
+transcript loses them with no marker. Nothing claims a count today (the
+marker is simply absent), so this is a missing readout, not a fabricated one.
+
+**Blocker:** no per-session record of what the sweep removed. The DELETE
+runs across sessions and keeps no count; the summary rows do not record
+how many originals they replaced.
+**Exit (the change that deletes this entry):** a `sessions` migration adding
+`swept_message_count INTEGER NOT NULL DEFAULT 0`; `DeleteArchivedBefore`
+selects `session_id, COUNT(*)` for each page inside the same write tx and
+increments it; the memory store mirrors it; `session.Manager` exposes it and
+both list paths return it. Test on real sqlite AND from the newest
+`testdata/upgrade/` snapshot (blind spots 2 and 3): archive, sweep, assert
+`SweptCount` equals the deleted rows and the marker renders.
+**Owner:** unclaimed. Proposed: the repo owner, to assign.
+
 ### 2026-10-16 (provider-credentials-client-01PCCLI01 WP04) · Fleet credential groundwork with no producer yet — dated
 
 WP04 lands the local model for Fleet-delivered keys with no Fleet calls, so
