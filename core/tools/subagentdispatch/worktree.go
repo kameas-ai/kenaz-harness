@@ -35,6 +35,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // WorktreesDirName is the directory under the workspace root that holds
@@ -114,7 +116,7 @@ func (g *GitWorktrees) run(ctx context.Context, git, dir string, args ...string)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, git, append([]string{"-C", dir}, args...)...)
 	// Never prompt (credential helpers, editors) — there is no terminal.
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
+	cmd.Env = append(childenv.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_EDITOR=true")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

@@ -432,6 +432,11 @@ func runServeMode(listenAddr string) {
 	// same-uid tool subprocesses cannot read the token from /proc. Both
 	// served entry points must agree.
 	token := serve.TakeTokenFromEnv()
+	// R2 (2026-12-05): the host auth-broker credentials are read here, once,
+	// and removed from the environment with the other session secrets.
+	// authCfg is the only copy from now on: the renewal Session, the
+	// connector-token client and the fleet enroll supervisor all take it.
+	authCfg := authbroker.TakeConfigFromEnv()
 	serve.ScrubGuestSessionSecrets()
 	if herr := serve.HardenProcess(); herr != nil {
 		serveLog.Error("harness.serve: cannot make the process non-dumpable; refusing to serve", "err", herr)
@@ -451,12 +456,11 @@ func runServeMode(listenAddr string) {
 	// the Connectors_List / Connectors_Status read RPCs (spec 091 D11).
 	// Ledger events (FR-014) ride the reporter ingest socket when the
 	// image provides one.
-	// KENAZ_AUTH_* is read here (pure env read) so the connector-token
-	// client exists before rpc.New; the renewal Session is still created
-	// after core start, below. Spec 091 D8: whitelisted OAuth connectors
+	// KENAZ_AUTH_* was taken out of the environment above (authCfg) so the
+	// connector-token client exists before rpc.New; the renewal Session is
+	// still created after core start, below. Spec 091 D8: whitelisted OAuth connectors
 	// authenticate with host-brokered short-lived tokens — the refresh
 	// token never crosses into the VM.
-	authCfg := authbroker.ReadConfig(os.Getenv)
 	connTokens := authbroker.NewConnectorTokens(authCfg, serveLog)
 	// Named so the same emitter also backs authbroker.WithLedgerEmit below
 	// (fleet-enforcement-truth-01PMZ505 WP14) — one reporter-ingest-socket

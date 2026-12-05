@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // DefaultMaxOutputBytes caps each captured stream to 64 KiB per
@@ -108,9 +110,9 @@ func Run(ctx context.Context, opts RunOpts) (RunResult, error) {
 		cmd = exec.CommandContext(ctx, opts.Argv[0], opts.Argv[1:]...)
 	}
 	cmd.Dir = opts.Cwd
-	if opts.Env != nil {
-		cmd.Env = opts.Env
-	}
+	// nil opts.Env inherits the process env; either way the per-session
+	// secrets (childenv.Denied) are removed.
+	cmd.Env = childenv.Filter(opts.Env)
 	stdout := &capWriter{max: maxBytes}
 	stderr := &capWriter{max: maxBytes}
 	cmd.Stdout = stdout

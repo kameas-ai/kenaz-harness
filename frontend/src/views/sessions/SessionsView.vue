@@ -33,6 +33,7 @@ import ComposerError from '@/components/chat/ComposerError.vue';
 import DeliveryBanner from '@/components/chat/DeliveryBanner.vue';
 import { STOPPED_CODE, offersToolsMenu, type DeliveryFailure } from '@/lib/delivery';
 import { sendableTokens } from '@/lib/toolExposure';
+import { REASONING_OFF_WITH_TOOLS_NOTE, reasoningOffWithTools } from '@/lib/reasoningRules';
 import ReasoningControl from '@/components/chat/ReasoningControl.vue';
 import SlashArgFill from '@/components/chat/SlashArgFill.vue';
 import ResolvedContextPanel from '@/views/sessions/ResolvedContextPanel.vue';
@@ -316,6 +317,11 @@ const activeReasoningStyle = computed<ReasoningStyle>(() => {
       return 'token_budget';
     }
   }
+  if (reasoningOffWithTools(kind, model)) {
+    // The capability row says effort_string; show the chip so it can say
+    // that the setting has no effect in chat on this model.
+    return 'effort_string';
+  }
   if (kind === 'openai' || kind === 'openrouter') {
     // o1, o3, o4, o1-mini, o3-mini, etc.
     if (/^(openai\/)?o\d/.test(model) || /\/(o\d)/.test(model)) {
@@ -323,6 +329,16 @@ const activeReasoningStyle = computed<ReasoningStyle>(() => {
     }
   }
   return 'none';
+});
+
+// Set when the active model ignores the reasoning setting in chat
+// (lib/reasoningRules.ts). The chip and the /effort reply say so.
+const activeReasoningOffWithToolsNote = computed<string | undefined>(() => {
+  const p = activeProvider.value;
+  if (!p) return undefined;
+  return reasoningOffWithTools(p.kind ?? '', activeModelId.value)
+    ? REASONING_OFF_WITH_TOOLS_NOTE
+    : undefined;
 });
 
 // Same family as the active session — these are click-able. Other
@@ -976,6 +992,9 @@ async function onSlashCommand(raw: string) {
   }
   if (result.kind === 'error' && /^unknown command/i.test(result.text) && slashToken) {
     result = { ...result, text: unknownSlashMessage(slashToken) };
+  }
+  if (result.metadata?.['reasoningKnob'] && activeReasoningOffWithToolsNote.value) {
+    result = { ...result, text: `${result.text}\n${activeReasoningOffWithToolsNote.value}` };
   }
   appendSlashResult(sid, result.kind, result.text);
 
@@ -2428,6 +2447,7 @@ async function onShared() {
             :reasoning-style="activeReasoningStyle"
             :config="activeReasoningConfig"
             :session-id="sessionId"
+            :off-with-tools-note="activeReasoningOffWithToolsNote"
             @config-change="(cfg) => { activeReasoningConfig = cfg ?? undefined }"
           />
         </div>

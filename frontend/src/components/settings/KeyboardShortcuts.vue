@@ -20,6 +20,7 @@ import {
   RESERVED_SYSTEM_BINDINGS,
   groupByCategory,
   resolveBinding,
+  defaultBindingFor,
   getShortcut,
 } from '@/lib/shortcuts/registry';
 import { toCanonical } from '@/lib/shortcuts/platform';
@@ -75,7 +76,7 @@ const filteredGroups = computed(() => {
       (s) =>
         s.label.toLowerCase().includes(q) ||
         s.description.toLowerCase().includes(q) ||
-        s.defaultBinding.toLowerCase().includes(q),
+        defaultBindingFor(s).toLowerCase().includes(q),
     );
     if (matching.length > 0) filtered.set(cat, matching);
   }

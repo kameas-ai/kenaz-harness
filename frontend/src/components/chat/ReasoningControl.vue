@@ -39,6 +39,14 @@ const props = defineProps<{
    * Session ID passed through to SessionTunePanel.
    */
   sessionId?: string;
+  /**
+   * Set when the setting cannot take effect in chat on the active model
+   * (lib/reasoningRules.ts: a direct-OpenAI model that runs tools only
+   * with reasoning off). The chip then says reasoning is off, and the
+   * popover shows this sentence, instead of showing an effort the model
+   * never receives.
+   */
+  offWithToolsNote?: string;
 }>();
 
 const emit = defineEmits<{
@@ -71,6 +79,7 @@ const isSet = computed<boolean>(() => {
 
 /** Label shown in the chip. */
 const label = computed<string>(() => {
+  if (props.offWithToolsNote) return 'reasoning: off with tools';
   const c = props.config;
   if (!c) return 'effort: —';
   if (props.reasoningStyle === 'effort_string' || props.reasoningStyle === 'both') {
@@ -86,6 +95,7 @@ const label = computed<string>(() => {
 
 /** Tooltip text explaining how to change the value. */
 const tooltip = computed<string>(() => {
+  if (props.offWithToolsNote) return props.offWithToolsNote;
   if (props.reasoningStyle === 'effort_string') {
     return 'Reasoning effort (OpenAI). Use /effort low|medium|high|minimal to change.';
   }
@@ -113,7 +123,7 @@ function toggle() {
       type="button"
       class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow transition-colors"
       :class="
-        isSet
+        isSet && !offWithToolsNote
           ? 'border-accent text-accent bg-accent/10 hover:bg-accent/15'
           : 'border-border-muted text-ink-muted bg-surface-1 hover:text-ink'
       "
@@ -146,6 +156,14 @@ function toggle() {
           Close
         </button>
       </div>
+
+      <p
+        v-if="offWithToolsNote"
+        class="mb-3 font-ui text-caption text-ink-muted"
+        data-testid="reasoning-control-note"
+      >
+        {{ offWithToolsNote }}
+      </p>
 
       <!-- Embed the tune panel inside the popover -->
       <SessionTunePanel

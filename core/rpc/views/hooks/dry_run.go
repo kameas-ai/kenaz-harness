@@ -19,6 +19,7 @@ import (
 	"os/exec"
 	"time"
 
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	corehooks "github.com/kameas-ai/kenaz-harness/core/hooks"
 )
 
@@ -150,6 +151,7 @@ func shellDryRun(ctx context.Context, h corehooks.Hook, payload string) (DryRunR
 	}
 
 	cmd := exec.CommandContext(cctx, "/bin/sh", "-c", h.Command)
+	cmd.Env = childenv.Environ()
 	cmd.Stdin = bytes.NewReader(body)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

@@ -205,15 +205,19 @@ func TestTakeTokenFromEnv_RemovesIt(t *testing.T) {
 }
 
 // The served harness inherits kenaz-meta.env, which carries the session
-// token the app-gate credential is derived from. Tools must not inherit it.
+// token the app-gate credential is derived from and the host auth-broker
+// credentials. Tools must inherit none of them.
 func TestScrubGuestSessionSecrets_RemovesThem(t *testing.T) {
-	for _, k := range []string{"SIGIL_INGEST_TOKEN", "HARNESS_VM_TOKEN"} {
+	keys := []string{"SIGIL_INGEST_TOKEN", "HARNESS_VM_TOKEN", "KENAZ_AUTH_BROKER_TOKEN", "KENAZ_AUTH_ACCESS_TOKEN"}
+	for _, k := range keys {
 		t.Setenv(k, "session-secret")
 	}
 	serve.ScrubGuestSessionSecrets()
 	for _, kv := range os.Environ() {
-		if strings.HasPrefix(kv, "SIGIL_INGEST_TOKEN=") || strings.HasPrefix(kv, "HARNESS_VM_TOKEN=") {
-			t.Fatalf("%s still in the environment children inherit", strings.SplitN(kv, "=", 2)[0])
+		for _, k := range keys {
+			if strings.HasPrefix(kv, k+"=") {
+				t.Fatalf("%s still in the environment children inherit", k)
+			}
 		}
 	}
 }

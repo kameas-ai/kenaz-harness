@@ -34,6 +34,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // PreSendEvent is the payload that fires before a user message is
@@ -698,7 +700,9 @@ func (r *Runner) execShell(ctx context.Context, h Hook, ev any) (shellResponse, 
 // commandContext is split out so tests can override it. The default
 // runs the command via /bin/sh -c for portability.
 var commandContext = func(ctx context.Context, command string) *exec.Cmd {
-	return exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", command)
+	cmd.Env = childenv.Environ()
+	return cmd
 }
 
 // _ keeps the time import in use even if the rest of the file ever

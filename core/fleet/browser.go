@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os/exec"
 	"runtime"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // openBrowserPlatform opens the given URL in the default system browser.
@@ -19,6 +21,7 @@ func openBrowserPlatform(rawURL string) error {
 		// Linux and other Unix.
 		cmd = exec.Command("xdg-open", rawURL)
 	}
+	cmd.Env = childenv.Environ()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("fleet: open browser (%s): %w", runtime.GOOS, err)
 	}

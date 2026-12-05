@@ -195,6 +195,11 @@ var cwdSensitiveGates = []string{
 	// lib/ci-gate.sh and runs `go list` + the shard lister by repo-relative
 	// path.
 	"check-go-test-shards.sh",
+
+	// check-child-env.sh (R2, 2026-12-05 sweep): sources lib/ci-gate.sh
+	// and runs a checker whose repoRoot() falls back to the cwd when git
+	// is unavailable.
+	"check-child-env.sh",
 }
 
 // TestGates_VerdictIsIndependentOfWorkingDirectory is the direct regression
@@ -2139,6 +2144,26 @@ func TestGates_PlantedViolationFires(t *testing.T) {
 			file:       "core/fleet/catalog.go",
 			append:     "\nconst CatalogKindZzGateProbe CatalogItemKind = \"zz_gate_probe\"\n",
 			wantOutput: "CatalogItemKind \"zz_gate_probe\" has no install.Kind",
+		},
+		{
+			// R2 (2026-12-05): a new spawn site that leaves exec.Cmd.Env
+			// unset inherits the served harness's environment, session
+			// secrets included. The call is assembled so this file does
+			// not need the import itself.
+			name:       "child-env/unfiltered-exec-command",
+			gate:       "check-child-env.sh",
+			file:       "core/tools/bash/zz_gate_probe_childenv.go",
+			content:    "package bash\n\nimport \"os/exec\"\n\nfunc zzGateProbeChildEnv() error {\n\tcmd := exec.Command(\"true\")\n\treturn cmd.Run()\n}\n",
+			wantOutput: "cmd.Env is not set from core/childenv",
+		},
+		{
+			// The other way in: building a child env from the raw process
+			// environment.
+			name:       "child-env/raw-os-environ",
+			gate:       "check-child-env.sh",
+			file:       "core/tools/bash/zz_gate_probe_childenv.go",
+			content:    "package bash\n\nimport \"os\"\n\nfunc zzGateProbeChildEnv() []string { return os.Environ() }\n",
+			wantOutput: "os.Environ() outside core/childenv",
 		},
 	}
 

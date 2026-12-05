@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // detectOSVersion returns "macOS <productVersion>" via sw_vers. No hostname,
@@ -14,7 +16,9 @@ import (
 func detectOSVersion() string {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "sw_vers", "-productVersion").Output()
+	cmd := exec.CommandContext(ctx, "sw_vers", "-productVersion")
+	cmd.Env = childenv.Environ()
+	out, err := cmd.Output()
 	if err != nil {
 		return "macOS"
 	}

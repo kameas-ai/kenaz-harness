@@ -55,6 +55,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // version is overwritten at link-time via -ldflags="-X main.version=...".
@@ -314,6 +316,7 @@ func run(argv []string, stderr io.Writer) int {
 	// Step 4: launch the new binary. Use Start, not Run — we exit
 	// immediately and don't wait on the child.
 	cmd := exec.Command(a.targetPath, a.launchArgs...)
+	cmd.Env = childenv.Environ()
 	if err := cmd.Start(); err != nil {
 		logger.write("warn", "launch_failed", "err", err.Error())
 		fmt.Fprintln(stderr, "kenaz-updater: launch:", err.Error())

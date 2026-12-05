@@ -16,6 +16,7 @@ import (
 	"time"
 
 	cedargo "github.com/cedar-policy/cedar-go"
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	"github.com/kameas-ai/kenaz-harness/core/credstore/refs"
 	"github.com/kameas-ai/kenaz-harness/core/policy/cedar"
 	"github.com/kameas-ai/kenaz-harness/core/toolloop"
@@ -537,15 +538,16 @@ func (t *Tool) Call(ctx context.Context, argsJSON json.RawMessage) (json.RawMess
 	})
 }
 
-// childEnv is the environment for a spawned process: nil (inherit) when
-// no EnvProvider is wired, else os.Environ() plus the provider's entries.
+// childEnv is the environment for a spawned process: nil (inherit, which
+// the spawn site filters through childenv) when no EnvProvider is wired,
+// else childenv.Environ() plus the provider's entries.
 // exec.Cmd keeps the LAST value of a duplicated key, so the provider's
 // markers win over any inherited KENAZ_ACTOR / KENAZ_SESSION.
 func (t *Tool) childEnv(ctx context.Context) []string {
 	if t.envProvider == nil {
 		return nil
 	}
-	return append(os.Environ(), t.envProvider(ctx)...)
+	return append(childenv.Environ(), t.envProvider(ctx)...)
 }
 
 // allocRunID returns a unique run-id for the cache. Falls back to a
