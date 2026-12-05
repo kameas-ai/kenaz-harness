@@ -23,12 +23,12 @@ func TestProviderDefaultModel(t *testing.T) {
 	}{
 		{"openrouter", "openrouter", "", "qwen/qwen-2.5-7b-instruct", false},
 		{"openai", "openai", "", "gpt-4o-mini", false},
-		{"anthropic", "anthropic", "", "claude-haiku-4.5", false},
+		{"anthropic", "anthropic", "", "claude-haiku-4-5", false},
 		{"deepseek via custom-openai template", "custom-openai", "deepseek", "deepseek-chat", false},
 		{"other custom-openai template is unbenchmarked", "custom-openai", "groq", "gpt-4o-mini", true},
 		{"custom-openai with no template id is unbenchmarked", "custom-openai", "", "gpt-4o-mini", true},
-		{"bedrock is unbenchmarked", "bedrock", "", "anthropic.claude-3-5-haiku-20241022-v1:0", true},
-		{"gemini is unbenchmarked", "gemini", "", "gemini-1.5-flash", true},
+		{"bedrock is unbenchmarked", "bedrock", "", "global.anthropic.claude-haiku-4-5-20251001-v1:0", true},
+		{"gemini is unbenchmarked", "gemini", "", "gemini-2.5-flash", true},
 		{"ollama is unbenchmarked", "ollama", "", "qwen2.5:7b-instruct", true},
 		{"unknown kind has no default", "some-future-kind", "", "", true},
 	}
@@ -227,7 +227,7 @@ func TestResolveRaterModel_PrefersProviderDefaultOverFirstProfile(t *testing.T) 
 	if !ok {
 		t.Fatal("expected ok=true")
 	}
-	// anthropic's own provider default (claude-haiku-4.5) is not present
+	// anthropic's own provider default (claude-haiku-4-5) is not present
 	// on the first profile's Models list, so rung b keeps scanning and
 	// finds openrouter's qwen default on the second profile — this is
 	// the fix: it must NOT stop at profiles[0]'s claude-opus-4-1.
@@ -236,5 +236,22 @@ func TestResolveRaterModel_PrefersProviderDefaultOverFirstProfile(t *testing.T) 
 	}
 	if gotProfile != "or1" || gotModel != "qwen/qwen-2.5-7b-instruct" {
 		t.Errorf("got (%q, %q), want (or1, qwen/qwen-2.5-7b-instruct) — resolver must not default to profiles[0]", gotProfile, gotModel)
+	}
+}
+
+// HARNESSBE-006: a direct-Anthropic profile that lists Haiku 4.5 under its
+// API id resolves at rung b. Before the fix the default was the OpenRouter
+// spelling "claude-haiku-4.5", rung b never matched, and the ladder fell to
+// rung c: the profile's first model, here the expensive Opus.
+func TestResolveRaterModel_AnthropicProfileMatchesHaikuDefault(t *testing.T) {
+	profiles := []corellm.ProviderProfile{
+		profile("anthropic-main", "anthropic", "", "claude-opus-4-1", "claude-haiku-4-5"),
+	}
+	gotProfile, gotModel, gotRung, ok := ResolveRaterModel(RaterModelSetting{}, profiles)
+	if !ok {
+		t.Fatal("expected ok=true")
+	}
+	if gotRung != RungProviderDefault || gotProfile != "anthropic-main" || gotModel != "claude-haiku-4-5" {
+		t.Fatalf("got (%q, %q, %q), want (anthropic-main, claude-haiku-4-5, %q)", gotProfile, gotModel, gotRung, RungProviderDefault)
 	}
 }
