@@ -116,6 +116,22 @@ describe('BasePermissionModal — deadline and attribution', () => {
     expect(q('perm-modal-expiry-warning')).toBeNull();
   });
 
+  it('denies at the deadline when the registry never answers the re-check', async () => {
+    const resolve = vi.spyOn(client.permissions, 'resolve');
+    vi.spyOn(client.permissions, 'listPending').mockImplementation(
+      () => new Promise<PermissionRequest[]>(() => {}),
+    );
+    mountBase(req());
+    await flushPromises();
+    vi.advanceTimersByTime(5 * 60 * 1000 + 10);
+    await flushPromises();
+    expect(resolve).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(5000);
+    await flushPromises();
+    expect(resolve).toHaveBeenCalledWith('r-1', 'deny');
+    expect(resolve).not.toHaveBeenCalledWith('r-1', 'allow');
+  });
+
   it('still denies at the deadline when nobody answers', async () => {
     const resolve = vi.spyOn(client.permissions, 'resolve');
     mountBase(req());

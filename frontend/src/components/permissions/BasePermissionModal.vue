@@ -137,6 +137,8 @@ const FALLBACK_TIMEOUT_MS = 5 * 60 * 1000;
 const WARN_MS = 60 * 1000;
 /** Below this, a registry answer of "still pending" is treated as due. */
 const RECHECK_SLACK_MS = 1000;
+/** How long to wait for the registry's answer before failing closed. */
+const RECHECK_TIMEOUT_MS = 5000;
 
 const deadlineMs = ref<number | null>(null);
 const nowMs = ref(Date.now());
@@ -180,13 +182,24 @@ function armDeadline(at: number) {
  * or null when it no longer has it (or cannot be asked).
  */
 async function registryRemaining(requestID: string): Promise<number | null | 'gone'> {
+  let bound: ReturnType<typeof setTimeout> | null = null;
   try {
-    const pending = await client.permissions.listPending();
+    // Bounded: a backend that never answers must not hold the dialog
+    // open past its deadline. No answer in time reads as "cannot be
+    // asked", which the caller treats as due (fail closed: deny).
+    const pending = await Promise.race([
+      client.permissions.listPending(),
+      new Promise<never>((_, reject) => {
+        bound = setTimeout(() => reject(new Error('listPending timed out')), RECHECK_TIMEOUT_MS);
+      }),
+    ]);
     const live = pending.find((p) => p.request_id === requestID);
     if (!live) return 'gone';
     return remainingOf(live);
   } catch {
     return null;
+  } finally {
+    if (bound !== null) clearTimeout(bound);
   }
 }
 
