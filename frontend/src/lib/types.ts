@@ -4130,6 +4130,13 @@ export interface PermissionRequest {
    */
   deadline_at?: string;
   /**
+   * Time left when the backend projected the request, in ms on the
+   * backend's clock. The modal counts down from this on its own clock
+   * and never compares deadline_at with Date.now(): in a workbench the
+   * two clocks belong to different machines.
+   */
+  remaining_ms?: number;
+  /**
    * The typed surface the flat fields were projected from
    * (FlatPermissionRequest.Surface). Only the fields a modal reads are
    * declared here.

@@ -12478,6 +12478,13 @@ type FlatPermissionRequest struct {
 	Surface         cedar.PromptSurface `json:"surface"`
 	IssuedAt        string              `json:"issued_at"`
 	DeadlineAt      string              `json:"deadline_at"`
+	// RemainingMs is how long the prompt has left, measured on this
+	// process's clock at projection time. Clients count down from it
+	// on their OWN clock and never compare deadline_at with it: in a
+	// workbench the harness runs on the VM's clock and the webview on
+	// the Mac's, and a few seconds of skew must not deny a prompt the
+	// moment it appears. deadline_at stays for display and old clients.
+	RemainingMs int64 `json:"remaining_ms"`
 }
 
 // FlattenPendingRequest projects cedar.PendingRequest into the flat
@@ -12489,6 +12496,12 @@ type FlatPermissionRequest struct {
 //   - cred: provider_id + purpose (e.g. "openai · stream").
 //   - tool: server_name__tool_name (e.g. "filesystem__read_file").
 func FlattenPendingRequest(p cedar.PendingRequest) FlatPermissionRequest {
+	return flattenPendingRequestAt(p, time.Now())
+}
+
+// flattenPendingRequestAt is FlattenPendingRequest with the clock
+// passed in, so tests can pin RemainingMs.
+func flattenPendingRequestAt(p cedar.PendingRequest, now time.Time) FlatPermissionRequest {
 	// Project through cedar.PendingRequest.Project() — the SINGLE
 	// projection function. The :7881 approval bridge
 	// (cmd/harness-vm/approvals.go) calls the same one, so the served
@@ -12502,6 +12515,7 @@ func FlattenPendingRequest(p cedar.PendingRequest) FlatPermissionRequest {
 		Surface:         p.Surface,
 		IssuedAt:        p.IssuedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		DeadlineAt:      p.DeadlineAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
+		RemainingMs:     remainingMs(p.DeadlineAt, now),
 		ResourceDisplay: proj.ResourceDisplay,
 		ResourceUID:     proj.ResourceUID,
 		Op:              proj.Op,
@@ -12879,4 +12893,18 @@ func (a *API) ModelSlots(ctx context.Context) (settings.ModelSlotsView, error) {
 		return settings.ModelSlotsView{Slots: []harnessmodels.Effective{}}, nil
 	}
 	return a.settingsImpl.EffectiveModelSlots(ctx)
+}
+
+// remainingMs is the time from now to deadline in whole milliseconds,
+// floored at zero. A zero deadline (not set) reports zero, which
+// clients read as "no server budget" and fall back on their own.
+func remainingMs(deadline, now time.Time) int64 {
+	if deadline.IsZero() {
+		return 0
+	}
+	d := deadline.Sub(now).Milliseconds()
+	if d < 0 {
+		return 0
+	}
+	return d
 }
