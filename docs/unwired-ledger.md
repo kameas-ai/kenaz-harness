@@ -4308,12 +4308,13 @@ Each has a persisted field and (usually) a Wails binding, and changes
 nothing. Grouped by why:
 
 *No implementation at all:*
-`PermissionMode` (the documented "every call prompts" / "all non-dangerous
-permitted" semantics are unimplemented — `EffectivePermissionMode()`'s only
-non-test callers are the two store accessors `FileStore.LoadPermissionMode`
-/ `memoryStore.LoadPermissionMode`, whose only caller in turn is the
-`Settings_GetPermissionMode` binding, so the value round-trips to
-`PermissionDialsPanel.vue` and nothing ever branches on it),
+~~`PermissionMode`~~ (**drained** — was: the documented "every call
+prompts" / "all non-dangerous permitted" semantics were unimplemented and
+the value only round-tripped to `PermissionDialsPanel.vue`. Wired by
+permission-mode-wiring (owner ruling 2026-09-16): `core/rpc/api.go`
+`foldPermissionModeIntoGlobal` folds the preset into the global autonomy
+layer's RiskThreshold, and `settings_knob_coverage.go` registers it.
+Re-verified 2026-12-05 (HARNESSUI-026)),
 ~~`MCPAutoRestartDisabled`~~ (**drained** — was: the stdio supervisor calls
 `attemptRestart()` unconditionally; nothing in `core/mcp` reads any settings
 gate. Wired by connector-lifecycle-truth-01PMZ303 UNIT-9:
@@ -4644,8 +4645,12 @@ flags). WP07's own caller-site pass found several MORE affordances
 reachable from the live, routed chat surface (`SessionsView.vue`,
 `MessageBubble.vue`, `CodeBlock.vue`/`MarkdownBlock.vue`) with no
 `isServedMode()` guard of their own — none is an active data-fabrication
-lie (each fails via an honest `ServedUnsupportedError` today), but none
-has had the WP04-shape port-or-gate review either. Full detail and
+lie, but none had had the WP04-shape port-or-gate review either.
+**Correction (2026-12-05, HARNESSUI-026):** this entry said each "fails
+via an honest `ServedUnsupportedError`". Not all did: Resume on a dropped
+reply did nothing in served mode, and the code-block save failed
+silently. Both are now hidden in served mode with copy saying why
+(HARNESSUI-008, HARNESSUI-010, kenaz-harness #525). Full detail and
 per-binding reasoning: the `untriaged` class in
 `scripts/ci/allowlists/i15-serve-dispatch-gap.txt`. Summary, owner alec
 for all:
