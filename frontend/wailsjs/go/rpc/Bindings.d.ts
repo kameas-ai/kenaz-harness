@@ -262,6 +262,8 @@ export function ContextBootstrap_Health():Promise<fleet.ContextHealth>;
 
 export function ContextBootstrap_Resume(arg1:string):Promise<rpc.StartBootstrapRunResult>;
 
+export function ContextBootstrap_Sources():Promise<Array<rpc.BootstrapSource>>;
+
 export function ContextBootstrap_Start(arg1:rpc.StartBootstrapRunRequest):Promise<rpc.StartBootstrapRunResult>;
 
 export function ContextBootstrap_Status():Promise<contextbootstrap.RunStatus>;

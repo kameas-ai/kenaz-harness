@@ -959,6 +959,7 @@ interface WailsBindingsLike {
   ContextBootstrap_Status(): Promise<ContextBootstrapRunStatus>;
   ContextBootstrap_Resume(runID: string): Promise<StartBootstrapRunResult>;
   ContextBootstrap_Health(): Promise<ContextHealth>;
+  ContextBootstrap_Sources(): Promise<BootstrapSource[]>;
 
   // ── Elicitation (ask-user-question-interactive-01KZNP3G WP04-WP06) ──
   //
@@ -3698,6 +3699,17 @@ export interface ContextBootstrapClient {
   resume(runID: string): Promise<StartBootstrapRunResult>;
   /** Read the context-graph health rollup for the compact card. */
   health(): Promise<ContextHealth>;
+  /**
+   * Connectors a run could read right now: recipe connectors whose MCP
+   * server is running. The onboarding consent step offers only these.
+   */
+  sources(): Promise<BootstrapSource[]>;
+}
+
+/** One connector a bootstrap run may read. Mirrors rpc.BootstrapSource. */
+export interface BootstrapSource {
+  id: string;
+  label: string;
 }
 
 /**
@@ -5194,6 +5206,7 @@ export function createHarnessClient(): HarnessClient {
       status: () => b().ContextBootstrap_Status(),
       resume: (runID) => b().ContextBootstrap_Resume(runID),
       health: () => b().ContextBootstrap_Health(),
+      sources: () => b().ContextBootstrap_Sources(),
     },
     elicit: {
       submitAnswer: (requestID, answerJSON, cancelled) =>
@@ -7185,6 +7198,7 @@ export function createFakeHarnessClient(
       status: async () => ({ run_id: '', phase: 'idle', connectors: [], total_nodes_written: 0 }),
       resume: async () => ({ run_id: '', recipe_version: '', status: 'idle', fleet_backed: false }),
       health: async () => ({ total_nodes: 0, nodes_by_source_kind: {}, connected_sources: [] }),
+      sources: async () => [],
     },
     elicit: {
       submitAnswer: noop,

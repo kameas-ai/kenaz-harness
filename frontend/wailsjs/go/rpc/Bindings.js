@@ -394,6 +394,10 @@ export function ContextBootstrap_Resume(arg1) {
   return window['go']['rpc']['Bindings']['ContextBootstrap_Resume'](arg1);
 }
 
+export function ContextBootstrap_Sources() {
+  return window['go']['rpc']['Bindings']['ContextBootstrap_Sources']();
+}
+
 export function ContextBootstrap_Start(arg1) {
   return window['go']['rpc']['Bindings']['ContextBootstrap_Start'](arg1);
 }

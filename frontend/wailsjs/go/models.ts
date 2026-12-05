@@ -6795,6 +6795,20 @@ export namespace rpc {
 	        this.permissionsInitError = source["permissionsInitError"];
 	    }
 	}
+	export class BootstrapSource {
+	    id: string;
+	    label: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BootstrapSource(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	    }
+	}
 	export class CompactionOverheadInfo {
 	    total: number;
 	    currency?: string;

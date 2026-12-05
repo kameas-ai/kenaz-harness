@@ -3454,6 +3454,14 @@ func (b *Bindings) ContextBootstrap_Health() (corefleet.ContextHealth, error) {
 	return b.api.ContextBootstrap().Health(b.ctx())
 }
 
+// ContextBootstrap_Sources lists the connectors a bootstrap run could
+// read right now (recipe connectors whose MCP server is running). The
+// onboarding consent step offers only these, none pre-selected.
+func (b *Bindings) ContextBootstrap_Sources() ([]BootstrapSource, error) {
+	defer sentry.WrapBinding("ContextBootstrap_Sources")()
+	return b.api.ContextBootstrap().Sources(b.ctx())
+}
+
 // ── elicit (ask-user-question-interactive-01KZNP3G, WP04) ─────────────
 
 // Elicit_SubmitAnswer resolves a pending ask-user-question elicitation.
