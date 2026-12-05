@@ -160,12 +160,10 @@ func TestHandlers_OnNewSession(t *testing.T) {
 	h := NewHandlers(b, nil, nil)
 	h.onNewSession(noop())
 	evs := b.snapshot()
-	if len(evs) != 1 || evs[0].topic != TopicMenuRoute {
-		t.Errorf("expected %q event, got %v", TopicMenuRoute, evs)
-	}
-	p, ok := evs[0].payload.(MenuRoutePayload)
-	if !ok || p.Path != "/sessions/new" {
-		t.Errorf("unexpected payload: %v", evs[0].payload)
+	// A dialog, not a route: "/sessions/new" matched /sessions/:id and
+	// rendered "Session not found" (HARNESSUI-013).
+	if len(evs) != 1 || evs[0].topic != TopicMenuNewSession {
+		t.Errorf("expected %q event, got %v", TopicMenuNewSession, evs)
 	}
 }
 

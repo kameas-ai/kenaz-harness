@@ -9,6 +9,7 @@ import TelemetryOnboardingModal from '@/components/onboarding/TelemetryOnboardin
 import AboutDialog from '@/components/about/AboutDialog.vue';
 import AskUserQuestion from '@/components/dialogs/AskUserQuestion/AskUserQuestion.vue';
 import ConfirmToolModal from '@/components/chat/ConfirmToolModal.vue';
+import { requestNewSessionDialog } from '@/lib/newSessionRequest';
 import BashPermissionModal from '@/components/permissions/BashPermissionModal.vue';
 import FilesystemPermissionModal from '@/components/permissions/FilesystemPermissionModal.vue';
 import CredentialPermissionModal from '@/components/permissions/CredentialPermissionModal.vue';
@@ -110,6 +111,11 @@ useEventStream<ThemePayload>('menu:theme:set', (payload) => {
   if (payload?.mode) {
     theme.set(payload.mode);
   }
+});
+
+// File → New Session (⌘N). A dialog, not a route (HARNESSUI-013).
+useEventStream<null>('menu:new-session', () => {
+  requestNewSessionDialog();
 });
 
 interface RoutePayload { path: string }

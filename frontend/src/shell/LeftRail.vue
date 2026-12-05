@@ -26,6 +26,7 @@ import { isServedMode } from '@/lib/useServedMode';
 import { servedUnavailable, servedLibraryPath } from '@/lib/servedCapabilities';
 import { useConnectionState } from '@/lib/useConnectionState';
 import NewSessionDialog from './NewSessionDialog.vue';
+import { NEW_SESSION_EVENT, takePendingNewSessionRequest } from '@/lib/newSessionRequest';
 import MemoryBadge from './MemoryBadge.vue';
 import WorkflowRunsSection from '@/components/workflows/WorkflowRunsSection.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
@@ -238,16 +239,20 @@ function hasChildren(sessionId: string): boolean {
 const maxBranchDepth = ref<number>(5);
 const client = useHarnessClient();
 
-// WP09: Listen for the palette's 'New Session' action dispatched via
-// kenaz:open-new-session CustomEvent from useCommandPalette.
+// The palette's "New Session", the OS menu's File → New Session and the
+// legacy /sessions/new path all ask through lib/newSessionRequest.ts.
 function onOpenNewSessionEvent() {
+  takePendingNewSessionRequest();
   newSession();
 }
 
 onMounted(async () => {
+  // Listen before any await, and honour a request made before this rail
+  // mounted (cold start onto /sessions/new).
+  window.addEventListener(NEW_SESSION_EVENT, onOpenNewSessionEvent);
+  if (takePendingNewSessionRequest()) newSession();
   await refreshSessions();
   refreshProjects();
-  window.addEventListener('kenaz:open-new-session', onOpenNewSessionEvent);
 
   // controls-and-readouts-that-tell-the-truth-01PMZ808 WP01 + WP03.
   // client.settings.get() returns a Promise; it cannot be read in the
@@ -282,7 +287,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('kenaz:open-new-session', onOpenNewSessionEvent);
+  window.removeEventListener(NEW_SESSION_EVENT, onOpenNewSessionEvent);
 });
 
 function newSession(projectId?: string) {

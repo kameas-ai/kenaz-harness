@@ -21,12 +21,23 @@ import { createServedHarnessClient } from '@/lib/harnessClient';
 import { bootFeatureFlags } from '@/lib/featureFlags';
 import { logEvent } from '@/lib/eventLog';
 import { redirectLegacySettingsTab } from '@/lib/legacyRoutes';
+import { requestNewSessionDialog } from '@/lib/newSessionRequest';
 
 // Exported so `__tests__/entrypoint.routes.test.ts` can diff this table against
 // main.ts's, with the desktop-only surfaces named explicitly. Nothing else
 // could see the two drift apart.
 export const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/sessions' },
+  // /sessions/new is not a session id. An older menu, a bookmark or a
+  // typed URL lands here: open the new-session dialog and show the
+  // sessions list instead of "Session not found" (HARNESSUI-013).
+  {
+    path: '/sessions/new',
+    redirect: () => {
+      requestNewSessionDialog();
+      return { path: '/sessions' };
+    },
+  },
   {
     path: '/sessions/:id?',
     name: 'sessions',
