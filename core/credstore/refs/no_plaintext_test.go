@@ -148,6 +148,8 @@ func TestNoPlaintext_WebFetchResult(t *testing.T) {
 		Locator:  locator,
 		Scope:    secrets.ScopeSession,
 		KindHint: secrets.KindHintBearer,
+		// Bound to the httptest server's host (HARNESSBE-003).
+		AllowedHosts: []string{"127.0.0.1"},
 	}, pt)
 	for i := range pt {
 		pt[i] = 0

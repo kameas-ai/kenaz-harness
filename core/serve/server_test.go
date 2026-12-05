@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -20,8 +21,8 @@ import (
 	elicitview "github.com/kameas-ai/kenaz-harness/core/rpc/views/elicit"
 	"github.com/kameas-ai/kenaz-harness/core/serve"
 	"github.com/kameas-ai/kenaz-harness/core/serve/authbroker"
-	"github.com/kameas-ai/kenaz-harness/core/tools/askuserquestion"
 	"github.com/kameas-ai/kenaz-harness/core/toolloop"
+	"github.com/kameas-ai/kenaz-harness/core/tools/askuserquestion"
 )
 
 // minimalStaticFS returns a minimal in-memory FS that mimics the dist-served
@@ -43,7 +44,7 @@ func minimalStaticFS() fs.FS {
 
 // newTestServerWithStatic starts a serve.Server with the given token and a
 // minimal in-memory static bundle.
-func newTestServerWithStatic(t *testing.T, token string) (srv *serve.Server, baseURL string, cancel context.CancelFunc) {
+func newTestServerWithStatic(t *testing.T, token string, opts ...serve.ServerOption) (srv *serve.Server, baseURL string, cancel context.CancelFunc) {
 	t.Helper()
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -55,7 +56,7 @@ func newTestServerWithStatic(t *testing.T, token string) (srv *serve.Server, bas
 
 	api := rpc.New(nil)
 	ctx, ctxCancel := context.WithCancel(context.Background())
-	s := serve.New(api, addr, token, minimalStaticFS(), nil)
+	s := serve.New(api, addr, token, minimalStaticFS(), nil, opts...)
 
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx) }()
@@ -79,6 +80,16 @@ func newTestServerWithStatic(t *testing.T, token string) (srv *serve.Server, bas
 		}
 	}
 }
+
+// wsOrigin is the browser Origin a page served from wsURL's server sends:
+// the server's own origin, which the served guard requires (HARNESSBE-001).
+func wsOrigin(wsURL string) string {
+	return "http://" + strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(wsURL, "ws://"), "wss://"), "/ws")
+}
+
+// trustedShell makes the test client a peer the bootstrap policy vouches
+// for (in production: the Kenaz forwarder through the enforcing app gate).
+var trustedShell = serve.WithBootstrapTrustForTest(func(*http.Request) bool { return true })
 
 // newTestServer starts a serve.Server on a random port with the given token,
 // backed by a rpc.New(nil) API (test chassis — no core).
@@ -302,7 +313,7 @@ func TestWS_SessionsStream(t *testing.T) {
 	// Replace http:// with ws://
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
 
-	cfg, err := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, err := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	if err != nil {
 		t.Fatalf("ws config: %v", err)
 	}
@@ -350,7 +361,7 @@ func TestWS_UnknownMethod(t *testing.T) {
 
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
 
-	cfg, _ := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, _ := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	cfg.Header.Set("Authorization", "Bearer tok")
 
 	ws, err := websocket.DialConfig(cfg)
@@ -423,7 +434,7 @@ func TestWS_SessionsStream_PushDirect(t *testing.T) {
 	defer cancel()
 
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-	cfg, err := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, err := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	if err != nil {
 		t.Fatalf("ws config: %v", err)
 	}
@@ -490,7 +501,7 @@ func TestWS_AuthRequired(t *testing.T) {
 	defer cancel()
 
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-	cfg, _ := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, _ := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	// No Authorization header — should get 401.
 
 	_, err := websocket.DialConfig(cfg)
@@ -508,7 +519,7 @@ func TestWS_SubprotocolAuth(t *testing.T) {
 	defer cancel()
 
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-	cfg, err := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, err := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	if err != nil {
 		t.Fatalf("ws config: %v", err)
 	}
@@ -558,7 +569,7 @@ func TestWS_SubprotocolAuthWrongToken(t *testing.T) {
 	defer cancel()
 
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-	cfg, _ := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, _ := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	encoded := base64.StdEncoding.EncodeToString([]byte("wrong-token"))
 	encoded = strings.TrimRight(encoded, "=")
 	cfg.Protocol = []string{"harness-v1", fmt.Sprintf("harness-auth.%s", encoded)}
@@ -574,7 +585,7 @@ func TestWS_SubprotocolAuthWrongToken(t *testing.T) {
 // TestStatic_IndexInjectsToken verifies that GET / returns the SPA HTML with
 // the bearer token injected as a <meta name="harness-token"> tag.
 func TestStatic_IndexInjectsToken(t *testing.T) {
-	_, baseURL, cancel := newTestServerWithStatic(t, "my-secret-token")
+	_, baseURL, cancel := newTestServerWithStatic(t, "my-secret-token", trustedShell)
 	defer cancel()
 
 	resp, err := http.Get(baseURL + "/")
@@ -612,31 +623,38 @@ func TestStatic_IndexInjectsToken(t *testing.T) {
 	}
 }
 
-// TestStatic_IndexEmptyToken verifies that an empty token still produces a
-// valid meta tag (empty content) rather than the raw placeholder.
-func TestStatic_IndexEmptyToken(t *testing.T) {
-	_, baseURL, cancel := newTestServerWithStatic(t, "")
+// TestStatic_IndexEmptyTokenMintsOne: with no token configured the server
+// mints one instead of running open (HARNESSBE-001 (b)). Before the fix the
+// shell carried content="" and /rpc answered without a token.
+func TestStatic_IndexEmptyTokenMintsOne(t *testing.T) {
+	t.Setenv(serve.EnvToken, "")
+	_, baseURL, cancel := newTestServerWithStatic(t, "", trustedShell)
 	defer cancel()
 
 	resp, err := http.Get(baseURL + "/")
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
 	}
-	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	m := regexp.MustCompile(`<meta name="harness-token" content="([^"]*)"`).FindStringSubmatch(string(body))
+	if m == nil || len(m[1]) < 40 {
+		t.Fatalf("expected a minted token (>=40 chars) in the shell, got:\n%s", body)
+	}
 
-	body, err := io.ReadAll(resp.Body)
+	// An unauthenticated RPC is refused; the minted token is accepted.
+	r1, err := http.Post(baseURL+"/rpc", "application/json", strings.NewReader(`{"method":"AppInfo","params":{}}`))
 	if err != nil {
-		t.Fatalf("read body: %v", err)
+		t.Fatalf("POST /rpc: %v", err)
 	}
-	bodyStr := string(body)
-
-	if strings.Contains(bodyStr, "<!--HARNESS_TOKEN_META-->") {
-		t.Error("placeholder must be replaced even when token is empty")
+	r1.Body.Close()
+	if r1.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("no-token RPC: want 401, got %d", r1.StatusCode)
 	}
-	// An empty token still produces a meta element.
-	wantMeta := `<meta name="harness-token" content=""`
-	if !strings.Contains(bodyStr, wantMeta) {
-		t.Errorf("expected empty-token meta tag, got:\n%s", bodyStr)
+	r2 := authedPost(t, baseURL, m[1], `{"method":"AppInfo","params":{}}`)
+	r2.Body.Close()
+	if r2.StatusCode != http.StatusOK {
+		t.Fatalf("minted-token RPC: want 200, got %d", r2.StatusCode)
 	}
 }
 
@@ -668,7 +686,7 @@ func TestStatic_IndexSubstitutesCSPPlaceholder(t *testing.T) {
 	api := rpc.New(nil)
 	ctx, ctxCancel := context.WithCancel(context.Background())
 	defer ctxCancel()
-	s := serve.New(api, addr, "tok", minimalStaticFSWithCSP(), nil)
+	s := serve.New(api, addr, "tok", minimalStaticFSWithCSP(), nil, trustedShell)
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx) }()
 
@@ -754,7 +772,7 @@ func TestStatic_CSSAssetServed(t *testing.T) {
 // TestStatic_UnknownPathFallsBackToIndex verifies that an unrecognised path
 // falls back to serving the SPA index so the hash-router can handle it.
 func TestStatic_UnknownPathFallsBackToIndex(t *testing.T) {
-	_, baseURL, cancel := newTestServerWithStatic(t, "tok")
+	_, baseURL, cancel := newTestServerWithStatic(t, "tok", trustedShell)
 	defer cancel()
 
 	resp, err := http.Get(baseURL + "/sessions/abc123")
@@ -886,15 +904,11 @@ func TestRPC_AuthState_WithSession(t *testing.T) {
 // binding not yet wired in serve mode returns a clear "not ported" error
 // (FR-005) rather than fake data or a generic "method not found" message.
 func TestRPC_UnhandledMethod_NotPortedError(t *testing.T) {
-	_, baseURL, cancel := newTestServer(t, "")
+	_, baseURL, cancel := newTestServer(t, "tok")
 	defer cancel()
 
 	// "Settings_Get" is a valid desktop binding not wired in serve dispatch.
-	body := strings.NewReader(`{"method":"Settings_Get","params":{}}`)
-	resp, err := http.Post(baseURL+"/rpc", "application/json", body)
-	if err != nil {
-		t.Fatalf("POST /rpc: %v", err)
-	}
+	resp := authedPost(t, baseURL, "tok", `{"method":"Settings_Get","params":{}}`)
 	defer resp.Body.Close()
 
 	// The HTTP response is 200 (RPC-level error, not HTTP error).
@@ -1009,7 +1023,7 @@ func TestWS_SessionsStream_ElicitPendingSnapshot(t *testing.T) {
 	// Connect a (second) WS client — this is the "reconnect" that must
 	// re-surface the pending ask.
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-	cfg, err := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, err := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	if err != nil {
 		t.Fatalf("ws config: %v", err)
 	}

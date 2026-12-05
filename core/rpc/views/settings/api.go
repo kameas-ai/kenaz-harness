@@ -835,7 +835,10 @@ type Settings struct {
 	// unsigned bundle), "forbidden" (refuse any signed bundle). Default
 	// is deliberately "optional": flipping the default to "required" at
 	// upgrade would turn off a working feature for every user with an
-	// unsigned local bundle. See EffectiveBundleSigningPolicy.
+	// unsigned local bundle. "optional" applies to local_path only: a
+	// bundle from any other channel (a mirror) must be signed unless the
+	// policy is "forbidden" (HARNESSBE-011; core/rpc/views/bundle
+	// effectiveSigningPolicy). See EffectiveBundleSigningPolicy.
 	BundleSigningPolicy string `json:"bundleSigningPolicy,omitempty"`
 
 	// AdvisorModel is the user's explicit (provider, model) choice for

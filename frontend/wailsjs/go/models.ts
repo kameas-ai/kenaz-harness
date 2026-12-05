@@ -7344,6 +7344,7 @@ export namespace secrets {
 	    description: string;
 	    kind: string;
 	    plaintext: string;
+	    allowedHosts: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ExposeRequest(source);
@@ -7355,6 +7356,7 @@ export namespace secrets {
 	        this.description = source["description"];
 	        this.kind = source["kind"];
 	        this.plaintext = source["plaintext"];
+	        this.allowedHosts = source["allowedHosts"];
 	    }
 	}
 	export class SecretRow {
@@ -7365,6 +7367,7 @@ export namespace secrets {
 	    scope: string;
 	    // Go type: time
 	    exposedAt: any;
+	    allowedHosts: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SecretRow(source);
@@ -7378,6 +7381,7 @@ export namespace secrets {
 	        this.kind = source["kind"];
 	        this.scope = source["scope"];
 	        this.exposedAt = this.convertValues(source["exposedAt"], null);
+	        this.allowedHosts = source["allowedHosts"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

@@ -786,6 +786,8 @@ export interface ModelSecretRow {
   kind: string;
   scope: string;
   exposedAt: string;
+  /** Hosts web_fetch may send this secret to; empty = not bound (refused). */
+  allowedHosts: string[] | null;
 }
 
 /**
@@ -798,6 +800,11 @@ export interface ModelSecretExposeRequest {
   description: string;
   kind: string;
   plaintext: string;
+  /**
+   * Hosts the secret may be sent to: "api.example.com" or "*.example.com".
+   * web_fetch refuses the secret for any other host (HARNESSBE-003).
+   */
+  allowedHosts: string[];
 }
 
 export interface ContextEntry {
