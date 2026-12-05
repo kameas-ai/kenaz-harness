@@ -99,6 +99,8 @@ func TestAcceptance_WebFetch_SecretSubstituteAndSanitize(t *testing.T) {
 		Description: "Example API token",
 		Scope:       secrets.ScopeSession,
 		KindHint:    secrets.KindHintBearer,
+		// Bound to the httptest server's host (HARNESSBE-003).
+		AllowedHosts: []string{"127.0.0.1"},
 	}, pt)
 	// Zero our copy after Add.
 	for i := range pt {

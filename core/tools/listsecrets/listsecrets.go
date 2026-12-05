@@ -60,6 +60,10 @@ type ListEntry struct {
 	Kind string `json:"kind"`
 	// ScopeHint is the scope ("session", "project", "agent", "workflow").
 	ScopeHint string `json:"scope_hint"`
+	// AllowedHosts are the only hosts web_fetch will send this secret to.
+	// Empty means the person has not bound it to any host, so web_fetch
+	// refuses it until they do.
+	AllowedHosts []string `json:"allowed_hosts"`
 	// BudgetRemaining is included only when budget enforcement is active.
 	BudgetRemaining *int64 `json:"budget_remaining,omitempty"`
 }
@@ -121,10 +125,11 @@ func (t *Tool) Call(ctx context.Context, argsJSON json.RawMessage) (json.RawMess
 			}
 		}
 		le := ListEntry{
-			Ref:         "@secret:" + e.Locator,
-			Description: e.Description,
-			Kind:        string(e.KindHint),
-			ScopeHint:   string(e.Scope),
+			Ref:          "@secret:" + e.Locator,
+			Description:  e.Description,
+			Kind:         string(e.KindHint),
+			ScopeHint:    string(e.Scope),
+			AllowedHosts: e.AllowedHosts,
 		}
 		if t.budget != nil {
 			rem := t.budget.Remaining(e.Locator)
