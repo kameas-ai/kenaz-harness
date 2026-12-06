@@ -120,6 +120,7 @@ func (p *ConfigPoller) syncOrg(ctx context.Context) bool {
 	p.reapplyID = 0
 	p.source = "default-deny"
 	p.lastError = ""
+	p.errKind = ""
 	p.keyUnknown = false
 	p.orgPaused = false
 	applier := p.applier

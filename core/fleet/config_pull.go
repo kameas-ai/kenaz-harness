@@ -103,7 +103,27 @@ type ConfigPollStatus struct {
 	// judges a served bundle differently (a verified bundle, a 304, or a
 	// different hard rejection); transient fetch errors preserve it.
 	SigningKeyUnknown bool `json:"signingKeyUnknown"`
+	// LastErrorKind classifies LastError so a UI can say WHY no bundle is in
+	// force without parsing error text: ErrorKindFetch (no bundle body was
+	// received: transport error, a non-200/304 status, a body read error),
+	// ErrorKindRejected (a served or cached bundle was refused: signature,
+	// key, size or parse), ErrorKindApply (a verified bundle applied only
+	// partly), ErrorKindOrgPaused, or "" when LastError is empty.
+	LastErrorKind string `json:"lastErrorKind"`
+	// AwaitingSignIn is true when the last poll found no fleet session on
+	// this device (nothing was fetched; the poller waits for a token).
+	AwaitingSignIn bool `json:"awaitingSignIn"`
+	// Polled is true once at least one poll round has finished since Start.
+	Polled bool `json:"polled"`
 }
+
+// LastErrorKind values (ConfigPollStatus.LastErrorKind).
+const (
+	ErrorKindFetch     = "fetch"
+	ErrorKindRejected  = "rejected"
+	ErrorKindApply     = "apply"
+	ErrorKindOrgPaused = "org-paused"
+)
 
 // ConfigPoller polls the fleet config endpoint, verifies bundles, and drives
 // the apply pipeline. Lifecycle mirrors CapabilityPoller.
@@ -118,6 +138,8 @@ type ConfigPoller struct {
 	lastAppliedID int64
 	lastAppliedAt time.Time
 	lastError     string
+	errKind       string // classifies lastError (ErrorKind*); "" when lastError is ""
+	polled        bool   // a poll round finished since Start
 	checksum      string // SHA-256 hex of last-seen bundle JSON (for 304)
 	source        string
 	keyUnknown    bool // last rejection was ErrSigningKeyUnknown
@@ -220,9 +242,10 @@ func (p *ConfigPoller) SetAfterPoll(fn func(context.Context)) {
 // round is one poll plus the after-poll hook.
 func (p *ConfigPoller) round(ctx context.Context) error {
 	err := p.poll(ctx)
-	p.mu.RLock()
+	p.mu.Lock()
+	p.polled = true
 	fn := p.afterPoll
-	p.mu.RUnlock()
+	p.mu.Unlock()
 	if fn != nil && ctx.Err() == nil {
 		func() {
 			defer func() {
@@ -370,6 +393,9 @@ func (p *ConfigPoller) Status() ConfigPollStatus {
 		Source:            p.source,
 		BundleChecksum:    p.checksum,
 		SigningKeyUnknown: p.keyUnknown,
+		LastErrorKind:     p.errKind,
+		AwaitingSignIn:    p.awaitingSignIn,
+		Polled:            p.polled,
 	}
 	if !p.lastAppliedAt.IsZero() {
 		s.LastAppliedAt = p.lastAppliedAt.UTC().Format(time.RFC3339)
@@ -424,6 +450,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 			// bundle body was judged).
 			p.mu.Lock()
 			p.lastError = ReasonOrgPaused
+			p.errKind = ErrorKindOrgPaused
 			p.orgPaused = true
 			p.mu.Unlock()
 			return err
@@ -510,6 +537,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		// concurrent Status() never sees one without the other.
 		p.mu.Lock()
 		p.lastError = fmt.Sprintf("bundle verification failed (hard-reject): %v", err)
+		p.errKind = ErrorKindRejected
 		p.keyUnknown = errors.Is(err, ErrSigningKeyUnknown)
 		p.mu.Unlock()
 		return err // also triggers backoff
@@ -553,6 +581,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		p.lastAppliedAt = time.Now()
 		p.checksum = newChecksum
 		p.lastError = ""
+		p.errKind = ""
 		p.orgPaused = false
 		p.reapplyID = 0
 	} else {
@@ -564,6 +593,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 			}
 		}
 		p.lastError = fmt.Sprintf("partial apply failure: %d error(s): %v", len(msgs), msgs)
+		p.errKind = ErrorKindApply
 	}
 	p.source = "fleet"
 	p.mu.Unlock()
@@ -642,6 +672,7 @@ func (p *ConfigPoller) ackCurrentBundle(bundleID int64) {
 func (p *ConfigPoller) setError(msg string) {
 	p.mu.Lock()
 	p.lastError = msg
+	p.errKind = ErrorKindFetch
 	p.orgPaused = false
 	p.mu.Unlock()
 }
@@ -657,6 +688,7 @@ func (p *ConfigPoller) ResumeAfterOrgUnpause() {
 	p.orgPaused = false
 	if was && p.lastError == ReasonOrgPaused {
 		p.lastError = ""
+		p.errKind = ""
 	}
 	p.mu.Unlock()
 	p.wakeNow()
@@ -676,6 +708,7 @@ func (p *ConfigPoller) wakeNow() {
 func (p *ConfigPoller) setRejection(msg string) {
 	p.mu.Lock()
 	p.lastError = msg
+	p.errKind = ErrorKindRejected
 	p.orgPaused = false
 	p.keyUnknown = false
 	p.mu.Unlock()
@@ -684,6 +717,7 @@ func (p *ConfigPoller) setRejection(msg string) {
 func (p *ConfigPoller) clearError() {
 	p.mu.Lock()
 	p.lastError = ""
+	p.errKind = ""
 	p.orgPaused = false
 	p.keyUnknown = false
 	p.mu.Unlock()
