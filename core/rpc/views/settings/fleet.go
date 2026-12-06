@@ -1927,8 +1927,11 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 	// the same expiry semantics (tokenExpiryGrace + consistent no-ExpiresAt
 	// handling) as the account UI, rather than a divergent inline check.
 	// Read first: ConfigDenyReason is judged against the session as it is
-	// now, not as the poller last saw it.
+	// now, not as the poller last saw it. With fleet disabled by env
+	// (HARNESS_FLEET_DISABLED) there is no session to miss: FleetSignedIn
+	// is false by definition, so "signed out" would not be the reason.
 	signedIn, _ := a.FleetSignedIn(ctx)
+	noSession := !signedIn && !fleet.Disabled()
 
 	// Config source + last error.
 	var configSource, configLastError, lastAppliedAt, denyReason string
@@ -1942,12 +1945,12 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 			// Sign-out stops the poller (StopFleetBackground): "not signed
 			// in" is the cause there, not a poller fault.
 			denyReason = DenyReasonPollerNotRunning
-			if !signedIn {
+			if noSession {
 				denyReason = DenyReasonSignedOut
 			}
 		} else {
 			st := p.Status()
-			denyReason = configDenyReason(st, signedIn)
+			denyReason = configDenyReason(st, !noSession)
 			configSource = st.Source
 			configLastError = st.LastError
 			lastAppliedID, lastAppliedAt = st.LastAppliedID, st.LastAppliedAt

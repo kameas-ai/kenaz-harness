@@ -71,6 +71,9 @@ func TestFleetHealth_DenyReason_PollerNotRunning(t *testing.T) {
 // signed-out device has no poller: the reason is "signed-out", not
 // "poller-not-running".
 func TestFleetHealth_DenyReason_NoPollerSignedOut(t *testing.T) {
+	if fleet.Disabled() {
+		t.Skip("HARNESS_FLEET_DISABLED: there is no session to be signed out of")
+	}
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	defer fleet.SetSigningKeyForTesting(pub)()
 	_ = fleet.ClearTokens()
