@@ -12,8 +12,14 @@
  *                    confirmed the cached one is current (green)
  *   cache          — a bundle restored from disk this launch that the server
  *                    has not yet revalidated (yellow)
- *   default-deny   — no bundle ever applied, or the config poller is not
- *                    running (muted)
+ *   default-deny   — no bundle is in force. FleetHealth.configDenyReason
+ *                    says why, and the label carries it: "fetch failing"
+ *                    (the fleet server was unreachable or answered with an
+ *                    error — warn), "bundle rejected" (warn), "not signed in",
+ *                    "checking" (first poll not finished), "poller off";
+ *                    plain "default-deny" when polls ran cleanly with
+ *                    nothing applied, or the backend predates the field
+ *                    (muted otherwise)
  *   unknown-key    — latest bundle signed with a key this build never pinned;
  *                    the install must update (warn)
  *   paused         — a Kameas-staff "pause paid features" hold is on the org
@@ -31,7 +37,7 @@
  */
 import { ref, onMounted, onBeforeUnmount, computed, watch } from 'vue';
 import { useHarnessClient } from '@/lib/useHarnessAPI';
-import type { FleetHealthView } from '@/lib/types';
+import type { FleetConfigDenyReason, FleetHealthView } from '@/lib/types';
 import { useFleetSession } from '@/lib/fleetSession';
 import { ORG_PAUSED_TITLE, orgPausedCategoryLine } from '@/lib/orgPausedCopy';
 
@@ -74,12 +80,48 @@ const visible = computed(() =>
   health.value !== null && health.value.configDistributionEnabled,
 );
 
+const isDefaultDeny = (src: string) => src === 'default-deny' || src === 'default-deny-degraded';
+
+// Why no bundle is in force (default-deny only; "" from older backends).
+const denyReason = computed<FleetConfigDenyReason>(() =>
+  isDefaultDeny(health.value?.configSource ?? '') ? (health.value?.configDenyReason ?? '') : '',
+);
+
+// Short suffix the label carries for each deny reason.
+const DENY_REASON_LABEL: Record<FleetConfigDenyReason, string> = {
+  '': '',
+  'none-applied': '',
+  'fetch-failed': 'fetch failing',
+  'bundle-rejected': 'bundle rejected',
+  'signed-out': 'not signed in',
+  checking: 'checking',
+  'poller-not-running': 'poller off',
+};
+
+// Tooltip sentence for each deny reason. Every clause names something the
+// backend checked (core/rpc/views/settings/fleet.go configDenyReason).
+const DENY_REASON_TEXT: Record<FleetConfigDenyReason, string> = {
+  '':
+    'no fleet config bundle is in force on this device (none has been applied, or the config poller is not running)',
+  'none-applied': 'no fleet config bundle has been applied on this device',
+  'fetch-failed':
+    'the last attempt to fetch this device\'s config bundle from the fleet server failed (the server could not be reached or answered with an error; the last error says which), so no bundle is in force and the poller retries automatically',
+  'bundle-rejected':
+    'a config bundle was rejected (it failed verification or could not be read), so nothing from it was applied and no bundle is in force',
+  'signed-out':
+    'the last config check found no fleet session on this device, so no bundle was fetched',
+  checking: 'the first config check since launch has not finished yet, so no bundle is in force',
+  'poller-not-running': 'the fleet config poller is not running, so no bundle is in force',
+};
+
 // Color class based on configSource.
 const chipClass = computed(() => {
   if (orgPaused.value) return 'text-signal-warn border-signal-warn/30 bg-signal-warn/10';
   const src = health.value?.configSource ?? '';
   if (src === 'fleet') return 'text-signal-ok border-signal-ok/30 bg-signal-ok/10';
   if (src.startsWith('stale') || src === 'cache' || src === 'unknown-key')
+    return 'text-signal-warn border-signal-warn/30 bg-signal-warn/10';
+  if (denyReason.value === 'fetch-failed' || denyReason.value === 'bundle-rejected')
     return 'text-signal-warn border-signal-warn/30 bg-signal-warn/10';
   return 'text-ink-muted border-border-muted';
 });
@@ -90,7 +132,10 @@ const label = computed(() => {
   const src = health.value?.configSource ?? '';
   if (src === 'fleet') return 'fleet';
   if (src === 'stale-cache' || src === 'cache') return 'cached';
-  if (src === 'default-deny' || src === 'default-deny-degraded') return 'default-deny';
+  if (isDefaultDeny(src)) {
+    const why = DENY_REASON_LABEL[denyReason.value] ?? '';
+    return why ? `default-deny — ${why}` : 'default-deny';
+  }
   if (src === 'unknown-key') return 'unknown key — update';
   return src || 'fleet?';
 });
@@ -102,8 +147,10 @@ const stateDescription = computed(() => {
     return "Fleet: live — your fleet server's latest signed config bundle is in force.";
   if (src === 'stale-cache' || src === 'cache')
     return 'Fleet: cached — the last verified bundle is in force; the fleet server has not confirmed it is current since this launch.';
-  if (src === 'default-deny' || src === 'default-deny-degraded')
-    return 'Fleet: default-deny — no fleet config bundle is in force on this device (none has been applied, or the config poller is not running), so fleet-gated features stay off.';
+  if (isDefaultDeny(src)) {
+    const why = DENY_REASON_TEXT[denyReason.value] ?? DENY_REASON_TEXT[''];
+    return `Fleet: default-deny — ${why}; fleet-gated features stay off.`;
+  }
   if (src === 'unknown-key')
     return 'Fleet: the latest bundle was signed with a key this build does not trust — update the app.';
   return `Fleet: ${label.value}`;
@@ -133,7 +180,9 @@ const tooltip = computed(() => {
   if (orgPaused.value) return `${ORG_PAUSED_TITLE}. ${orgPausedCategoryLine(pausedCategory.value)}`;
   const base = stateDescription.value + appliedLine.value;
   const err = health.value?.configLastError;
-  if (err) return `${base} Last error: ${err}`;
+  // "signed-out": any error left over is from an earlier poll, not why
+  // nothing is in force now.
+  if (err && denyReason.value !== 'signed-out') return `${base} Last error: ${err}`;
   return base;
 });
 </script>

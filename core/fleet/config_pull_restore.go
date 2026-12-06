@@ -66,6 +66,7 @@ func (p *ConfigPoller) restoreCachedBundle(ctx context.Context) {
 		p.reapplyID = id
 		p.source = "default-deny"
 		p.lastError = "cached bundle not re-applied: " + reason
+		p.errKind = ErrorKindRejected
 		p.mu.Unlock()
 		logging.L().Warn("fleet.config_poller.cache_discarded", "bundle_id", id, "reason", reason)
 	}
@@ -114,6 +115,7 @@ func (p *ConfigPoller) restoreCachedBundle(ctx context.Context) {
 	p.lastAppliedAt = time.Now()
 	p.source = "cache"
 	p.lastError = ""
+	p.errKind = ""
 	// Rollback hardening: the 304 gate must name the bundle actually in
 	// force, never a separately-persisted checksum. Otherwise a planted
 	// older bundle.json + id + the CURRENT bundle's checksum would be pinned

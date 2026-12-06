@@ -5366,6 +5366,27 @@ export interface FleetConfigPullStatusView {
 }
 
 /**
+ * FleetConfigDenyReason — mirrors the DenyReason* constants in
+ * core/rpc/views/settings/fleet.go.
+ *   poller-not-running — no config poller exists in this process
+ *   signed-out         — the last poll found no fleet session; nothing fetched
+ *   fetch-failed       — the last fetch got no bundle (server unreachable or
+ *                        answered with an error status)
+ *   bundle-rejected    — a served or cached bundle was refused (signature,
+ *                        size or parse); nothing from it was applied
+ *   checking           — no poll round has finished since launch
+ *   none-applied       — polls ran without error and nothing was applied
+ */
+export type FleetConfigDenyReason =
+  | ''
+  | 'poller-not-running'
+  | 'signed-out'
+  | 'fetch-failed'
+  | 'bundle-rejected'
+  | 'checking'
+  | 'none-applied';
+
+/**
  * FleetHealthView — compact fleet health summary for the global health
  * indicator chip. Mirrors core/rpc/views/settings.FleetHealthView.
  * (fleet-integrity-observability WP02 / FR-002 / FR-010)
@@ -5379,6 +5400,9 @@ export interface FleetHealthView {
   configSource: string;
   /** Most recent error from the config poller, or empty string. */
   configLastError: string;
+  /** Why no bundle is in force while configSource is "default-deny" /
+   *  "default-deny-degraded" ("" otherwise). Optional: older backends omit it. */
+  configDenyReason?: FleetConfigDenyReason;
   /** true when the client has a valid (non-expired) session. */
   signedIn: boolean;
   /** bundle_id in force, 0 if none (fleet-policy push-down). */

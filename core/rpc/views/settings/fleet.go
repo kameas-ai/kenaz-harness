@@ -1924,7 +1924,7 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 	enabled := fleet.ConfigDistributionEnabled()
 
 	// Config source + last error.
-	var configSource, configLastError, lastAppliedAt string
+	var configSource, configLastError, lastAppliedAt, denyReason string
 	var lastAppliedID int64
 	if !enabled {
 		configSource = "no-key"
@@ -1932,8 +1932,10 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 		p := a.fleetConfigPoller()
 		if p == nil {
 			configSource = "default-deny-degraded"
+			denyReason = DenyReasonPollerNotRunning
 		} else {
 			st := p.Status()
+			denyReason = configDenyReason(st)
 			configSource = st.Source
 			configLastError = st.LastError
 			lastAppliedID, lastAppliedAt = st.LastAppliedID, st.LastAppliedAt
@@ -1962,6 +1964,7 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 		ConfigDistributionEnabled: enabled,
 		ConfigSource:              configSource,
 		ConfigLastError:           configLastError,
+		ConfigDenyReason:          denyReason,
 		SignedIn:                  signedIn,
 		LastAppliedID:             lastAppliedID,
 		LastAppliedAt:             lastAppliedAt,
@@ -1970,6 +1973,49 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 		MCPAllowlistActive:        mcpActive,
 		MCPRecipesBlocked:         a.blockedMCPRecipes(),
 	}, nil
+}
+
+// FleetHealthView.ConfigDenyReason values: why no fleet config bundle is in
+// force while ConfigSource is "default-deny" / "default-deny-degraded".
+const (
+	// DenyReasonPollerNotRunning: no config poller exists in this process.
+	DenyReasonPollerNotRunning = "poller-not-running"
+	// DenyReasonSignedOut: the last poll found no fleet session, so nothing
+	// was fetched.
+	DenyReasonSignedOut = "signed-out"
+	// DenyReasonFetchFailed: the last fetch received no bundle (the fleet
+	// server could not be reached, or answered with an error status).
+	DenyReasonFetchFailed = "fetch-failed"
+	// DenyReasonBundleRejected: a served or cached bundle was refused
+	// (signature, size or parse); nothing from it was applied.
+	DenyReasonBundleRejected = "bundle-rejected"
+	// DenyReasonChecking: no poll round has finished since launch yet.
+	DenyReasonChecking = "checking"
+	// DenyReasonNoneApplied: polls ran without an error and no bundle has
+	// been applied.
+	DenyReasonNoneApplied = "none-applied"
+)
+
+// configDenyReason classifies why st has no bundle in force. It returns ""
+// unless st.Source is "default-deny", and reads only what the poller
+// recorded (ConfigPollStatus.LastErrorKind / AwaitingSignIn / Polled); it
+// never changes what is enforced.
+func configDenyReason(st fleet.ConfigPollStatus) string {
+	if st.Source != "default-deny" {
+		return ""
+	}
+	switch {
+	case st.AwaitingSignIn:
+		return DenyReasonSignedOut
+	case st.LastErrorKind == fleet.ErrorKindFetch:
+		return DenyReasonFetchFailed
+	case st.LastErrorKind == fleet.ErrorKindRejected:
+		return DenyReasonBundleRejected
+	case !st.Polled:
+		return DenyReasonChecking
+	default:
+		return DenyReasonNoneApplied
+	}
 }
 
 // ── compositeConfigApplier ───────────────────────────────────────────────────

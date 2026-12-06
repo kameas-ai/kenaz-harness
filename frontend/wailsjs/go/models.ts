@@ -8072,6 +8072,7 @@ export namespace settings {
 	    configDistributionEnabled: boolean;
 	    configSource: string;
 	    configLastError: string;
+	    configDenyReason: string;
 	    signedIn: boolean;
 	    lastAppliedId: number;
 	    lastAppliedAt: string;
@@ -8089,6 +8090,7 @@ export namespace settings {
 	        this.configDistributionEnabled = source["configDistributionEnabled"];
 	        this.configSource = source["configSource"];
 	        this.configLastError = source["configLastError"];
+	        this.configDenyReason = source["configDenyReason"];
 	        this.signedIn = source["signedIn"];
 	        this.lastAppliedId = source["lastAppliedId"];
 	        this.lastAppliedAt = source["lastAppliedAt"];

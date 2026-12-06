@@ -2172,6 +2172,11 @@ type FleetHealthView struct {
 	ConfigSource string `json:"configSource"`
 	// ConfigLastError is the most recent error string from the config poller.
 	ConfigLastError string `json:"configLastError"`
+	// ConfigDenyReason says why no bundle is in force when ConfigSource is
+	// "default-deny" or "default-deny-degraded": "poller-not-running",
+	// "signed-out", "fetch-failed", "bundle-rejected", "checking" or
+	// "none-applied" (the DenyReason* constants). "" for every other source.
+	ConfigDenyReason string `json:"configDenyReason"`
 	// SignedIn is true when the client has a valid (non-expired) session.
 	SignedIn bool `json:"signedIn"`
 	// LastAppliedID / LastAppliedAt mirror FleetConfigPullStatusView: the
