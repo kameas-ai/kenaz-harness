@@ -135,15 +135,17 @@ describe('FleetHealthChip default-deny reason', () => {
     const chip = w.find('[data-testid="fleet-health-chip"]');
     expect(chip.text()).toBe('fleet: default-deny — not signed in');
     expect(chip.classes()).toContain('text-ink-muted');
-    expect(chip.attributes('title')).toContain('found no fleet session');
+    expect(chip.attributes('title')).toContain('there is no fleet session on this device');
     expect(chip.attributes('title')).not.toContain('Last error');
   });
 
-  it('says the first check is still running', async () => {
+  it('says a check is still running', async () => {
     const w = await mountChip({ configSource: 'default-deny-degraded', configDenyReason: 'checking' });
     const chip = w.find('[data-testid="fleet-health-chip"]');
     expect(chip.text()).toBe('fleet: default-deny — checking');
-    expect(chip.attributes('title')).toContain('first config check since launch has not finished');
+    expect(chip.attributes('title')).toContain('a config check is under way and has not finished');
+    // One line in the footer: a long reason truncates instead of wrapping.
+    expect(chip.classes()).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
   });
 
   it('says when the config poller is not running', async () => {

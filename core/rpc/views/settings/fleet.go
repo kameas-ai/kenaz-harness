@@ -1923,6 +1923,13 @@ func (a *API) blockedMCPRecipes() []string {
 func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 	enabled := fleet.ConfigDistributionEnabled()
 
+	// Session state — delegate to FleetSignedIn/Client.SignedIn so Health uses
+	// the same expiry semantics (tokenExpiryGrace + consistent no-ExpiresAt
+	// handling) as the account UI, rather than a divergent inline check.
+	// Read first: ConfigDenyReason is judged against the session as it is
+	// now, not as the poller last saw it.
+	signedIn, _ := a.FleetSignedIn(ctx)
+
 	// Config source + last error.
 	var configSource, configLastError, lastAppliedAt, denyReason string
 	var lastAppliedID int64
@@ -1932,10 +1939,15 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 		p := a.fleetConfigPoller()
 		if p == nil {
 			configSource = "default-deny-degraded"
+			// Sign-out stops the poller (StopFleetBackground): "not signed
+			// in" is the cause there, not a poller fault.
 			denyReason = DenyReasonPollerNotRunning
+			if !signedIn {
+				denyReason = DenyReasonSignedOut
+			}
 		} else {
 			st := p.Status()
-			denyReason = configDenyReason(st)
+			denyReason = configDenyReason(st, signedIn)
 			configSource = st.Source
 			configLastError = st.LastError
 			lastAppliedID, lastAppliedAt = st.LastAppliedID, st.LastAppliedAt
@@ -1948,16 +1960,12 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 				// until the harness is updated. ConfigLastError carries
 				// "bundle signed with an unknown key: key_id …".
 				configSource = "unknown-key"
+				denyReason = "" // ConfigDenyReason is for default-deny only
 			case configSource == "default-deny" && configLastError == "":
 				configSource = "default-deny-degraded"
 			}
 		}
 	}
-
-	// Session state — delegate to FleetSignedIn/Client.SignedIn so Health uses
-	// the same expiry semantics (tokenExpiryGrace + consistent no-ExpiresAt
-	// handling) as the account UI, rather than a divergent inline check.
-	signedIn, _ := a.FleetSignedIn(ctx)
 
 	rules, mcpActive := a.activeFleetRules()
 	return FleetHealthView{
@@ -1980,8 +1988,8 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 const (
 	// DenyReasonPollerNotRunning: no config poller exists in this process.
 	DenyReasonPollerNotRunning = "poller-not-running"
-	// DenyReasonSignedOut: the last poll found no fleet session, so nothing
-	// was fetched.
+	// DenyReasonSignedOut: there is no fleet session on this device now
+	// (FleetSignedIn), so nothing is fetched.
 	DenyReasonSignedOut = "signed-out"
 	// DenyReasonFetchFailed: the last fetch received no bundle (the fleet
 	// server could not be reached, or answered with an error status).
@@ -1989,7 +1997,9 @@ const (
 	// DenyReasonBundleRejected: a served or cached bundle was refused
 	// (signature, size or parse); nothing from it was applied.
 	DenyReasonBundleRejected = "bundle-rejected"
-	// DenyReasonChecking: no poll round has finished since launch yet.
+	// DenyReasonChecking: no poll round has finished since the poller
+	// started, or a session arrived after the last poll found none and the
+	// poll it woke has not finished.
 	DenyReasonChecking = "checking"
 	// DenyReasonNoneApplied: polls ran without an error and no bundle has
 	// been applied.
@@ -1998,15 +2008,27 @@ const (
 
 // configDenyReason classifies why st has no bundle in force. It returns ""
 // unless st.Source is "default-deny", and reads only what the poller
-// recorded (ConfigPollStatus.LastErrorKind / AwaitingSignIn / Polled); it
-// never changes what is enforced.
-func configDenyReason(st fleet.ConfigPollStatus) string {
+// recorded (ConfigPollStatus.LastErrorKind / AwaitingSignIn / Polled) plus
+// whether a fleet session exists now (signedIn, FleetSignedIn); it never
+// changes what is enforced.
+//
+// signedIn is checked before the poller's own record because the poller is
+// not woken by a sign-out and is woken by a sign-in only for its next round:
+//   - signed out now: "signed-out", even when the last poll recorded a fetch
+//     error (no poll will run until a session exists, and a backoff can
+//     leave that error in place for up to an hour);
+//   - signed in now but the last poll found no session (a desktop sign-in,
+//     or the served-mode host broker delivering its token after boot): the
+//     token wake has the poller fetching, so "checking", not "signed-out".
+func configDenyReason(st fleet.ConfigPollStatus, signedIn bool) string {
 	if st.Source != "default-deny" {
 		return ""
 	}
 	switch {
-	case st.AwaitingSignIn:
+	case !signedIn:
 		return DenyReasonSignedOut
+	case st.AwaitingSignIn:
+		return DenyReasonChecking
 	case st.LastErrorKind == fleet.ErrorKindFetch:
 		return DenyReasonFetchFailed
 	case st.LastErrorKind == fleet.ErrorKindRejected:

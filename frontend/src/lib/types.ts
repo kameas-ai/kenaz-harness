@@ -5369,12 +5369,13 @@ export interface FleetConfigPullStatusView {
  * FleetConfigDenyReason — mirrors the DenyReason* constants in
  * core/rpc/views/settings/fleet.go.
  *   poller-not-running — no config poller exists in this process
- *   signed-out         — the last poll found no fleet session; nothing fetched
+ *   signed-out         — no fleet session on this device now; nothing fetched
  *   fetch-failed       — the last fetch got no bundle (server unreachable or
  *                        answered with an error status)
  *   bundle-rejected    — a served or cached bundle was refused (signature,
  *                        size or parse); nothing from it was applied
- *   checking           — no poll round has finished since launch
+ *   checking           — a poll is under way: the first since the poller
+ *                        started, or the one a sign-in woke
  *   none-applied       — polls ran without error and nothing was applied
  */
 export type FleetConfigDenyReason =

@@ -34,7 +34,7 @@ onMounted(async () => {
 
 <template>
   <div class="flex items-center justify-between px-3 py-1.5 text-caption">
-    <div class="flex items-center gap-3" aria-label="Status legend">
+    <div class="flex items-center gap-3 min-w-0" aria-label="Status legend">
       <slot name="legend" />
       <slot name="rate">
         <LiveRateIndicator

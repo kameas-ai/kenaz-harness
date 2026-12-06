@@ -15,8 +15,9 @@
  *   default-deny   — no bundle is in force. FleetHealth.configDenyReason
  *                    says why, and the label carries it: "fetch failing"
  *                    (the fleet server was unreachable or answered with an
- *                    error — warn), "bundle rejected" (warn), "not signed in",
- *                    "checking" (first poll not finished), "poller off";
+ *                    error — warn), "bundle rejected" (warn), "not signed in"
+ *                    (no session now), "checking" (a poll is under way: the
+ *                    first since start, or the one a sign-in woke), "poller off";
  *                    plain "default-deny" when polls ran cleanly with
  *                    nothing applied, or the backend predates the field
  *                    (muted otherwise)
@@ -107,10 +108,9 @@ const DENY_REASON_TEXT: Record<FleetConfigDenyReason, string> = {
   'fetch-failed':
     'the last attempt to fetch this device\'s config bundle from the fleet server failed (the server could not be reached or answered with an error; the last error says which), so no bundle is in force and the poller retries automatically',
   'bundle-rejected':
-    'a config bundle was rejected (it failed verification or could not be read), so nothing from it was applied and no bundle is in force',
-  'signed-out':
-    'the last config check found no fleet session on this device, so no bundle was fetched',
-  checking: 'the first config check since launch has not finished yet, so no bundle is in force',
+    'a config bundle was rejected (it failed verification, was malformed or too large, or a cached copy did not re-apply cleanly), so nothing from it is in force',
+  'signed-out': 'there is no fleet session on this device, so no config bundle is fetched',
+  checking: 'a config check is under way and has not finished yet, so no bundle is in force',
   'poller-not-running': 'the fleet config poller is not running, so no bundle is in force',
 };
 
@@ -190,7 +190,7 @@ const tooltip = computed(() => {
 <template>
   <span
     v-if="visible"
-    class="text-eyebrow px-1.5 py-0.5 rounded border"
+    class="text-eyebrow px-1.5 py-0.5 rounded border min-w-0 truncate"
     :class="chipClass"
     :title="tooltip"
     data-testid="fleet-health-chip"

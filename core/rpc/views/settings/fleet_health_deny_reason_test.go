@@ -19,21 +19,30 @@ import (
 
 func TestConfigDenyReason_Mapping(t *testing.T) {
 	cases := []struct {
-		name string
-		st   fleet.ConfigPollStatus
-		want string
+		name     string
+		st       fleet.ConfigPollStatus
+		signedIn bool
+		want     string
 	}{
-		{"fleet source has no reason", fleet.ConfigPollStatus{Source: "fleet", Polled: true}, ""},
-		{"cache source has no reason", fleet.ConfigPollStatus{Source: "cache"}, ""},
-		{"no round yet", fleet.ConfigPollStatus{Source: "default-deny"}, DenyReasonChecking},
-		{"fetch failing", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "x", LastErrorKind: fleet.ErrorKindFetch}, DenyReasonFetchFailed},
-		{"bundle rejected", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "x", LastErrorKind: fleet.ErrorKindRejected}, DenyReasonBundleRejected},
-		{"cached bundle rejected before first poll", fleet.ConfigPollStatus{Source: "default-deny", LastError: "x", LastErrorKind: fleet.ErrorKindRejected}, DenyReasonBundleRejected},
-		{"signed out wins over a stale fetch error", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "old", LastErrorKind: fleet.ErrorKindFetch, AwaitingSignIn: true}, DenyReasonSignedOut},
-		{"polled cleanly, nothing applied", fleet.ConfigPollStatus{Source: "default-deny", Polled: true}, DenyReasonNoneApplied},
+		{"fleet source has no reason", fleet.ConfigPollStatus{Source: "fleet", Polled: true}, true, ""},
+		{"cache source has no reason", fleet.ConfigPollStatus{Source: "cache"}, true, ""},
+		{"no round yet", fleet.ConfigPollStatus{Source: "default-deny"}, true, DenyReasonChecking},
+		{"fetch failing", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "x", LastErrorKind: fleet.ErrorKindFetch}, true, DenyReasonFetchFailed},
+		{"bundle rejected", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "x", LastErrorKind: fleet.ErrorKindRejected}, true, DenyReasonBundleRejected},
+		{"cached bundle rejected before first poll", fleet.ConfigPollStatus{Source: "default-deny", LastError: "x", LastErrorKind: fleet.ErrorKindRejected}, true, DenyReasonBundleRejected},
+		{"signed out wins over a stale fetch error", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "old", LastErrorKind: fleet.ErrorKindFetch, AwaitingSignIn: true}, false, DenyReasonSignedOut},
+		{"polled cleanly, nothing applied", fleet.ConfigPollStatus{Source: "default-deny", Polled: true}, true, DenyReasonNoneApplied},
+		// Review of #531: the poller is not woken by a sign-out, and a
+		// fetch backoff can run 60 minutes, so its record goes stale.
+		{"signed out after a fetch failure (poller not re-polled)", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, LastError: "fetch config: refused", LastErrorKind: fleet.ErrorKindFetch}, false, DenyReasonSignedOut},
+		{"signed out before the first round", fleet.ConfigPollStatus{Source: "default-deny"}, false, DenyReasonSignedOut},
+		// A session arrived (desktop sign-in, or the served host broker
+		// delivering its token after boot) after the last poll found none:
+		// the woken poll is running, so not "signed-out".
+		{"signed in after the poller parked", fleet.ConfigPollStatus{Source: "default-deny", Polled: true, AwaitingSignIn: true}, true, DenyReasonChecking},
 	}
 	for _, tc := range cases {
-		if got := configDenyReason(tc.st); got != tc.want {
+		if got := configDenyReason(tc.st, tc.signedIn); got != tc.want {
 			t.Errorf("%s: configDenyReason = %q, want %q", tc.name, got, tc.want)
 		}
 	}
@@ -42,14 +51,37 @@ func TestConfigDenyReason_Mapping(t *testing.T) {
 func TestFleetHealth_DenyReason_PollerNotRunning(t *testing.T) {
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	defer fleet.SetSigningKeyForTesting(pub)()
+	// Signed in, but no config poller in this process.
+	if err := fleet.SaveTokens(fleet.TokenSet{AccessToken: "at", RefreshToken: "rt", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatalf("SaveTokens: %v", err)
+	}
+	defer func() { _ = fleet.ClearTokens() }()
 
-	api := &API{fleet: &fleetState{}}
+	api := &API{fleet: &fleetState{client: fleet.NewClientForTesting("http://127.0.0.1:1")}}
 	h, err := api.FleetHealth(context.Background())
 	if err != nil {
 		t.Fatalf("FleetHealth: %v", err)
 	}
 	if h.ConfigSource != "default-deny-degraded" || h.ConfigDenyReason != DenyReasonPollerNotRunning {
 		t.Errorf("no poller: source=%q reason=%q, want default-deny-degraded / %q", h.ConfigSource, h.ConfigDenyReason, DenyReasonPollerNotRunning)
+	}
+}
+
+// FleetSignOut stops the config poller (StopFleetBackground), so a
+// signed-out device has no poller: the reason is "signed-out", not
+// "poller-not-running".
+func TestFleetHealth_DenyReason_NoPollerSignedOut(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	defer fleet.SetSigningKeyForTesting(pub)()
+	_ = fleet.ClearTokens()
+
+	api := &API{fleet: &fleetState{client: fleet.NewClientForTesting("http://127.0.0.1:1")}}
+	h, err := api.FleetHealth(context.Background())
+	if err != nil {
+		t.Fatalf("FleetHealth: %v", err)
+	}
+	if h.SignedIn || h.ConfigDenyReason != DenyReasonSignedOut {
+		t.Errorf("signed out, no poller: signedIn=%v reason=%q, want false / %q", h.SignedIn, h.ConfigDenyReason, DenyReasonSignedOut)
 	}
 }
 
@@ -70,8 +102,9 @@ func TestFleetHealth_DenyReason_FetchFailed(t *testing.T) {
 	defer func() { _ = fleet.ClearTokens() }()
 	fleet.SeedFleetConfigForTesting(srv.URL, fleet.FleetConfig{Issuer: srv.URL, ClientID: "test", APIBaseURL: srv.URL, FetchedAt: time.Now().UTC()})
 
-	state := &fleetState{}
-	poller := fleet.NewConfigPoller(fleet.NewClientForTesting(srv.URL), t.TempDir(), &compositeConfigApplier{state: state})
+	client := fleet.NewClientForTesting(srv.URL)
+	state := &fleetState{client: client}
+	poller := fleet.NewConfigPoller(client, t.TempDir(), &compositeConfigApplier{state: state})
 	state.configPoller = poller
 	api := &API{fleet: state}
 
