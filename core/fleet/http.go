@@ -303,6 +303,17 @@ func (c *Client) Get(ctx context.Context, path string) (*http.Response, error) {
 	return c.do(ctx, http.MethodGet, path, nil)
 }
 
+// GetAccept performs a GET with an Accept header (content negotiation; ""
+// sends none). The config poller uses it to ask for the v2 signed-bytes
+// envelope (signed-bundle-bytes-01SBBYT01 WP01, Fleet ruling 2).
+func (c *Client) GetAccept(ctx context.Context, path, accept string) (*http.Response, error) {
+	var hdr http.Header
+	if accept != "" {
+		hdr = http.Header{"Accept": {accept}}
+	}
+	return c.doWithHeaders(ctx, http.MethodGet, path, hdr, nil)
+}
+
 // Post performs a POST with a raw body, sent with contentType as its
 // Content-Type ("" sends none). Until ml-producer-01MLPRD01 WP03 the
 // parameter was accepted and silently dropped.

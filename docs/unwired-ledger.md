@@ -6630,6 +6630,26 @@ declares the names, plus the one-line rename of
 `fleet.ModelCallTelemetryClass` if Fleet picks another name, deletes this
 entry.
 
+### 2026-10-15 (signed-bundle-bytes-01SBBYT01) — `model_prefs.allow_user_credentials` / `credential_refs` are carried, not consumed
+
+`BundleModelPrefs.AllowUserCredentials` (`*bool`) and
+`BundleModelPrefs.CredentialRefs` (`map[string]string`) are mirrored from
+Fleet's signed `BundleModelPrefs` by #532 (main), so the legacy re-marshal
+keeps verifying (`omitempty` keeps a bundle without them byte-identical).
+They decode on both verification paths (the v2 envelope, and the legacy
+re-marshal via `bundleSigningPayload`'s `*BundleModelPrefs`), but nothing
+in the harness reads them: `llmview.ApplyFleetModelPrefs` still applies
+only `default_model` and `provider_allowlist`. Until the consumer lands,
+`allow_user_credentials: false` is not enforced. Fleet gates them by
+`min_client_versions` (Fleet ruling 6: `model_prefs.allow_user_credentials`
+and `model_prefs.credential_refs` are the initial restriction-bearing set),
+so this build reports "can't enforce" for them instead of claiming
+compliance. `BundleModelPrefs` is not a knob-coverage-tracked type (only
+`Bundle` is), so no allowlist holds this.
+**Blocker:** the credential consumer. **Owner:**
+provider-credentials-client-01PCCLI01 WP08, which wires both fields into
+the LLM stack and deletes this entry.
+
 ### 2026-10-16 (legal kameas-ai-11, ML notice ack surface/action) — `include_ai_usage` ack action has no control
 
 `fleet.(*Client).AckMLNotice` accepts the third legal notice-ack action,

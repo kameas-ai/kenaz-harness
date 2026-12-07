@@ -23,7 +23,8 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/logging"
 )
 
-// bundleBodyPath is the last fully-applied bundle's raw signed body.
+// bundleBodyPath is the last fully-applied bundle's response body exactly as
+// received: the v2 signed-bytes envelope, or a legacy body from an older Fleet.
 func bundleBodyPath(dataDir string) string {
 	return filepath.Join(dataDir, "fleet", "bundle.json")
 }
@@ -46,8 +47,10 @@ func saveBundleBody(dataDir string, body []byte) error {
 //   - id persisted but no bundle.json (state written by an older build):
 //     the checksum is cleared and the same id may apply once more, so the
 //     first poll re-fetches and re-applies instead of taking a 304.
-//   - bundle.json verifies (signature, this build's pinned key set, id
-//     matching bundle_id.txt) and applies cleanly: source "cache" until the
+//   - bundle.json verifies (v2 envelope: signature over the exact signed
+//     bytes; legacy body: signature over the re-marshal; both against this
+//     build's pinned key set, with the id matching bundle_id.txt) and
+//     applies cleanly: source "cache" until the
 //     server confirms it (200/304 flips it to "fleet").
 //   - otherwise it is discarded (file removed), the checksum cleared and
 //     the id allowed to re-apply, so the next poll re-fetches. Nothing from
@@ -84,26 +87,66 @@ func (p *ConfigPoller) restoreCachedBundle(ctx context.Context) {
 		discard("cache unreadable")
 		return
 	}
-	var b Bundle
-	if err := json.Unmarshal(raw, &b); err != nil {
+	// The cache is the response body exactly as received (config_pull.go):
+	// a v2 envelope is verified over the exact signed bytes P, a legacy body
+	// (an older Fleet answered last) through the re-marshal. Either way the
+	// replay rule is the same: this device already accepted bundle id, so
+	// lastID = id-1.
+	format, err := envelopeFormat(raw)
+	if err != nil {
 		discard("cache is not valid bundle JSON")
 		return
 	}
-	if b.BundleID != id {
-		discard(fmt.Sprintf("bundle_id %d does not match persisted id %d", b.BundleID, id))
-		return
-	}
-	// Replay of a bundle this device already accepted: lastID = id-1.
-	if err := VerifyWithKeySet(&b, FleetSigningKeys(), id-1); err != nil {
-		discard("verification failed: " + err.Error())
+	var (
+		b        *Bundle
+		vb       *VerifiedBundle
+		checksum string
+	)
+	switch format {
+	case BundleEnvelopeFormatV2:
+		v, verr := VerifyEnvelopeBytes(raw, FleetSigningKeys())
+		if verr != nil {
+			discard("verification failed: " + verr.Error())
+			return
+		}
+		if v.Bundle.BundleID != id {
+			discard(fmt.Sprintf("bundle_id %d does not match persisted id %d", v.Bundle.BundleID, id))
+			return
+		}
+		if verr := checkBundleIDMonotonic(v.Bundle.BundleID, id-1); verr != nil {
+			discard("verification failed: " + verr.Error())
+			return
+		}
+		vb, b = v, v.Bundle
+		// The v2 304 checksum is hex(SHA-256(P)) (Fleet ruling 3), the
+		// same value the live poll stores — not a hash of the envelope.
+		checksum = v.Checksum()
+	case "":
+		var lb Bundle
+		if err := json.Unmarshal(raw, &lb); err != nil {
+			discard("cache is not valid bundle JSON")
+			return
+		}
+		if lb.BundleID != id {
+			discard(fmt.Sprintf("bundle_id %d does not match persisted id %d", lb.BundleID, id))
+			return
+		}
+		if err := VerifyWithKeySet(&lb, FleetSigningKeys(), id-1); err != nil {
+			discard("verification failed: " + err.Error())
+			return
+		}
+		b = &lb
+		checksum = hexChecksumOf(raw)
+	default:
+		discard(fmt.Sprintf("cache has unsupported envelope format %q", format))
 		return
 	}
 	var applyErrs []error
 	rctx := context.WithValue(ctx, cacheRestoreKey{}, true)
 	if ia, ok := p.applier.(ConfigItemApplier); ok {
-		applyErrs, _ = ia.ApplyBundleItems(rctx, &b)
+		applyErrs, _ = ia.ApplyBundleItems(rctx, b)
 	} else {
-		applyErrs = p.applier.ApplyBundle(rctx, &b)
+		applyErrs = p.applier.ApplyBundle(rctx, b)
 	}
 	if len(applyErrs) > 0 {
 		// Apply errors are sanitized at their source (CedarApplyError:
@@ -122,8 +165,10 @@ func (p *ConfigPoller) restoreCachedBundle(ctx context.Context) {
 	// in place by the server's 304. F1's cleared checksum (re-fetch
 	// requested) is kept cleared.
 	if p.checksum != "" {
-		p.checksum = hexChecksumOf(raw)
+		p.checksum = checksum
 	}
+	p.setDecodeReportLocked(vb) // nil (legacy) clears it
+	p.legacyInForce = vb == nil
 	p.mu.Unlock()
 	logging.L().Info("fleet.config_poller.cache_reapplied", "bundle_id", id)
 }
