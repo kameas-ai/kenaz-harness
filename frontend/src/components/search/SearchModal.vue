@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount, h, type VNode } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { Search } from '@/shell/icons';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import type { SearchHit, SearchHighlight, SearchFilters } from '@/lib/harnessClient';
 import { useProjects } from '@/lib/useHarnessAPI';
@@ -46,6 +47,12 @@ const dateFrom = ref('');
 const dateTo = ref('');
 const hits = ref<SearchHit[]>([]);
 const loading = ref(false);
+/**
+ * Why the last search failed, or null. A failed search must never read
+ * as "No results" (HARNESSUI-011): that told every workbench user their
+ * words were nowhere in their history.
+ */
+const searchError = ref<string | null>(null);
 const highlightedIndex = ref(-1);
 
 function readFromRoute() {
@@ -118,12 +125,14 @@ async function runSearch() {
   if (roleFilter.value) filters.roleFilter = roleFilter.value;
   if (projectFilter.value) filters.projectId = projectFilter.value;
   loading.value = true;
+  searchError.value = null;
   try {
     const raw = await client.search.sessions(q, filters);
     hits.value = applyDateFilter(raw);
     highlightedIndex.value = hits.value.length > 0 ? 0 : -1;
-  } catch {
+  } catch (e: unknown) {
     hits.value = [];
+    searchError.value = e instanceof Error ? e.message : String(e);
   } finally {
     loading.value = false;
   }
@@ -280,7 +289,7 @@ onBeforeUnmount(() => {
 // ── computed ───────────────────────────────────────────────────────────
 const hasResults = computed(() => hits.value.length > 0);
 const showEmpty = computed(
-  () => !loading.value && query.value.trim() && !hasResults.value,
+  () => !loading.value && query.value.trim() && !hasResults.value && !searchError.value,
 );
 
 // ── project name lookup ────────────────────────────────────────────────
@@ -294,7 +303,7 @@ const projectMap = computed(() => {
 <template>
   <!-- Backdrop -->
   <div
-    class="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4"
+    class="fixed inset-0 z-50 flex items-start justify-center pt-12 px-4"
     role="dialog"
     aria-modal="true"
     aria-label="Search sessions"
@@ -309,9 +318,7 @@ const projectMap = computed(() => {
       <!-- Search input -->
       <div class="px-3 py-2 border-b border-border-muted flex items-center gap-2">
         <span class="text-ink-subtle" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-          </svg>
+          <Search class="inline-block" :size="16" />
         </span>
         <input
           ref="inputEl"
@@ -319,9 +326,12 @@ const projectMap = computed(() => {
           type="text"
           class="flex-1 bg-transparent font-mono text-sm text-ink outline-none placeholder:text-ink-subtle"
           placeholder="Search messages…"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="hits.length > 0"
           aria-label="Search query"
           aria-controls="search-results"
-          aria-activedescendant="search-results"
+          :aria-activedescendant="highlightedIndex >= 0 && highlightedIndex < hits.length ? `search-hit-${highlightedIndex}` : undefined"
           @keydown="onInputKeydown"
         />
         <span v-if="loading" class="text-xs text-ink-subtle">searching…</span>
@@ -341,7 +351,7 @@ const projectMap = computed(() => {
           Role
           <select
             v-model="roleFilter"
-            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent-a"
+            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent"
             aria-label="Filter by role"
           >
             <option value="">All roles</option>
@@ -354,7 +364,7 @@ const projectMap = computed(() => {
           Project
           <select
             v-model="projectFilter"
-            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent-a"
+            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent"
             aria-label="Filter by project"
           >
             <option value="">All projects</option>
@@ -368,7 +378,7 @@ const projectMap = computed(() => {
           <input
             v-model="dateFrom"
             type="date"
-            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent-a"
+            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent"
             aria-label="Filter from date"
             data-testid="search-date-from"
           />
@@ -378,7 +388,7 @@ const projectMap = computed(() => {
           <input
             v-model="dateTo"
             type="date"
-            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent-a"
+            class="bg-surface-1 border border-border-muted rounded px-1 py-0.5 text-ink text-xs outline-none focus:ring-1 focus:ring-accent"
             aria-label="Filter to date"
             data-testid="search-date-to"
           />
@@ -431,6 +441,16 @@ const projectMap = computed(() => {
           </p>
         </li>
 
+        <!-- failure: never shown as "No results" -->
+        <li
+          v-if="searchError && query.trim() && !loading"
+          class="px-4 py-8 text-center text-sm text-signal-warn"
+          role="alert"
+          data-testid="search-error"
+        >
+          Search failed: {{ searchError }}
+        </li>
+
         <!-- empty state -->
         <li
           v-if="showEmpty"
@@ -466,8 +486,8 @@ const projectMap = computed(() => {
 
 <style scoped>
 .search-highlight {
-  background-color: color-mix(in srgb, var(--color-accent-a, #f59e0b) 35%, transparent); /* css-tokens-allow: --color-accent-a fallback for older render paths */
-  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-xs);
   padding: 0 1px;
 }
 </style>

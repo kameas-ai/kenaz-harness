@@ -52,18 +52,28 @@
  * from a session OTHER than the active one are visually marked. The fix
  * is attribution, not filtering.
  *
- * ## Redaction
+ * ## What the user is approving (HARNESSUI-004)
  *
- * `args_summary` is a STRUCTURAL description ("2 arguments: content
- * (string), path (string)"). Argument values never cross the RPC
- * boundary, so there is nothing here to pretty-print — showing the
- * summary verbatim is showing everything there is.
+ * Each row shows the call's argument VALUES (`row.args`): the path a
+ * write goes to, the recipient, the body. Approval without them is not
+ * informed approval (MCP 2025-06-18 Tools › Security Considerations:
+ * clients SHOULD show tool inputs before calling the server; OWASP
+ * LLM06:2025 human-in-the-loop). The server has already redacted them
+ * with the event-log rule and capped each at 64 KiB (start and end kept,
+ * middle dropped); here a long value shows its start and end with a
+ * control to expand the whole of it.
+ * `args_summary` is the fallback when a row has no `args`.
+ *
+ * "Approve all" approves exactly the rows on screen, once each, by
+ * call id — never "whatever else is parked under this batch id", which
+ * could include a call that has not reached this dialog yet. Nothing is
+ * remembered except where the row's own session box is ticked.
  */
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useEventStream } from '@/lib/useEventStream';
 import { useHarnessClient } from '@/lib/harnessClientContext';
-import type { ToolConfirmPending } from '@/lib/types';
+import type { ToolConfirmArg, ToolConfirmPending } from '@/lib/types';
 
 const props = withDefaults(
   defineProps<{
@@ -173,6 +183,50 @@ function dropRows(callIDs: string[]) {
   if (armedAlways.value !== null && gone.has(armedAlways.value)) {
     disarmAll();
   }
+}
+
+// ── argument values ────────────────────────────────────────────────────
+
+/** Preview length before a value needs the expand control. */
+const PREVIEW_CHARS = 240;
+const PREVIEW_LINES = 4;
+
+function needsExpand(arg: ToolConfirmArg): boolean {
+  return arg.value.length > PREVIEW_CHARS || arg.value.split('\n').length > PREVIEW_LINES;
+}
+
+/**
+ * The collapsed view keeps the START and the END of a long value: the
+ * part that matters (`… && rm -rf ~`, a recipient appended last) can sit
+ * at either end, and a head-only preview would hide it behind a control
+ * the user may never press.
+ */
+function previewOf(arg: ToolConfirmArg): string {
+  if (!needsExpand(arg)) return arg.value;
+  const v = arg.value;
+  const half = PREVIEW_LINES / 2;
+  const lines = v.split('\n');
+  let head = lines.length > PREVIEW_LINES ? lines.slice(0, half).join('\n') : v;
+  let tail = lines.length > PREVIEW_LINES ? lines.slice(-half).join('\n') : v;
+  if (head.length > PREVIEW_CHARS / 2) head = head.slice(0, PREVIEW_CHARS / 2);
+  if (tail.length > PREVIEW_CHARS / 2) tail = tail.slice(-PREVIEW_CHARS / 2);
+  return `${head} … ${tail}`;
+}
+
+/** Expanded values, keyed by `${call_id}:${name}`. */
+const expanded = ref<Record<string, boolean>>({});
+
+function argKey(row: ToolConfirmPending, arg: ToolConfirmArg): string {
+  return `${row.call_id}:${arg.name}`;
+}
+
+function isExpanded(row: ToolConfirmPending, arg: ToolConfirmArg): boolean {
+  return expanded.value[argKey(row, arg)] === true;
+}
+
+function toggleExpanded(row: ToolConfirmPending, arg: ToolConfirmArg) {
+  const k = argKey(row, arg);
+  expanded.value = { ...expanded.value, [k]: !expanded.value[k] };
 }
 
 // ── session attribution ────────────────────────────────────────────────
@@ -389,25 +443,28 @@ async function alwaysAllow(row: ToolConfirmPending) {
 
 async function approveAll() {
   disarmAll();
-  const batchID = activeBatchID.value;
-  if (!batchID) return;
-  const ids = activeRows.value.map((r) => r.call_id);
-  // A batch-level "remember" applies only where the user ticked the row.
-  // Rather than guess, approve-all carries remember=false and the ticked
-  // rows are approved individually first.
-  const ticked = activeRows.value.filter((r) => rememberFor(r.call_id));
+  const visible = [...activeRows.value];
+  if (visible.length === 0) return;
+  const ids = visible.map((r) => r.call_id);
+  // Exactly the rows on screen, once each, by call id. approveBatch would
+  // also approve any row parked under this batch id that has not reached
+  // the dialog yet — a call the user never saw. Per-row "allow for this
+  // session" ticks are honoured; nothing else is remembered.
   await run(
     async () => {
-      for (const row of ticked) {
-        await client.confirm.resolve(
-          row.session_id,
-          row.call_id,
-          true,
-          'approved by user',
-          true,
-        );
+      for (const row of visible) {
+        try {
+          await client.confirm.resolve(
+            row.session_id,
+            row.call_id,
+            true,
+            'approved by user (approve all)',
+            rememberFor(row.call_id),
+          );
+        } catch (err) {
+          if (!isAlreadyResolved(err)) throw err;
+        }
       }
-      await client.confirm.approveBatch(batchID, false);
     },
     () => dropRows(ids),
   );
@@ -482,7 +539,7 @@ defineExpose({
   <button
     v-if="hasParked && minimized"
     type="button"
-    class="fixed bottom-4 right-4 z-50 rounded-md border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-[11px] uppercase tracking-[0.18em] text-signal-warn shadow-xl hover:bg-surface-2"
+    class="fixed bottom-4 right-4 z-50 rounded-md border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-caption uppercase tracking-eyebrow text-signal-warn shadow-xl hover:bg-surface-2"
     data-testid="confirm-tool-waiting-pill"
     @click="reopen"
   >
@@ -504,7 +561,7 @@ defineExpose({
     <div
       class="relative flex w-full max-w-2xl flex-col rounded-md border border-accent-hairline bg-surface-1 p-5 shadow-xl"
     >
-      <div class="font-ui text-[11px] uppercase tracking-[0.18em] text-ink-subtle">
+      <div class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
         Tool confirmation required
       </div>
       <h2
@@ -513,7 +570,7 @@ defineExpose({
       >
         {{ activeRows.length === 1 ? 'The model wants to run 1 tool' : `The model wants to run ${activeRows.length} tools` }}
       </h2>
-      <p class="mt-1 font-ui text-[12px] text-ink-muted">
+      <p class="mt-1 font-ui text-small text-ink-muted">
         Nothing runs until you decide. Leaving this open keeps the turn paused.
       </p>
 
@@ -535,7 +592,7 @@ defineExpose({
                    reads as the chat in front of you unless it says
                    otherwise, and you approve it on that misreading. -->
               <div
-                class="mb-1 flex items-center gap-1.5 font-ui text-[10px] uppercase tracking-[0.18em]"
+                class="mb-1 flex items-center gap-1.5 font-ui text-eyebrow uppercase tracking-eyebrow"
                 :class="isForeign(row.session_id) ? 'text-signal-warn' : 'text-ink-subtle'"
                 :data-testid="`confirm-tool-session-${row.call_id}`"
               >
@@ -545,12 +602,53 @@ defineExpose({
                   :data-testid="`confirm-tool-foreign-${row.call_id}`"
                 >· other session</span>
               </div>
-              <div class="truncate font-mono text-[12px] text-accent">
+              <div class="truncate font-mono text-small text-accent">
                 {{ row.server }}.{{ row.tool }}
               </div>
-              <!-- Structural summary only — never argument values. -->
+              <!-- The values being approved, redacted server-side. -->
+              <dl
+                v-if="row.args && row.args.length"
+                class="mt-1.5 flex flex-col gap-1.5"
+                :data-testid="`confirm-tool-args-${row.call_id}`"
+              >
+                <div
+                  v-for="arg in row.args"
+                  :key="arg.name"
+                  class="min-w-0"
+                  :data-testid="`confirm-tool-arg-${row.call_id}-${arg.name}`"
+                >
+                  <dt class="font-mono text-caption text-ink-subtle">
+                    {{ arg.name }}
+                    <span
+                      v-if="arg.redacted"
+                      class="ml-1 font-ui text-eyebrow uppercase tracking-eyebrow text-signal-warn"
+                    >secrets hidden</span>
+                  </dt>
+                  <dd
+                    class="mt-0.5 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-surface-1 px-2 py-1 font-mono text-caption text-ink"
+                    :data-testid="`confirm-tool-arg-value-${row.call_id}-${arg.name}`"
+                  >{{ isExpanded(row, arg) ? arg.value : previewOf(arg) }}</dd>
+                  <div class="mt-0.5 flex flex-wrap items-center gap-2">
+                    <button
+                      v-if="needsExpand(arg)"
+                      type="button"
+                      class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent hover:underline"
+                      :aria-expanded="isExpanded(row, arg)"
+                      :data-testid="`confirm-tool-arg-expand-${row.call_id}-${arg.name}`"
+                      @click="toggleExpanded(row, arg)"
+                    >
+                      {{ isExpanded(row, arg) ? 'Show less' : `Show full value (${arg.value.length.toLocaleString()} characters)` }}
+                    </button>
+                    <span
+                      v-if="arg.truncated"
+                      class="font-ui text-eyebrow text-signal-warn"
+                    >Longer than 64 KB: the start and the end are shown, the middle is left out.</span>
+                  </div>
+                </div>
+              </dl>
               <div
-                class="mt-1 truncate font-ui text-[11px] text-ink-muted"
+                v-else
+                class="mt-1 truncate font-ui text-caption text-ink-muted"
                 :data-testid="`confirm-tool-args-${row.call_id}`"
                 :title="row.args_summary"
               >
@@ -558,7 +656,7 @@ defineExpose({
               </div>
               <div
                 v-if="row.reason"
-                class="mt-1 font-ui text-[11px] text-ink-subtle"
+                class="mt-1 font-ui text-caption text-ink-subtle"
               >
                 {{ row.reason }}
               </div>
@@ -572,7 +670,7 @@ defineExpose({
                 :data-testid="`confirm-tool-risk-${row.call_id}`"
               >
                 <span
-                  class="rounded-sm border px-1.5 py-0.5 font-ui text-[10px] uppercase tracking-[0.12em]"
+                  class="rounded-sm border px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow"
                   :class="riskTierClass(row.risk_tier)"
                   :data-testid="`confirm-tool-risk-tier-${row.call_id}`"
                 >
@@ -580,13 +678,13 @@ defineExpose({
                 </span>
                 <span
                   v-if="row.risk_threshold !== undefined"
-                  class="font-ui text-[10px] text-ink-subtle"
+                  class="font-ui text-eyebrow text-ink-subtle"
                 >
                   threshold {{ row.risk_threshold }}
                 </span>
                 <span
                   v-if="row.risk_rationale"
-                  class="w-full font-ui text-[11px] text-ink-subtle"
+                  class="w-full font-ui text-caption text-ink-subtle"
                   :data-testid="`confirm-tool-risk-rationale-${row.call_id}`"
                 >
                   {{ row.risk_rationale }}
@@ -598,7 +696,7 @@ defineExpose({
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-[11px] uppercase tracking-[0.18em] text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+              class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="submitting"
               :data-testid="`confirm-tool-approve-${row.call_id}`"
               @click="approve(row)"
@@ -607,7 +705,7 @@ defineExpose({
             </button>
             <button
               type="button"
-              class="rounded-md border border-border-muted px-3 py-1.5 font-ui text-[11px] uppercase tracking-[0.18em] text-ink-muted hover:bg-surface-1 disabled:cursor-not-allowed disabled:opacity-50"
+              class="rounded-md border border-border-muted px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-ink-muted hover:bg-surface-1 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="submitting"
               :data-testid="`confirm-tool-deny-${row.call_id}`"
               @click="deny(row)"
@@ -615,7 +713,7 @@ defineExpose({
               Deny
             </button>
             <label
-              class="flex cursor-pointer items-center gap-1.5 font-ui text-[11px] text-ink-muted"
+              class="flex cursor-pointer items-center gap-1.5 font-ui text-caption text-ink-muted"
               :for="`confirm-tool-remember-${row.call_id}`"
               :data-testid="`confirm-tool-remember-label-${row.call_id}`"
             >
@@ -636,7 +734,7 @@ defineExpose({
           <div class="mt-3 border-t border-border-muted pt-2">
             <button
               type="button"
-              class="rounded-md border px-3 py-1.5 font-ui text-[10px] uppercase tracking-[0.18em] disabled:cursor-not-allowed disabled:opacity-50"
+              class="rounded-md border px-3 py-1.5 font-ui text-eyebrow uppercase tracking-eyebrow disabled:cursor-not-allowed disabled:opacity-50"
               :class="isArmed(row.call_id)
                 ? 'border-signal-warn bg-signal-warn/10 text-signal-warn'
                 : 'border-border-muted text-ink-subtle hover:bg-surface-1'"
@@ -650,7 +748,7 @@ defineExpose({
             </button>
             <span
               v-if="isArmed(row.call_id)"
-              class="ml-2 font-ui text-[10px] text-ink-subtle"
+              class="ml-2 font-ui text-eyebrow text-ink-subtle"
             >
               Writes a permission rule. Revoke in Settings → Permissions.
             </span>
@@ -660,7 +758,7 @@ defineExpose({
 
       <div
         v-if="lastError"
-        class="mt-3 rounded-sm border border-signal-warn bg-surface-2 px-3 py-2 font-ui text-[12px] text-signal-warn"
+        class="mt-3 rounded-sm border border-signal-warn bg-surface-2 px-3 py-2 font-ui text-small text-signal-warn"
         role="alert"
         data-testid="confirm-tool-error"
       >
@@ -672,7 +770,7 @@ defineExpose({
         <button
           v-if="activeRows.length > 1"
           type="button"
-          class="rounded-md border border-accent bg-accent/10 px-4 py-2 font-ui text-[11px] uppercase tracking-[0.18em] text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded-md border border-accent bg-accent/10 px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="submitting"
           data-testid="confirm-tool-approve-all"
           @click="approveAll"
@@ -681,7 +779,7 @@ defineExpose({
         </button>
         <button
           type="button"
-          class="rounded-md border border-border-muted px-4 py-2 font-ui text-[11px] uppercase tracking-[0.18em] text-ink-muted hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded-md border border-border-muted px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-ink-muted hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="submitting"
           data-testid="confirm-tool-dismiss"
           @click="dismiss"
@@ -690,7 +788,7 @@ defineExpose({
         </button>
         <button
           type="button"
-          class="rounded-md px-4 py-2 font-ui text-[11px] uppercase tracking-[0.18em] text-ink-subtle hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded-md px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="submitting"
           data-testid="confirm-tool-decide-later"
           @click="decideLater"
@@ -699,9 +797,19 @@ defineExpose({
         </button>
       </div>
 
+      <p
+        v-if="activeRows.length > 1"
+        class="mt-2 font-ui text-caption text-ink-subtle"
+        data-testid="confirm-tool-approve-all-scope"
+      >
+        Approve all runs these {{ activeRows.length }} calls once, with the values shown,
+        and saves no rule. Where you ticked "Allow for this session", that tool
+        also runs without asking for the rest of this session, until the harness restarts.
+      </p>
+
       <div
         v-if="queuedBehind > 0"
-        class="mt-3 font-ui text-[10px] uppercase tracking-[0.18em] text-ink-subtle"
+        class="mt-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
         data-testid="confirm-tool-queue-badge"
       >
         +{{ queuedBehind }} more waiting in another batch

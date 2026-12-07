@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"sync"
@@ -39,6 +40,9 @@ type auditEmitter interface {
 // It is attached to API after construction via SetFleetClient.
 type fleetState struct {
 	mu              sync.RWMutex
+	// modelSlots is the harness model-slot state (SetModelSlots); the
+	// org_config.harness_models section is applied into it.
+	modelSlots *ModelSlots
 	client          *fleet.Client
 	dataDir         string
 	poller          *fleet.CapabilityPoller
@@ -46,6 +50,14 @@ type fleetState struct {
 	lockdownWatcher *fleet.Watcher
 	lockdownBroker  fleet.BrokerSink
 
+	// mcpEnforcer stops already-running MCP servers a narrowed fleet
+	// allow-list no longer permits (SetMCPAllowlistEnforcer). nil = not
+	// wired (tests / no tools view): the allow-list still gates install and
+	// boot load, only live enforcement is skipped.
+	mcpEnforcer func(context.Context) []MCPAllowlistStop
+	// mcpBlocked is the sorted ids of enabled recipes the last apply found
+	// blocked by the allow-list (status surfaces).
+	mcpBlocked []string
 	// cedarEngine is the Cedar policy engine wired at SetCedarEngine time.
 	// Used by the composite ConfigApplier to apply team policy bundles.
 	cedarEngine *cedarpolicy.Engine
@@ -200,10 +212,23 @@ type fleetState struct {
 	signIn     *signInCall
 	signInFlow func(context.Context, fleet.EnvProfile) (fleet.TokenSet, error)
 
+	// keysStepUp is the in-flight device-key step-up (nil when none);
+	// stepUpFlow is the max_age=0 re-authentication, fleet.StepUpFlow
+	// unless a test injects a fake (ER-40, fleet_keys_stepup.go).
+	keysStepUp *keysStepUpCall
+	stepUpFlow func(context.Context, fleet.EnvProfile) (string, error)
+
 	// sessionResetHooks run when one fleet session ends and another may
 	// begin (sign-in success, sign-out): per-session state held outside this
 	// package — the context-sync append breaker — forgets the old session.
 	sessionResetHooks []func()
+
+	// enrolledHooks run after EVERY successful enroll — sign-in, the boot
+	// enroll and the session supervisor's periodic re-enroll alike
+	// (OnFleetEnrolled). sessionResetHooks deliberately do not fire on a
+	// plain re-enroll (they purge per-session state); a consumer that only
+	// needs to re-read "am I enrolled now" registers here instead.
+	enrolledHooks []func()
 
 	// orgUnpausedHooks run when the org pause lifts (OnOrgUnpaused): the
 	// circuits / latches org_paused set outside this package — the append
@@ -246,6 +271,9 @@ func (a *API) SetFleetClient(c *fleet.Client, dataDir string) {
 		// before a broker is wired.
 		c.SetSessionBroker(sessionExpiredTap{api: a, inner: a.fleet.lockdownBroker})
 		c.SetAuthOKHook(a.onFleetAuthOK)
+		// The enroll body's device name (Fleet ER-43) is read from the
+		// member's setting on every enroll.
+		c.SetDeviceNameSource(a.fleetDeviceName)
 		if a.fleet.orgPauseHooked != c {
 			a.fleet.orgPauseHooked = c
 			// A refusal observed on any request goroutine — which may hold
@@ -384,6 +412,26 @@ func (a *API) SetLockdownBroker(sink fleet.BrokerSink) {
 	}
 }
 
+// MCPAllowlistStop is one enabled MCP recipe the fleet allow-list blocks:
+// Stopped when a running server was shut down, Err when that failed.
+type MCPAllowlistStop struct {
+	RecipeID string
+	Stopped  bool
+	Err      error
+}
+
+// SetMCPAllowlistEnforcer wires live enforcement of the fleet MCP
+// allow-list onto running servers (fleet-policy push-down). Called from
+// rpc.New once the tools view exists, before MarkConfigConsumersWired.
+func (a *API) SetMCPAllowlistEnforcer(fn func(context.Context) []MCPAllowlistStop) {
+	if a.fleet == nil {
+		a.fleet = newFleetState()
+	}
+	a.fleet.mu.Lock()
+	a.fleet.mcpEnforcer = fn
+	a.fleet.mu.Unlock()
+}
+
 // SetCedarEngine wires the Cedar policy engine into the fleet state so that
 // the config poller can apply fleet-distributed policy bundles.
 //
@@ -436,7 +484,7 @@ func (a *API) SetFleetOTLPPipeline(
 	// value reaches the span lane the moment the pipeline is wired.
 	if p != nil && a.store != nil {
 		if s, err := a.store.LoadAll(); err == nil {
-			p.SetModelCallSharing(s.ShareModelCallTelemetryWithFleet)
+			p.SetModelCallSharing(s.modelCallSharingEffective())
 		}
 	}
 	a.fleet.telemetryRes = startupRes
@@ -1010,10 +1058,16 @@ func (a *API) FleetSignInCancel(_ context.Context) error {
 	}
 	a.fleet.mu.RLock()
 	call := a.fleet.signIn
+	stepUp := a.fleet.keysStepUp
 	a.fleet.mu.RUnlock()
 	if call != nil {
 		logging.L().Info("fleet.rpc.sign_in.cancel_requested")
 		call.cancel()
+	}
+	// The device-key step-up is the same "Waiting for browser… Cancel".
+	if stepUp != nil {
+		logging.L().Info("fleet.rpc.keys_step_up.cancel_requested")
+		stepUp.cancel()
 	}
 	return nil
 }
@@ -1073,7 +1127,13 @@ func (a *API) runSignIn(ctx context.Context) (FleetIdentity, error) {
 	if err := fleet.ClearNodeRemoved(dataDirForMarker); err != nil {
 		logging.L().Warn("fleet.rpc.sign_in.clear_node_removed_failed", "err", err.Error())
 	}
+	// A sign-in the user really just completed (fresh auth_time) is the
+	// recent interactive sign-in Fleet needs to replace a device key (ER-40),
+	// so the enroll below needs no second prompt. Held in memory only, and
+	// dropped once this enroll has run.
+	c.OfferSignInIDToken(ts.IDToken)
 	id, err := a.fleetEnroll(ctx)
+	c.ClearStepUpToken()
 	if err != nil {
 		logging.L().Error("fleet.rpc.sign_in.enroll_failed", "err", err.Error())
 		return id, err
@@ -1217,6 +1277,9 @@ func (a *API) FleetSignOut(ctx context.Context) error {
 	// in-flight requests have a chance to complete.
 	a.StopFleetBackground()
 	a.clearToolExposurePins("sign_out")
+	// Fleet-delivered provider keys go while the token still says whose
+	// they are (provider-credentials-client-01PCCLI01 WP04).
+	purgeFleetCredentialsForSignOut("sign_out")
 
 	// Aggregate keyring errors: a missing token is not an error on sign-out.
 	var signOutErr error
@@ -1234,6 +1297,13 @@ func (a *API) FleetSignOut(ctx context.Context) error {
 		if err := os.Remove(fleet.IdentityFilePath(dataDir)); err != nil && !os.IsNotExist(err) {
 			logging.L().Warn("fleet.rpc.sign_out.remove_identity_failed", "err", err.Error())
 			signOutErr = errors.Join(signOutErr, fmt.Errorf("remove identity file: %w", err))
+		}
+		// Per-account local records (share ledger, own-node location
+		// index, step-up refusal): the next account never inherits them.
+		for _, p := range fleet.AccountScopedFiles(dataDir) {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				logging.L().Warn("fleet.rpc.sign_out.remove_account_file_failed", "file", filepath.Base(p), "err", err.Error())
+			}
 		}
 	}
 	if signOutErr != nil {
@@ -1290,6 +1360,7 @@ func (a *API) handleNodeRemoved() {
 	}
 	a.StopFleetBackground()
 	a.clearToolExposurePins("node_removed")
+	purgeFleetCredentialsForSignOut("node_removed")
 	if err := fleet.ClearTokens(); err != nil {
 		logging.L().Warn("fleet.node_removed.clear_tokens_partial", "err", err.Error())
 	}
@@ -1445,10 +1516,23 @@ func (a *API) fleetEnroll(ctx context.Context) (FleetIdentity, error) {
 			a.handleNodeRemoved()
 			return FleetIdentity{}, err
 		}
+		if errors.Is(err, fleet.ErrEnrollTokenChanged) {
+			// A sign-in replaced the tokens while this ran. Its own enroll
+			// reports the session; this answer says nothing about it.
+			logging.L().Info("fleet.rpc.enroll.superseded")
+			return FleetIdentity{}, err
+		}
 		a.recordEnrollOutcome(nil, err)
 		a.publishFleetSession("enroll_failed")
 		logging.L().Error("fleet.rpc.enroll.failed", "err", err.Error())
 		return FleetIdentity{}, err
+	}
+	// Enroll may have re-minted a node id Fleet refused as invalid
+	// (fleet.ErrNodeIDInvalid path): what Fleet now knows this device as is
+	// the persisted id, not the one read before the call.
+	if cur := fleet.ReadNodeID(dataDir); cur != "" && cur != nodeID {
+		logging.L().Info("fleet.rpc.enroll.node_id_reminted")
+		nodeID = cur
 	}
 	a.recordEnrollOutcome(&id, nil)
 	logging.L().Info("fleet.rpc.enroll.success",
@@ -1496,6 +1580,7 @@ func (a *API) fleetEnroll(ctx context.Context) (FleetIdentity, error) {
 	a.ReconcileTelemetry(ctx)
 
 	a.publishFleetSession("enroll_ok")
+	a.runEnrolledHooks()
 	return fleetIdentityToView(id), nil
 }
 
@@ -1770,11 +1855,16 @@ func (a *API) fleetConfigPoller() *fleet.ConfigPoller {
 // Returns a zero-value view when fleet is disabled or the poller is not yet wired.
 func (a *API) FleetConfigPullStatus(_ context.Context) (FleetConfigPullStatusView, error) {
 	enabled := fleet.ConfigDistributionEnabled()
+	rules, mcpActive := a.activeFleetRules()
 	p := a.fleetConfigPoller()
 	if p == nil {
 		return FleetConfigPullStatusView{
 			Source:                    "default-deny",
 			ConfigDistributionEnabled: enabled,
+			FleetRulesActive:          len(rules) > 0 || mcpActive,
+			FleetCedarRules:           rules,
+			MCPAllowlistActive:        mcpActive,
+			MCPRecipesBlocked:         a.blockedMCPRecipes(),
 		}, nil
 	}
 	st := p.Status()
@@ -1788,11 +1878,44 @@ func (a *API) FleetConfigPullStatus(_ context.Context) (FleetConfigPullStatusVie
 		UpdateRequired:            st.UpdateRequired,
 		UnknownSettingsCount:      st.UnknownFieldCount,
 		UnknownSettings:           st.UnknownFields,
+		FleetRulesActive:          len(rules) > 0 || mcpActive,
+		FleetCedarRules:           rules,
+		MCPAllowlistActive:        mcpActive,
+		MCPRecipesBlocked:         a.blockedMCPRecipes(),
 	}
 	for _, u := range st.UnenforceableFields {
 		view.UnenforceableSettings = append(view.UnenforceableSettings, FleetUnenforceableSettingView{Name: u.Name, MinVersion: u.MinVersion})
 	}
 	return view, nil
+}
+
+// activeFleetRules reports the fleet Cedar rules in force (team_rule_ids,
+// never rule text) and whether a fleet MCP allow-list restriction is active.
+func (a *API) activeFleetRules() ([]string, bool) {
+	var engine *cedarpolicy.Engine
+	if a.fleet != nil {
+		a.fleet.mu.RLock()
+		engine = a.fleet.cedarEngine
+		a.fleet.mu.RUnlock()
+	}
+	rules := fleet.ActiveFleetCedarRules(engine)
+	if rules == nil {
+		rules = []string{}
+	}
+	mcpActive, _ := recipes.FleetAllowlistActive()
+	return rules, mcpActive
+}
+
+// blockedMCPRecipes is the last apply's list of enabled recipes the
+// allow-list blocks (and whose servers were stopped).
+func (a *API) blockedMCPRecipes() []string {
+	out := []string{}
+	if a.fleet == nil {
+		return out
+	}
+	a.fleet.mu.RLock()
+	defer a.fleet.mu.RUnlock()
+	return append(out, a.fleet.mcpBlocked...)
 }
 
 // FleetHealth returns a compact fleet-health summary for the global health
@@ -1807,18 +1930,37 @@ func (a *API) FleetConfigPullStatus(_ context.Context) (FleetConfigPullStatusVie
 func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 	enabled := fleet.ConfigDistributionEnabled()
 
+	// Session state — delegate to FleetSignedIn/Client.SignedIn so Health uses
+	// the same expiry semantics (tokenExpiryGrace + consistent no-ExpiresAt
+	// handling) as the account UI, rather than a divergent inline check.
+	// Read first: ConfigDenyReason is judged against the session as it is
+	// now, not as the poller last saw it. With fleet disabled by env
+	// (HARNESS_FLEET_DISABLED) there is no session to miss: FleetSignedIn
+	// is false by definition, so "signed out" would not be the reason.
+	signedIn, _ := a.FleetSignedIn(ctx)
+	noSession := !signedIn && !fleet.Disabled()
+
 	// Config source + last error.
-	var configSource, configLastError string
+	var configSource, configLastError, lastAppliedAt, denyReason string
+	var lastAppliedID int64
 	if !enabled {
 		configSource = "no-key"
 	} else {
 		p := a.fleetConfigPoller()
 		if p == nil {
 			configSource = "default-deny-degraded"
+			// Sign-out stops the poller (StopFleetBackground): "not signed
+			// in" is the cause there, not a poller fault.
+			denyReason = DenyReasonPollerNotRunning
+			if noSession {
+				denyReason = DenyReasonSignedOut
+			}
 		} else {
 			st := p.Status()
+			denyReason = configDenyReason(st, !noSession)
 			configSource = st.Source
 			configLastError = st.LastError
+			lastAppliedID, lastAppliedAt = st.LastAppliedID, st.LastAppliedAt
 			switch {
 			case st.SigningKeyUnknown:
 				// Parallel to "no-key" (ErrSigningKeyNotConfigured): the
@@ -1828,23 +1970,84 @@ func (a *API) FleetHealth(ctx context.Context) (FleetHealthView, error) {
 				// until the harness is updated. ConfigLastError carries
 				// "bundle signed with an unknown key: key_id …".
 				configSource = "unknown-key"
+				denyReason = "" // ConfigDenyReason is for default-deny only
 			case configSource == "default-deny" && configLastError == "":
 				configSource = "default-deny-degraded"
 			}
 		}
 	}
 
-	// Session state — delegate to FleetSignedIn/Client.SignedIn so Health uses
-	// the same expiry semantics (tokenExpiryGrace + consistent no-ExpiresAt
-	// handling) as the account UI, rather than a divergent inline check.
-	signedIn, _ := a.FleetSignedIn(ctx)
-
+	rules, mcpActive := a.activeFleetRules()
 	return FleetHealthView{
 		ConfigDistributionEnabled: enabled,
 		ConfigSource:              configSource,
 		ConfigLastError:           configLastError,
+		ConfigDenyReason:          denyReason,
 		SignedIn:                  signedIn,
+		LastAppliedID:             lastAppliedID,
+		LastAppliedAt:             lastAppliedAt,
+		FleetRulesActive:          len(rules) > 0 || mcpActive,
+		FleetCedarRules:           rules,
+		MCPAllowlistActive:        mcpActive,
+		MCPRecipesBlocked:         a.blockedMCPRecipes(),
 	}, nil
+}
+
+// FleetHealthView.ConfigDenyReason values: why no fleet config bundle is in
+// force while ConfigSource is "default-deny" / "default-deny-degraded".
+const (
+	// DenyReasonPollerNotRunning: no config poller exists in this process.
+	DenyReasonPollerNotRunning = "poller-not-running"
+	// DenyReasonSignedOut: there is no fleet session on this device now
+	// (FleetSignedIn), so nothing is fetched.
+	DenyReasonSignedOut = "signed-out"
+	// DenyReasonFetchFailed: the last fetch received no bundle (the fleet
+	// server could not be reached, or answered with an error status).
+	DenyReasonFetchFailed = "fetch-failed"
+	// DenyReasonBundleRejected: a served or cached bundle was refused
+	// (signature, size or parse); nothing from it was applied.
+	DenyReasonBundleRejected = "bundle-rejected"
+	// DenyReasonChecking: no poll round has finished since the poller
+	// started, or a session arrived after the last poll found none and the
+	// poll it woke has not finished.
+	DenyReasonChecking = "checking"
+	// DenyReasonNoneApplied: polls ran without an error and no bundle has
+	// been applied.
+	DenyReasonNoneApplied = "none-applied"
+)
+
+// configDenyReason classifies why st has no bundle in force. It returns ""
+// unless st.Source is "default-deny", and reads only what the poller
+// recorded (ConfigPollStatus.LastErrorKind / AwaitingSignIn / Polled) plus
+// whether a fleet session exists now (signedIn, FleetSignedIn); it never
+// changes what is enforced.
+//
+// signedIn is checked before the poller's own record because the poller is
+// not woken by a sign-out and is woken by a sign-in only for its next round:
+//   - signed out now: "signed-out", even when the last poll recorded a fetch
+//     error (no poll will run until a session exists, and a backoff can
+//     leave that error in place for up to an hour);
+//   - signed in now but the last poll found no session (a desktop sign-in,
+//     or the served-mode host broker delivering its token after boot): the
+//     token wake has the poller fetching, so "checking", not "signed-out".
+func configDenyReason(st fleet.ConfigPollStatus, signedIn bool) string {
+	if st.Source != "default-deny" {
+		return ""
+	}
+	switch {
+	case !signedIn:
+		return DenyReasonSignedOut
+	case st.AwaitingSignIn:
+		return DenyReasonChecking
+	case st.LastErrorKind == fleet.ErrorKindFetch:
+		return DenyReasonFetchFailed
+	case st.LastErrorKind == fleet.ErrorKindRejected:
+		return DenyReasonBundleRejected
+	case !st.Polled:
+		return DenyReasonChecking
+	default:
+		return DenyReasonNoneApplied
+	}
 }
 
 // ── compositeConfigApplier ───────────────────────────────────────────────────
@@ -1895,22 +2098,52 @@ func (a *compositeConfigApplier) ApplyBundleItems(ctx context.Context, b *fleet.
 	// config_pull.go's "len(applyErrs) == 0" success check goes false,
 	// lastAppliedID does not advance, and the bundle is re-attempted on
 	// the next poll instead of being reported as enforced.
-	if len(b.CedarDelta) > 0 {
+	//
+	// fleet-policy push-down (2026-10-31, contract #1): cedar_delta is the
+	// org's FULL rule snapshot and is applied on EVERY bundle — an absent /
+	// null section clears every fleet-installed rule (ApplyCedarDelta →
+	// Engine.ReplaceHarnessSnippets). A bundle with no cedar_delta and no
+	// engine wired has nothing to clear and is not an error.
+	{
 		a.state.mu.RLock()
 		engine := a.state.cedarEngine
 		a.state.mu.RUnlock()
-		if engine != nil {
+		switch {
+		case engine != nil:
 			if err := fleet.ApplyCedarDelta(ctx, engine, b.CedarDelta); err != nil {
 				errs = append(errs, err)
 			}
-		} else {
+		case len(b.CedarDelta) > 0:
 			errs = append(errs, fmt.Errorf("fleet/config: cedar_delta present but no Cedar engine wired (SetCedarEngine never called)"))
 		}
 	}
 
-	// MCP allow-list.
-	if b.MCPAllowlist != nil {
-		recipes.ApplyFleetAllowlist(b.MCPAllowlist)
+	// MCP allow-list — replace semantics on every bundle: null/absent
+	// removes the fleet restriction, [] blocks all, a list replaces. In
+	// served mode it intersects the sealed profile whitelist (it can narrow,
+	// never widen — core/mcp/recipes/allowlist.go).
+	recipes.ApplyFleetAllowlist(b.MCPAllowlist)
+	// Live enforcement: stop running servers the (possibly narrowed)
+	// allow-list no longer permits. A failed stop is an apply error so the
+	// bundle is retried and the ACK says which recipe (errors[]; Fleet's
+	// items[] accepts only catalog UUIDs, so recipes cannot ride there).
+	{
+		a.state.mu.RLock()
+		enforce := a.state.mcpEnforcer
+		a.state.mu.RUnlock()
+		if enforce != nil {
+			blocked := []string{}
+			for _, r := range enforce(ctx) {
+				blocked = append(blocked, r.RecipeID)
+				if r.Err != nil {
+					logging.L().Warn("fleet.config.mcp_allowlist.stop_failed", "recipe_id", r.RecipeID)
+					errs = append(errs, fmt.Errorf("fleet/config: mcp_allowlist: stop blocked recipe %q failed", r.RecipeID))
+				}
+			}
+			a.state.mu.Lock()
+			a.state.mcpBlocked = blocked
+			a.state.mu.Unlock()
+		}
 	}
 
 	// Model prefs.
@@ -2056,6 +2289,22 @@ func (a *compositeConfigApplier) ApplyBundleItems(ctx context.Context, b *fleet.
 	//     compat gap, so it gets the same error-not-skip treatment as
 	//     cedar_delta/mandated_items — an ACK must not read
 	//     "applied:true" for a section this device cannot actually apply.
+	// org_config.harness_models (fleet-workbench-next-plan-2026-11-10
+	// B11): a harness-local section, not a SyncKind — it has no user scope
+	// and nothing to collect. An absent section clears the org layer so
+	// slots fall back to settings / host / derived, the same "absent means
+	// the organisation sets nothing" rule tool_exposure follows.
+	{
+		a.state.mu.RLock()
+		ms := a.state.modelSlots
+		a.state.mu.RUnlock()
+		if raw, ok := b.OrgConfig[OrgConfigHarnessModels]; ok {
+			errs = append(errs, ms.applyOrgHarnessModels(raw)...)
+		} else {
+			ms.clearOrgHarnessModels()
+		}
+	}
+
 	if len(b.OrgConfig) > 0 {
 		a.state.mu.RLock()
 		registry := a.state.syncKindRegistry
@@ -2074,6 +2323,9 @@ func (a *compositeConfigApplier) ApplyBundleItems(ctx context.Context, b *fleet.
 			}
 			sort.Strings(ids)
 			for _, id := range ids {
+				if id == OrgConfigHarnessModels {
+					continue // applied above
+				}
 				payload := b.OrgConfig[id]
 				kind, ok := registry.Kind(id)
 				if !ok {
@@ -2268,6 +2520,41 @@ func (a *API) FleetSetTelemetryOptIn(ctx context.Context, class string, optedIn 
 	// Re-pull so the cache reflects the server-applied source/opted_at.
 	a.refreshTelemetryOptIns(ctx)
 	return nil
+}
+
+// FleetTeams reads the caller's teams from GET /api/v1/me and lays them
+// out as a tree (kenaz-fleet spec 018 H-1). It is read live on each call:
+// the list is small and a team can be added, renamed or moved at any time.
+// Returns fleet.ErrFleetDisabled when fleet is not wired.
+func (a *API) FleetTeams(ctx context.Context) ([]FleetTeamView, error) {
+	c := a.fleetClient()
+	if c == nil || fleet.Disabled() {
+		return nil, fleet.ErrFleetDisabled
+	}
+	teams, err := c.GetMeTeams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return fleetTeamsToView(fleet.OrderTeamTree(teams)), nil
+}
+
+func fleetTeamsToView(entries []fleet.TeamTreeEntry) []FleetTeamView {
+	out := make([]FleetTeamView, 0, len(entries))
+	for _, e := range entries {
+		// Only the drawn root is the default team; a non-root entry that
+		// also claimed is_default is shown as an ordinary team.
+		out = append(out, FleetTeamView{
+			ID:           e.ID,
+			Name:         e.Name,
+			IsDefault:    e.IsDefault && e.TreeDepth == 0 && e.TreeParentID == "",
+			Role:         e.Role,
+			ParentTeamID: e.TreeParentID,
+			TreeDepth:    e.TreeDepth,
+			Slug:         e.Slug,
+			Membership:   e.Membership,
+		})
+	}
+	return out
 }
 
 func telemetryOptInsToView(items []fleet.TelemetryOptInItem) []TelemetryOptInView {

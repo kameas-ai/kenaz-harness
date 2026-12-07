@@ -8,6 +8,7 @@ package fleet
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math/rand"
@@ -47,6 +48,43 @@ type memDevice struct {
 	caps   *Capabilities
 }
 
+// testJWT is an access token asserting subject.
+func testJWT(subject string) string {
+	enc := base64.RawURLEncoding.EncodeToString
+	return enc([]byte(`{"alg":"none"}`)) + "." + enc([]byte(`{"sub":"`+subject+`","iss":"https://issuer.test"}`)) + ".sig"
+}
+
+func saveTestTokens(t *testing.T, subject string) {
+	t.Helper()
+	if err := SaveTokens(TokenSet{AccessToken: testJWT(subject), RefreshToken: "rt-mem", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatalf("SaveTokens: %v", err)
+	}
+}
+
+// signIn is what a real sign-in leaves behind: this account's tokens, and an
+// identity enrolled with them. A zero Identity removes the identity file and
+// leaves the tokens, which is the window before enroll answers.
+func (d *memDevice) signIn(id Identity) {
+	d.t.Helper()
+	if id.UserID == "" {
+		if err := os.Remove(IdentityFilePath(d.dir)); err != nil && !os.IsNotExist(err) {
+			d.t.Fatal(err)
+		}
+		return
+	}
+	saveTestTokens(d.t, id.UserID)
+	d.enrolled(id)
+}
+
+// enrolled writes the identity file as enrolled with the current token.
+func (d *memDevice) enrolled(id Identity) {
+	d.t.Helper()
+	id.TokenKey = TokenIdentityKey()
+	if err := SaveIdentity(d.dir, id); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
 type memWorld struct {
 	t     *testing.T
 	wall  *testWall
@@ -60,9 +98,7 @@ func newMemWorld(t *testing.T) *memWorld {
 	f := newFakeMemoryFleet(wall.now)
 	srv := httptest.NewServer(f)
 	t.Cleanup(srv.Close)
-	if err := SaveTokens(TokenSet{AccessToken: "at-mem", RefreshToken: "rt-mem", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
-		t.Fatalf("SaveTokens: %v", err)
-	}
+	saveTestTokens(t, "user-test")
 	return &memWorld{t: t, wall: wall, fleet: f, srv: srv}
 }
 
@@ -101,6 +137,8 @@ func (w *memWorld) deviceAt(node, dir string, skew time.Duration) *memDevice {
 		t.Fatal(err)
 	}
 	d.ms = ms
+	d.enrolled(Identity{OrgID: "org-test", UserID: "user-test"})
+	st.(memory.AccountStamper).SetAccountSource(func() memory.AccountView { return CurrentAccountView(dir) })
 	return d
 }
 
@@ -448,7 +486,7 @@ func TestMemorySync_ForgetForgetAllAndPrune(t *testing.T) {
 	// forget-all from A while B is offline; B also holds an UNSYNCED
 	// global chunk created before the erase — it must go too.
 	b.add("mem-b-local", "global", "created before the erase, never pushed")
-	b.add("mem-b-session", "session", "local session memory is not Fleet's to erase")
+	b.add("mem-b-session", "session", "session notes go too (legal D157)")
 	w.wall.advance(time.Second)
 	if _, err := a.ms.Disable(context.Background(), true, "nope"); err == nil {
 		t.Fatal("forget-all must require the confirmation string")
@@ -464,8 +502,8 @@ func TestMemorySync_ForgetForgetAllAndPrune(t *testing.T) {
 	w.wall.advance(time.Second)
 	b.sync()
 	bc = b.chunks()
-	if len(bc) != 1 || bc["mem-b-session"].ID == "" {
-		t.Fatalf("B after erased replay = %v; want only its session chunk", keys(bc))
+	if len(bc) != 0 {
+		t.Fatalf("B after erased replay = %v; want nothing left", keys(bc))
 	}
 }
 
@@ -746,6 +784,9 @@ func TestMemorySync_V091GobFullSyncCycle(t *testing.T) {
 	b := w.device("devB", 0)
 	a.enable()
 	b.enable()
+	if err := a.ms.ContinueOlderNotes(context.Background()); err != nil { // the one-time line (D164)
+		t.Fatal(err)
+	}
 	a.sync()
 	g := w.fleet.live("mem-v091-global")
 	if g == nil || g.recall["devA"] != 3 || !g.pinned || g.pinnedHLC == "" || g.scopeHLC == "" || g.title != "Build uses make" {
@@ -758,7 +799,8 @@ func TestMemorySync_V091GobFullSyncCycle(t *testing.T) {
 		t.Fatal("a legacy session chunk was synced")
 	}
 	ac := a.chunks()["mem-v091-global"]
-	if ac.CreatedHLC == "" || ac.SyncedAt.IsZero() || ac.SyncDirty {
+	// CreatedHLC stays empty: a legacy row is older than any erase.
+	if ac.CreatedHLC != "" || ac.SyncedAt.IsZero() || ac.SyncDirty {
 		t.Fatalf("A after first cycle = %+v", ac)
 	}
 	b.sync()
@@ -768,5 +810,86 @@ func TestMemorySync_V091GobFullSyncCycle(t *testing.T) {
 	}
 	if _, ok := bc["mem-v091-longterm"]; !ok {
 		t.Fatal("B missing the long_term chunk")
+	}
+}
+
+// D157 erase signal (Fleet contract §11): a create refused for its
+// created_at (erased_before_cutoff, created_at_in_future) is blocked for good and kept locally. A future stamp would be
+// accepted once Fleet's clock caught up, which is the note the erase keeps
+// out, so it must never be resent, even when Fleet would now take it. A
+// device that is fast now also gets the clock warning. Per-field
+// clock_in_future (an HLC) keeps the existing hold.
+func TestMemorySync_EraseSignalCreateRefusals(t *testing.T) {
+	w := newMemWorld(t)
+	setReject := func(m map[string]memPushResult) {
+		w.fleet.mu.Lock()
+		w.fleet.forceReject = m
+		w.fleet.mu.Unlock()
+	}
+	setReject(map[string]memPushResult{
+		"mem-old":    rejectedRes("mem-old", "erased_before_cutoff", "created_at", false),
+		"mem-future": rejectedRes("mem-future", "created_at_in_future", "created_at", false),
+		"mem-hlc":    rejectedRes("mem-hlc", "clock_in_future", "content", false),
+	})
+
+	a := w.device("devA", 0)
+	a.enable()
+	a.add("mem-old", "global", "written before a forget-all elsewhere")
+	a.add("mem-future", "global", "stamped while the clock was wrong")
+	a.add("mem-ok", "global", "fine")
+	a.ms.RunOnce(context.Background())
+	ch := a.chunks()
+	if ch["mem-old"].SyncBlocked != "erased_before_cutoff" || ch["mem-future"].SyncBlocked != "created_at_in_future" {
+		t.Fatalf("created_at refusals must block durably: old=%q future=%q", ch["mem-old"].SyncBlocked, ch["mem-future"].SyncBlocked)
+	}
+	if s := a.lanes.Snapshot(LaneMemorySync); s.Reason == "clock_in_future" {
+		t.Fatalf("a correct clock must not get the clock warning: %+v", s)
+	}
+	if ch["mem-ok"].SyncDirty {
+		t.Fatal("the other note must still sync")
+	}
+
+	// Fleet would accept them now (its clock caught up): still never resent.
+	setReject(nil)
+	n := len(w.fleet.pushLog())
+	a.ms.RunOnce(context.Background())
+	for _, p := range w.fleet.pushLog()[n:] {
+		for _, it := range p.Items {
+			if it.ID == "mem-old" || it.ID == "mem-future" {
+				t.Fatalf("%s was resent after a D157 refusal", it.ID)
+			}
+		}
+	}
+	if _, ok := a.chunks()["mem-future"]; !ok {
+		t.Fatal("blocked notes stay on the device")
+	}
+
+	// A per-field (HLC) clock_in_future on a correct clock keeps the hold:
+	// the note stays dirty and unblocked.
+	setReject(map[string]memPushResult{
+		"mem-hlc": rejectedRes("mem-hlc", "clock_in_future", "content", false),
+	})
+	a.add("mem-hlc", "global", "field stamped ahead")
+	a.ms.RunOnce(context.Background())
+	if c := a.chunks()["mem-hlc"]; c.SyncBlocked != "" || !c.SyncDirty {
+		t.Fatalf("per-field clock_in_future must hold, not block: %+v", c)
+	}
+	if s := a.lanes.Snapshot(LaneMemorySync); s.Reason != "clock_in_future" {
+		t.Fatalf("per-field clock_in_future lane = %+v", s)
+	}
+
+	// A device that is 7 minutes fast: blocked AND warned about its clock.
+	fast := w.device("devFast", 7*time.Minute)
+	fast.enable()
+	setReject(map[string]memPushResult{
+		"mem-fast": rejectedRes("mem-fast", "created_at_in_future", "created_at", false),
+	})
+	fast.add("mem-fast", "global", "from a fast clock")
+	fast.ms.RunOnce(context.Background())
+	if s := fast.lanes.Snapshot(LaneMemorySync); s.Status != LaneDegraded || s.Reason != "clock_in_future" {
+		t.Fatalf("fast clock lane = %+v", s)
+	}
+	if c := fast.chunks()["mem-fast"]; c.SyncBlocked != "created_at_in_future" {
+		t.Fatalf("fast-clock created_at refusal must block too: %+v", c)
 	}
 }

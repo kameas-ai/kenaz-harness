@@ -899,3 +899,61 @@ func mustJSON(t *testing.T, v any) string {
 	}
 	return string(b)
 }
+
+// A bundle Fleet signs with model_prefs.allow_user_credentials and
+// credential_refs set must verify here. The payload is written out as the
+// bytes Fleet's json.Marshal emits for its BundleModelPrefs (field order
+// default_model, provider_allowlist, allow_user_credentials,
+// credential_refs; map keys sorted), signed, and sent with the signature as
+// the trailing member, the way Fleet serves it.
+func TestVerify_FleetSignedModelPrefsCredentialFields(t *testing.T) {
+	pub, priv := newTestKeyPair(t)
+	payload := `{"bundle_id":7,"issued_at":"2026-12-06T00:00:00Z","mcp_allowlist":["github"],` +
+		`"model_prefs":{"default_model":"anthropic/claude-opus-4","provider_allowlist":["anthropic"],` +
+		`"allow_user_credentials":true,` +
+		`"credential_refs":{"anthropic":"7a1c2e9e-3b0f-4c8e-9a51-0d6f3c2b1a77","openai":"0b9d8c7e-6f5a-4b3c-8d2e-1f0a9b8c7d6e"}}}`
+	hash := sha256.Sum256([]byte(payload))
+	sig := base64.RawStdEncoding.EncodeToString(ed25519.Sign(priv, hash[:]))
+	wire := payload[:len(payload)-1] + `,"signature":"` + sig + `"}`
+
+	var b Bundle
+	if err := json.Unmarshal([]byte(wire), &b); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := b.signingPayload(); err != nil || string(got) != payload {
+		t.Fatalf("re-marshalled payload differs from the bytes Fleet signed:\n got %s\nwant %s (err %v)", got, payload, err)
+	}
+	if err := Verify(&b, pub, 0); err != nil {
+		t.Fatalf("a Fleet-signed bundle with the credential fields was rejected: %v", err)
+	}
+	mp := b.ModelPrefs
+	if mp == nil || mp.AllowUserCredentials == nil || !*mp.AllowUserCredentials ||
+		mp.CredentialRefs["anthropic"] != "7a1c2e9e-3b0f-4c8e-9a51-0d6f3c2b1a77" || len(mp.CredentialRefs) != 2 {
+		t.Fatalf("credential fields not decoded: %+v", mp)
+	}
+
+	// allow_user_credentials:false is signed too (a *bool, so false is sent).
+	payloadFalse := `{"bundle_id":8,"issued_at":"2026-12-06T00:00:00Z","mcp_allowlist":[],` +
+		`"model_prefs":{"allow_user_credentials":false}}`
+	hash = sha256.Sum256([]byte(payloadFalse))
+	sig = base64.RawStdEncoding.EncodeToString(ed25519.Sign(priv, hash[:]))
+	var bf Bundle
+	if err := json.Unmarshal([]byte(payloadFalse[:len(payloadFalse)-1]+`,"signature":"`+sig+`"}`), &bf); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(&bf, pub, 0); err != nil {
+		t.Fatalf("allow_user_credentials:false was dropped from the payload: %v", err)
+	}
+}
+
+// Bundles that set neither credential field sign the same bytes as before the
+// fields existed.
+func TestSigningPayload_ModelPrefsUnchangedWithoutCredentialFields(t *testing.T) {
+	p, err := sampleBundle().signingPayload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(p), `"model_prefs":{"default_model":"anthropic/claude-opus-4","provider_allowlist":["anthropic","openai"]}`) {
+		t.Fatalf("model_prefs bytes changed: %s", p)
+	}
+}

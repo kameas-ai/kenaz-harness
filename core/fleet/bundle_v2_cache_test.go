@@ -1,36 +1,46 @@
 package fleet
 
-// bundle_v2_cache_test.go — signed-bundle-bytes-01SBBYT01 WP02: the disk
-// cache holds the envelope bytes as received and is re-verified on Start.
-// Real files in a real temp dir throughout (CLAUDE.md blind spot #2).
+// bundle_v2_cache_test.go — signed-bundle-bytes-01SBBYT01 WP02, merged onto
+// main's restart persistence (config_pull_restore.go): bundle.json holds the
+// response body exactly as received (for v2, the envelope), and on Start the
+// poller goroutine re-verifies it over the exact signed bytes and re-applies
+// it (restoreCachedBundle) before the first poll. Every test drives the real
+// Start path, with real files in a real temp dir (CLAUDE.md blind spot #2).
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
 
 // startOffline starts p with no client (the first poll is ErrFleetDisabled),
-// so Status reflects only what Start restored from disk.
+// waits for that first round — which runs after syncOrg and
+// restoreCachedBundle on the poller goroutine — and returns the status, so
+// it reflects only what the cache restore did.
 func startOffline(t *testing.T, p *ConfigPoller) ConfigPollStatus {
 	t.Helper()
 	p.client = nil
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p.Start(ctx)
+	if !waitUntil(t, 2*time.Second, func() bool { return p.Status().Polled }) {
+		t.Fatalf("first round never finished (status %+v)", p.Status())
+	}
 	st := p.Status()
 	cancel()
 	p.Stop()
 	return st
 }
 
+// writeCache plants bundle.json plus the persisted id/checksum, as a
+// previous fully-applied pull would have left them.
 func writeCache(t *testing.T, dataDir string, body []byte, id int64) {
 	t.Helper()
-	if err := saveBundleCache(dataDir, body); err != nil {
+	if err := saveBundleBody(dataDir, body); err != nil {
 		t.Fatal(err)
 	}
 	if err := saveBundleState(dataDir, id, "stale-checksum"); err != nil {
@@ -43,7 +53,25 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// Persist the envelope, restart, re-verify, restore.
+// assertDiscarded: nothing from the cache was applied, bundle.json is gone,
+// the 304 gate is cleared (next poll re-fetches) and the status says why.
+func assertDiscarded(t *testing.T, dataDir string, applier *fakeApplier, st ConfigPollStatus) {
+	t.Helper()
+	if got := applier.snapshot(); len(got) != 0 {
+		t.Fatalf("applied %d bundle(s) from an unverified cache: %+v", len(got), got)
+	}
+	if st.Source != "default-deny" || st.BundleChecksum != "" || st.LastErrorKind != ErrorKindRejected {
+		t.Fatalf("status = %+v, want default-deny / no checksum / rejected", st)
+	}
+	if st.UnknownFieldCount != 0 || len(st.UnenforceableFields) != 0 {
+		t.Errorf("decode report restored from a discarded cache: %+v", st)
+	}
+	if fileExists(bundleBodyPath(dataDir)) {
+		t.Error("bundle.json survived a failed re-verification")
+	}
+}
+
+// Persist the envelope, restart, re-verify, re-apply, restore the report.
 func TestConfigCache_V2RoundTrip(t *testing.T) {
 	dataDir := t.TempDir()
 	envelope := readV2Fixture(t, "b_unknown_fields.json")
@@ -52,42 +80,59 @@ func TestConfigCache_V2RoundTrip(t *testing.T) {
 	if err := p.poll(context.Background()); err != nil {
 		t.Fatalf("poll: %v", err)
 	}
-	onDisk, err := os.ReadFile(bundleCachePath(dataDir))
+	onDisk, err := os.ReadFile(bundleBodyPath(dataDir))
 	if err != nil {
 		t.Fatalf("bundle.json not written: %v", err)
 	}
 	if !bytes.Equal(onDisk, envelope) {
 		t.Fatal("bundle.json is not the envelope bytes as received")
 	}
-	wantChecksum := p.Status().BundleChecksum
+	live := p.Status()
+	vb, err := VerifyEnvelopeBytes(envelope, v2FixtureKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.BundleChecksum != vb.Checksum() {
+		t.Fatalf("live checksum %q is not hex(SHA-256(P)) %q", live.BundleChecksum, vb.Checksum())
+	}
 
-	// Relaunch: no network; the cache alone restores the state.
-	p2 := newV2Poller(t, fake, &fakeApplier{}, dataDir)
+	// Relaunch: no network; the cache alone re-applies the policy.
+	applier := &fakeApplier{}
+	p2 := newV2Poller(t, fake, applier, dataDir)
 	p2.SetBuildVersion("") // same (empty) build as the apply → no F1 re-fetch
 	st := startOffline(t, p2)
-	if st.LastAppliedID != 11 || st.Source != "cache" || st.BundleChecksum != wantChecksum {
-		t.Fatalf("restored status = %+v, want id 11 / cache / %s", st, wantChecksum)
+	got := applier.snapshot()
+	if len(got) != 1 || got[0].BundleID != 11 || len(got[0].MCPAllowlist) != 2 {
+		t.Fatalf("re-applied = %+v, want bundle 11 with both allowlisted recipes", got)
+	}
+	if st.LastAppliedID != 11 || st.Source != "cache" || st.LastError != "" {
+		t.Fatalf("restored status = %+v, want id 11 / cache / no error", st)
+	}
+	// Rollback hardening uses the v2 checksum (over P), the same value the
+	// live poll stored — so the server's 304 gate matches.
+	if st.BundleChecksum != live.BundleChecksum {
+		t.Fatalf("restored checksum %q, want the live poll's %q", st.BundleChecksum, live.BundleChecksum)
+	}
+	if st.UnknownFieldCount != live.UnknownFieldCount || !reflect.DeepEqual(st.UnknownFields, live.UnknownFields) {
+		t.Fatalf("decode report after restart = %d %v, want %d %v", st.UnknownFieldCount, st.UnknownFields, live.UnknownFieldCount, live.UnknownFields)
 	}
 }
 
-// A tampered cache fails re-verification and is discarded: nothing restored,
-// and the derived state files are gone so the next launch restores nothing
-// either.
+// A tampered cache fails re-verification and is discarded: nothing applied.
 func TestConfigCache_TamperedEnvelopeDiscarded(t *testing.T) {
-	for _, name := range []string{"c_tampered_payload.json", "d_key_id_mismatch.json", "e_unknown_key.json", "g_v1_signature_as_v2.json"} {
+	cases := map[string]int64{
+		"c_tampered_payload.json":   10,
+		"d_key_id_mismatch.json":    12,
+		"e_unknown_key.json":        13,
+		"g_v1_signature_as_v2.json": 14,
+	}
+	for name, id := range cases {
 		t.Run(name, func(t *testing.T) {
 			dataDir := t.TempDir()
-			writeCache(t, dataDir, readV2Fixture(t, name), 10)
-			p := newV2Poller(t, &fakeEnvelopeFleet{}, &fakeApplier{}, dataDir)
-			st := startOffline(t, p)
-			if st.LastAppliedID != 0 || st.Source != "default-deny" || st.BundleChecksum != "" {
-				t.Fatalf("status = %+v, want nothing restored", st)
-			}
-			for _, path := range []string{bundleCachePath(dataDir), bundleIDPath(dataDir), bundleChecksumPath(dataDir)} {
-				if fileExists(path) {
-					t.Errorf("%s survived a failed re-verification", filepath.Base(path))
-				}
-			}
+			writeCache(t, dataDir, readV2Fixture(t, name), id)
+			applier := &fakeApplier{}
+			st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, applier, dataDir))
+			assertDiscarded(t, dataDir, applier, st)
 		})
 	}
 }
@@ -99,7 +144,7 @@ func TestConfigCache_ByteFlipOnDiskDiscarded(t *testing.T) {
 	if err := p.poll(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(bundleCachePath(dataDir))
+	raw, err := os.ReadFile(bundleBodyPath(dataDir))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,26 +155,40 @@ func TestConfigCache_ByteFlipOnDiskDiscarded(t *testing.T) {
 	} else {
 		raw[i] = 'A'
 	}
-	if err := os.WriteFile(bundleCachePath(dataDir), raw, 0o600); err != nil {
+	if err := os.WriteFile(bundleBodyPath(dataDir), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, &fakeApplier{}, dataDir))
-	if st.LastAppliedID != 0 || st.Source != "default-deny" {
-		t.Fatalf("status = %+v, want the flipped cache discarded", st)
+	applier := &fakeApplier{}
+	st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, applier, dataDir))
+	assertDiscarded(t, dataDir, applier, st)
+}
+
+// A validly signed v2 cache whose bundle_id is not the persisted id (a
+// planted older or newer envelope) is discarded, not applied.
+func TestConfigCache_V2IDMismatchDiscarded(t *testing.T) {
+	for _, persisted := range []int64{9, 12} { // a_valid is bundle 10
+		dataDir := t.TempDir()
+		writeCache(t, dataDir, readV2Fixture(t, "a_valid.json"), persisted)
+		applier := &fakeApplier{}
+		st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, applier, dataDir))
+		assertDiscarded(t, dataDir, applier, st)
 	}
 }
 
-// An old-format (legacy) cache is read through the legacy decoder once,
-// then replaced by the envelope on the next successful v2 pull.
-func TestConfigCache_LegacyCacheReadOnceThenReplaced(t *testing.T) {
+// An old-format (legacy) cache is verified and re-applied through the
+// legacy decoder, then replaced by the envelope on the next v2 pull.
+func TestConfigCache_LegacyCacheReappliedThenReplaced(t *testing.T) {
 	dataDir := t.TempDir()
 	legacy := readV2Fixture(t, "f_legacy.json") // bundle 14
 	writeCache(t, dataDir, legacy, 14)
 
 	h := readV2Fixture(t, "h_min_client_versions.json") // bundle 15
 	fake := &fakeEnvelopeFleet{envelope: h}
-	p := newV2Poller(t, fake, &fakeApplier{}, dataDir)
-	st := startOffline(t, p)
+	applier := &fakeApplier{}
+	st := startOffline(t, newV2Poller(t, fake, applier, dataDir))
+	if got := applier.snapshot(); len(got) != 1 || got[0].BundleID != 14 {
+		t.Fatalf("legacy cache re-apply = %+v, want bundle 14", got)
+	}
 	if st.LastAppliedID != 14 || st.Source != "cache" || st.BundleChecksum != hexChecksumOf(legacy) {
 		t.Fatalf("legacy cache restore = %+v", st)
 	}
@@ -138,7 +197,7 @@ func TestConfigCache_LegacyCacheReadOnceThenReplaced(t *testing.T) {
 	if err := p2.poll(context.Background()); err != nil {
 		t.Fatalf("v2 pull after legacy cache: %v", err)
 	}
-	onDisk, _ := os.ReadFile(bundleCachePath(dataDir))
+	onDisk, _ := os.ReadFile(bundleBodyPath(dataDir))
 	if !bytes.Equal(onDisk, h) {
 		t.Fatal("legacy bundle.json was not replaced by the v2 envelope")
 	}
@@ -148,23 +207,18 @@ func TestConfigCache_LegacyCacheReadOnceThenReplaced(t *testing.T) {
 func TestConfigCache_LegacyCacheFailingVerifyDiscarded(t *testing.T) {
 	dataDir := t.TempDir()
 	writeCache(t, dataDir, readV2Fixture(t, "b_unknown_fields_legacy.json"), 11)
-	st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, &fakeApplier{}, dataDir))
-	if st.LastAppliedID != 0 || fileExists(bundleCachePath(dataDir)) {
-		t.Fatalf("status = %+v; unverifiable legacy cache must be discarded", st)
-	}
+	applier := &fakeApplier{}
+	st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, applier, dataDir))
+	assertDiscarded(t, dataDir, applier, st)
 }
 
 // Garbage on disk is a corrupt cache.
 func TestConfigCache_GarbageDiscarded(t *testing.T) {
 	dataDir := t.TempDir()
 	writeCache(t, dataDir, []byte("not json"), 3)
-	id, cs, vb, err := restoreBundleCache(dataDir, v2FixtureKeys())
-	if err != nil || id != 0 || cs != "" || vb != nil {
-		t.Fatalf("restore = %d %q %v %v, want nothing", id, cs, vb, err)
-	}
-	if fileExists(bundleIDPath(dataDir)) {
-		t.Error("bundle_id.txt survived a corrupt cache")
-	}
+	applier := &fakeApplier{}
+	st := startOffline(t, newV2Poller(t, &fakeEnvelopeFleet{}, applier, dataDir))
+	assertDiscarded(t, dataDir, applier, st)
 }
 
 // A partial apply writes no cache (only a fully applied bundle is cached).
@@ -173,7 +227,7 @@ func TestConfigCache_PartialApplyWritesNoCache(t *testing.T) {
 	applier := &fakeApplier{errFn: func(*Bundle) error { return errors.New("section failed") }}
 	p := newV2Poller(t, &fakeEnvelopeFleet{envelope: readV2Fixture(t, "a_valid.json")}, applier, dataDir)
 	_ = p.poll(context.Background())
-	if fileExists(bundleCachePath(dataDir)) {
+	if fileExists(bundleBodyPath(dataDir)) {
 		t.Fatal("bundle.json written for a partially applied bundle")
 	}
 }

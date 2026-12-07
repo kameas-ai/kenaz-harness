@@ -10,12 +10,36 @@
  *      reactive state, so they fire an event instead).
  *
  * Visuals stay deliberately neutral: a small, low-contrast pill with
- * the toast message and an optional Undo link. Auto-dismiss after 5s.
+ * the toast message and an optional Undo link. A plain toast leaves
+ * after 5s, paused while the pointer is over it or focus is inside it;
+ * one with Undo or actions stays until dismissed (useToastQueue).
  */
+
 import { onBeforeUnmount, onMounted } from 'vue';
-import { push, dismiss, invokeUndo, invokeAction, useToastQueue } from '@/composables/useToastQueue';
+import {
+  push,
+  dismiss,
+  invokeUndo,
+  invokeAction,
+  pause,
+  resume,
+  useToastQueue,
+} from '@/composables/useToastQueue';
 
 const { toasts } = useToastQueue();
+
+/** Resume only when focus has left the toast, not moved within it. */
+function onFocusOut(id: number, evt: FocusEvent) {
+  const to = evt.relatedTarget as Node | null;
+  if (to && (evt.currentTarget as HTMLElement).contains(to)) return;
+  resume(id);
+}
+
+/** Leaving with the pointer does not restart the timer while focus is inside. */
+function onMouseLeave(id: number, evt: MouseEvent) {
+  if ((evt.currentTarget as HTMLElement).contains(document.activeElement)) return;
+  resume(id);
+}
 
 interface MdToastDetail {
   message: string;
@@ -45,6 +69,10 @@ onBeforeUnmount(() => {
       class="toast"
       :data-testid="`toast-${t.id}`"
       role="status"
+      @mouseenter="pause(t.id)"
+      @mouseleave="onMouseLeave(t.id, $event)"
+      @focusin="pause(t.id)"
+      @focusout="onFocusOut(t.id, $event)"
     >
       <span class="toast-msg">{{ t.message }}</span>
       <button
@@ -88,7 +116,7 @@ onBeforeUnmount(() => {
   right: 1rem;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-8);
   z-index: 9999;
   pointer-events: none;
 }
@@ -97,15 +125,15 @@ onBeforeUnmount(() => {
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.45rem 0.7rem;
+  gap: var(--space-10);
+  padding: var(--space-8) var(--space-12);
   background: var(--surface-3);
   border: 1px solid var(--border-muted);
   border-radius: var(--radius-sm);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--type-small-size);
   color: var(--ink);
-  box-shadow: var(--shadow-elevated, 0 2px 8px var(--shadow-color, transparent));
+  box-shadow: 0 2px 8px var(--modal-shadow);
   max-width: 28rem;
 }
 
@@ -122,7 +150,7 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: inherit;
   cursor: pointer;
-  padding: 0 0.25rem;
+  padding: 0 var(--space-4);
 }
 
 .toast-undo:hover {
@@ -136,7 +164,7 @@ onBeforeUnmount(() => {
   font-family: inherit;
   font-size: inherit;
   cursor: pointer;
-  padding: 0 0.25rem;
+  padding: 0 var(--space-4);
 }
 
 .toast-action:hover {
@@ -148,10 +176,10 @@ onBeforeUnmount(() => {
   border: 0;
   color: var(--ink-muted);
   font-family: inherit;
-  font-size: 14px;
+  font-size: var(--type-body-size);
   line-height: 1;
   cursor: pointer;
-  padding: 0 0.25rem;
+  padding: 0 var(--space-4);
 }
 
 .toast-close:hover {

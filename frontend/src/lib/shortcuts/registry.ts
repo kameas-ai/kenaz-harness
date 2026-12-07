@@ -2,13 +2,15 @@
  * shortcuts/registry — single source of truth for every keyboard shortcut
  * in the harness (keyboard-shortcuts-settings-01KQ8TDR plan §2.1).
  *
- * Pure data + small helpers; no Vue imports. Components and composables
- * READ from this file; they never hard-code binding strings.
+ * Pure data + small helpers; no Vue component imports. Components and
+ * composables READ from this file; they never hard-code binding strings.
  *
  * Binding format: `Modifier+Modifier+Key` with modifiers in fixed order
  * Cmd|Ctrl|Alt|Shift. Registry stores canonical form using `Cmd`
  * (translated to `Ctrl` on Win/Linux at evaluation/display time).
  */
+
+import { isServedMode } from '@/lib/useServedMode';
 
 export type ShortcutCategory = 'Chat' | 'Navigation' | 'Editing' | 'Selection';
 export type ShortcutScope = 'global' | 'chat' | 'modal' | 'sidebar';
@@ -24,6 +26,20 @@ export interface ShortcutDef {
   scope: ShortcutScope;
   /** Canonical default binding using `Cmd` for the primary modifier. */
   defaultBinding: string;
+  /**
+   * Default used instead of `defaultBinding` in served mode (the harness
+   * running in a browser or in the Kenaz workbench window). Set only where
+   * the desktop default cannot reach the page there: inside Kenaz the host
+   * menu owns ⌘, ("Kenaz Settings…") and takes the key before the page
+   * sees it, and in a browser ⌘, opens the browser's own settings.
+   */
+  servedDefaultBinding?: string;
+  /**
+   * True for keys the platform or the composer handles directly (Enter,
+   * Shift+Enter, Escape). They are listed so the cheat sheet is complete,
+   * but cannot be rebound: no handler reads an override for them.
+   */
+  fixed?: boolean;
 }
 
 /**
@@ -41,8 +57,18 @@ export const RESERVED_SYSTEM_BINDINGS = new Set<string>([
 ]);
 
 /**
- * SHORTCUTS — the v1 registry (17 entries, plan §2.8).
- * Order is display order inside each category group.
+ * SHORTCUTS — the registry. Order is display order inside each category
+ * group.
+ *
+ * Every entry that is not `fixed` must have a handler that resolves its
+ * binding through resolveBinding('<id>', overrides) in non-test code;
+ * `__tests__/registryWired.spec.ts` fails otherwise (HARNESSUI-012: 12 of
+ * the 17 v1 entries were advertised and rebindable with no handler).
+ * Removed 2026-12-05 because no feature stood behind them:
+ * chat.regenerate (there is no regenerate action), nav.prev-session /
+ * nav.next-session and nav.toggle-sidebar (no handler; candidates for a
+ * left-rail keyboard mission), selection.select-all-msg (Cmd+A is the
+ * platform's select-all).
  */
 export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
   // ── Chat ──────────────────────────────────────────────────────────────
@@ -52,7 +78,9 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
     description: 'Submit the current composer text to the model.',
     category: 'Chat',
     scope: 'chat',
-    defaultBinding: 'Cmd+Enter',
+    // The composer sends on plain Enter (ChatInput.vue); this said Cmd+Enter.
+    defaultBinding: 'Enter',
+    fixed: true,
   },
   {
     id: 'chat.newline',
@@ -61,14 +89,7 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
     category: 'Chat',
     scope: 'chat',
     defaultBinding: 'Shift+Enter',
-  },
-  {
-    id: 'chat.regenerate',
-    label: 'Regenerate response',
-    description: 'Ask the model to re-answer the last user turn.',
-    category: 'Chat',
-    scope: 'chat',
-    defaultBinding: 'Cmd+R',
+    fixed: true,
   },
   {
     id: 'chat.copy-last',
@@ -105,30 +126,6 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
     defaultBinding: 'Cmd+L',
   },
   {
-    id: 'nav.prev-session',
-    label: 'Previous session',
-    description: 'Navigate to the session above in the sidebar list.',
-    category: 'Navigation',
-    scope: 'sidebar',
-    defaultBinding: 'Cmd+[',
-  },
-  {
-    id: 'nav.next-session',
-    label: 'Next session',
-    description: 'Navigate to the session below in the sidebar list.',
-    category: 'Navigation',
-    scope: 'sidebar',
-    defaultBinding: 'Cmd+]',
-  },
-  {
-    id: 'nav.toggle-sidebar',
-    label: 'Toggle sidebar',
-    description: 'Show or hide the left-rail session list.',
-    category: 'Navigation',
-    scope: 'global',
-    defaultBinding: 'Cmd+\\',
-  },
-  {
     id: 'nav.toggle-full-history',
     label: 'Toggle compaction full-history view',
     description: 'Expand or collapse the compacted history view.',
@@ -143,6 +140,9 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
     category: 'Navigation',
     scope: 'global',
     defaultBinding: 'Cmd+,',
+    // ⌘, never reaches the page in served mode (see servedDefaultBinding).
+    // ⌘⇧S is free in the harness, in Kenaz's menus and in browsers.
+    servedDefaultBinding: 'Cmd+Shift+S',
   },
   {
     id: 'nav.open-tools',
@@ -177,18 +177,19 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
     category: 'Editing',
     scope: 'modal',
     defaultBinding: 'Escape',
-  },
-
-  // ── Selection ─────────────────────────────────────────────────────────
-  {
-    id: 'selection.select-all-msg',
-    label: 'Select all in current message',
-    description: 'Select all text in the focused message.',
-    category: 'Selection',
-    scope: 'chat',
-    defaultBinding: 'Cmd+A',
+    fixed: true,
   },
 ];
+
+/**
+ * defaultBindingFor — the default binding of `def` in the current mode:
+ * `servedDefaultBinding` when the harness is served and the entry has one,
+ * else `defaultBinding`. `served` defaults to the detected mode.
+ */
+export function defaultBindingFor(def: ShortcutDef, served: boolean = isServedMode()): string {
+  if (served && def.servedDefaultBinding) return def.servedDefaultBinding;
+  return def.defaultBinding;
+}
 
 /** Index by id for O(1) lookup. */
 const BY_ID = new Map<string, ShortcutDef>(SHORTCUTS.map((s) => [s.id, s]));
@@ -201,8 +202,9 @@ export function getShortcut(id: string): ShortcutDef | undefined {
 /**
  * resolveBinding — return the effective binding for `id`.
  *
- * If `overrides` contains a non-empty entry for `id`, that wins.
- * Otherwise falls back to the registry default. Returns `undefined`
+ * If `overrides` contains a non-empty entry for `id`, that wins, except
+ * for a `fixed` entry, which always reports its default. Otherwise falls
+ * back to the registry default for the current mode (defaultBindingFor). Returns `undefined`
  * only when `id` is unknown.
  */
 export function resolveBinding(
@@ -211,9 +213,12 @@ export function resolveBinding(
 ): string | undefined {
   const def = BY_ID.get(id);
   if (!def) return undefined;
+  // A fixed key has no handler that reads an override, so a stored one
+  // (from before it was fixed) must not be displayed as if it worked.
+  if (def.fixed) return def.defaultBinding;
   const override = overrides[id];
   if (override && override.trim() !== '') return override;
-  return def.defaultBinding;
+  return defaultBindingFor(def);
 }
 
 /**

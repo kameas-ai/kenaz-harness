@@ -42,6 +42,19 @@ type MemorySyncStatusView struct {
 	BlockedCount int `json:"blockedCount"`
 	// PendingCount is local sync-scope chunks not yet accepted by Fleet.
 	PendingCount int `json:"pendingCount"`
+	// OlderNotes is unstamped notes held back until the one-time line is
+	// answered (legal D164); OlderNotesAccount is who they would sync to.
+	OlderNotes        int    `json:"olderNotes"`
+	OlderNotesAccount string `json:"olderNotesAccount,omitempty"`
+	// LocalErasePending: erased from Fleet, not yet from this device.
+	LocalErasePending bool `json:"localErasePending,omitempty"`
+	// UnresolvedNotes stay on this device: the keychain couldn't be read when
+	// they were written.
+	UnresolvedNotes int `json:"unresolvedNotes"`
+	// InheritedErase, InheritedOptOut: an earlier version left that request
+	// unfinished. Shown until dismissed.
+	InheritedErase  bool `json:"inheritedErase,omitempty"`
+	InheritedOptOut bool `json:"inheritedOptOut,omitempty"`
 	// FleetError is the last settings-fetch error ("" on success).
 	FleetError string `json:"fleetError,omitempty"`
 	// Lane is the memory_sync lane health.
@@ -52,6 +65,18 @@ type MemorySyncStatusView struct {
 	// actions — turn off, delete from Fleet — enabled.
 	OrgPaused      bool   `json:"orgPaused"`
 	PausedCategory string `json:"pausedCategory,omitempty"`
+	// NoticeHold: uploads wait until the memory-access notice is read in
+	// this org (legal D168(2)). Never set while no text is registered.
+	// NoticeHoldReason is unread, text_refused or check_failed.
+	NoticeHold       bool   `json:"noticeHold"`
+	NoticeHoldReason string `json:"noticeHoldReason,omitempty"`
+	// DisclosureAcked: this account has acknowledged the current revision of
+	// the memory-sync disclosure on this device (also sent to Fleet as a
+	// re-acknowledgement). While sync is on and this is false the panel shows the
+	// one-time "What changed about memory sync" notice. It never gates sync.
+	DisclosureAcked bool `json:"disclosureAcked"`
+	// DisclosureRevision is the disclosure revision this build shows.
+	DisclosureRevision string `json:"disclosureRevision"`
 }
 
 // SetMemorySync installs the lane (nil uninstalls).
@@ -71,10 +96,20 @@ func memorySyncView(s fleet.MemorySyncStatus) MemorySyncStatusView {
 		CurrentConsentVersion: fleet.MemoryConsentVersion,
 		BlockedCount:          s.BlockedCount,
 		PendingCount:          s.PendingPush,
+		OlderNotes:            s.OlderNotes,
+		OlderNotesAccount:     s.OlderNotesAccount,
+		UnresolvedNotes:       s.UnresolvedNotes,
+		LocalErasePending:     s.LocalErasePending,
+		InheritedErase:        s.InheritedErase,
+		InheritedOptOut:       s.InheritedOptOut,
 		FleetError:            s.FleetError,
 		Lane:                  laneToView(s.Lane),
 		OrgPaused:             s.OrgPaused,
 		PausedCategory:        s.PausedCategory,
+		NoticeHold:            s.NoticeHold,
+		NoticeHoldReason:      s.NoticeHoldReason,
+		DisclosureAcked:       s.DisclosureAcked,
+		DisclosureRevision:    fleet.MemoryDisclosureRevision,
 	}
 	if f := s.Fleet; f != nil {
 		if f.Scopes != nil {
@@ -91,7 +126,10 @@ func memorySyncView(s fleet.MemorySyncStatus) MemorySyncStatusView {
 func (a *API) FleetMemorySyncStatus(ctx context.Context) (MemorySyncStatusView, error) {
 	ms := a.memorySync.Load()
 	if ms == nil {
-		return MemorySyncStatusView{Scopes: []string{}, CurrentConsentVersion: fleet.MemoryConsentVersion}, nil
+		return MemorySyncStatusView{
+			Scopes: []string{}, CurrentConsentVersion: fleet.MemoryConsentVersion,
+			DisclosureRevision: fleet.MemoryDisclosureRevision,
+		}, nil
 	}
 	return memorySyncView(ms.Status(ctx)), nil
 }
@@ -103,6 +141,30 @@ func (a *API) FleetMemorySyncEnable(ctx context.Context, scopes []string, consen
 		return MemorySyncStatusView{}, ErrMemorySyncNotWired
 	}
 	if _, err := ms.Enable(ctx, scopes, consentVersion); err != nil {
+		return MemorySyncStatusView{}, err
+	}
+	return memorySyncView(ms.Status(ctx)), nil
+}
+
+// FleetMemorySyncContinueOlderNotes implements SettingsAPI.
+func (a *API) FleetMemorySyncContinueOlderNotes(ctx context.Context) (MemorySyncStatusView, error) {
+	ms := a.memorySync.Load()
+	if ms == nil {
+		return MemorySyncStatusView{}, ErrMemorySyncNotWired
+	}
+	if err := ms.ContinueOlderNotes(ctx); err != nil {
+		return MemorySyncStatusView{}, err
+	}
+	return memorySyncView(ms.Status(ctx)), nil
+}
+
+// FleetMemorySyncDismissNotice implements SettingsAPI.
+func (a *API) FleetMemorySyncDismissNotice(ctx context.Context, notice string) (MemorySyncStatusView, error) {
+	ms := a.memorySync.Load()
+	if ms == nil {
+		return MemorySyncStatusView{}, ErrMemorySyncNotWired
+	}
+	if err := ms.DismissNotice(ctx, notice); err != nil {
 		return MemorySyncStatusView{}, err
 	}
 	return memorySyncView(ms.Status(ctx)), nil

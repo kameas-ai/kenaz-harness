@@ -170,7 +170,7 @@ export async function checkManifestFallback(currentVersion: string): Promise<voi
     channel: 'stable',
     downloadState: 'idle',
     notes: 'Update available (manual install required)',
-    releaseUrl: 'https://docs.kameas.ai/download',
+    releaseUrl: 'https://kenaz.kameas.ai/download/',
   };
   state.status.value = reconcile(synthetic);
 }

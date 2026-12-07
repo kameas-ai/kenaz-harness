@@ -5,7 +5,13 @@
  * Extends WP01 (code-block headers + Undo toast) with KaTeX math rendering.
  *
  * Features (WP01):
- *   - Renders `:source` (markdown string) via marked (GFM) + DOMPurify.
+ *   - Renders `:source` (markdown string) via marked (GFM) + the shared
+ *     `sanitize()` (lib/markdown/sanitize.ts). Model output never reaches
+ *     the DOM through any other path (HARNESSUI-001). KaTeX output is
+ *     spliced in after sanitising, into placeholders carrying a per-render
+ *     nonce the source text cannot forge.
+ *   - Links open in the user's browser via `client.openExternalURL`
+ *     (http(s)/mailto only); a click never navigates the app (HARNESSUI-003).
  *   - Detects fenced code blocks and wraps each in a `.code-block-wrap` div
  *     with a header bar: language label, copy-to-clipboard, save-as-artifact.
  *   - Copy: copies raw code text (not rendered HTML) to the clipboard.
@@ -45,10 +51,12 @@
 import { computed, ref, nextTick, onMounted, onUpdated, useTemplateRef, inject } from 'vue';
 import { Marked } from 'marked';
 import type { TokenizerExtension, RendererExtension, Tokens } from 'marked';
-import DOMPurify from 'dompurify';
 import katex from 'katex';
+import { sanitize, sanitizeKatexOutput } from '@/lib/markdown/sanitize';
+import { openSafeLink, openInNewWindow } from '@/lib/markdown/links';
 import { HarnessClientKey } from '@/lib/harnessClientContext';
 import type { HarnessClient } from '@/lib/harnessClient';
+import { servedUnavailable } from '@/lib/servedCapabilities';
 
 const props = defineProps<{
   /** Raw markdown source string. */
@@ -151,6 +159,10 @@ function renderKatex(tex: string, displayMode: boolean): string {
       throwOnError: false,
       output: 'html',
       trust: false,
+      // Bound \rule / \kern / sizing commands so math cannot be made to
+      // fill or push past the message bubble.
+      maxSize: 20,
+      maxExpand: 200,
     });
   } catch {
     // Hard fallback: wrap raw source in <code>.
@@ -160,6 +172,28 @@ function renderKatex(tex: string, displayMode: boolean): string {
       .replace(/>/g, '&gt;');
     return `<code class="math-fallback">${escaped}</code>`;
   }
+}
+
+/**
+ * KaTeX output carries inline `style` (box heights, vertical offsets) that
+ * the shared sanitizer rightly strips from model-authored markup. So the
+ * math renderers emit a placeholder instead, and the KaTeX HTML is spliced
+ * back in after `sanitize()` has run over everything else. The placeholder
+ * id embeds a fresh random nonce per render, so a placeholder typed into
+ * the source text cannot claim KaTeX's slot.
+ */
+let mathNonce = '';
+let mathSlots: string[] = [];
+
+function mathPlaceholder(katexHtml: string): string {
+  const i = mathSlots.push(katexHtml) - 1;
+  return `<span data-md-math="${mathNonce}-${i}"></span>`;
+}
+
+function newNonce(): string {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /**
@@ -190,7 +224,7 @@ const displayMathExtension: TokenizerExtension & RendererExtension = {
   },
   renderer(token: Tokens.Generic) {
     const text = (token as Tokens.Generic & { text: string }).text ?? '';
-    return `<div class="math-display">${renderKatex(text, true)}</div>\n`;
+    return `<div class="math-display">${mathPlaceholder(renderKatex(text, true))}</div>\n`;
   },
 };
 
@@ -232,7 +266,7 @@ const inlineMathExtension: TokenizerExtension & RendererExtension = {
   },
   renderer(token: Tokens.Generic) {
     const text = (token as Tokens.Generic & { text: string }).text ?? '';
-    return `<span class="math-inline">${renderKatex(text, false)}</span>`;
+    return `<span class="math-inline">${mathPlaceholder(renderKatex(text, false))}</span>`;
   },
 };
 
@@ -277,20 +311,23 @@ function buildMarkedWithCodeHeaders(): Marked {
 const html = computed(() => {
   if (!props.source) return '';
   const m = buildMarkedWithCodeHeaders();
+  mathNonce = newNonce();
+  mathSlots = [];
   const raw = m.parse(props.source, { async: false }) as string;
-  return DOMPurify.sanitize(raw, {
-    ADD_ATTR: ['target', 'rel', 'data-block-idx', 'aria-hidden', 'focusable'],
-    // Allow KaTeX spans and math wrappers. KaTeX output uses span.katex,
-    // span.katex-display, and many sub-spans — DOMPurify allows <span> by
-    // default; the katex-* class names pass through without extra config
-    // since DOMPurify does not filter class attribute values.
-    ADD_TAGS: ['math-inline', 'math-display'],
-  });
+  const nonce = mathNonce;
+  const slots = mathSlots;
+  mathSlots = [];
+  const clean = sanitize(raw);
+  if (!slots.length) return clean;
+  const re = new RegExp(`<span data-md-math="${nonce}-(\\d+)"></span>`, 'g');
+  return clean.replace(re, (_whole, idx: string) => sanitizeKatexOutput(slots[Number(idx)] ?? ''));
 });
 
 // ── header injection ──────────────────────────────────────────────────────
 
 const rootRef = useTemplateRef<HTMLElement>('root');
+
+const saveArtifactAvailable = servedUnavailable('session.saveArtifact') === null;
 
 /** Insert / update header bars above each .code-block-wrap. */
 function mountHeaders() {
@@ -333,8 +370,10 @@ function mountHeaders() {
     copyBtn.textContent = 'copy';
     btnGroup.appendChild(copyBtn);
 
-    // Save button (only when session context and client are present)
-    if (props.sessionId && props.messageId && client) {
+    // Save button (only when session context and client are present, and
+    // not in the workbench build: Sessions_SaveAsArtifact is not served,
+    // so the button would fail there, silently — HARNESSUI-010).
+    if (props.sessionId && props.messageId && client && saveArtifactAvailable) {
       const saveBtn = document.createElement('button');
       saveBtn.type = 'button';
       saveBtn.className = 'code-header-btn';
@@ -442,6 +481,14 @@ async function saveCode(blockIdx: number, btn: HTMLElement): Promise<void> {
 }
 
 function onDelegatedClick(event: Event): void {
+  // Links first: a click inside an <a> never navigates the app.
+  if (
+    openSafeLink(event, (url) =>
+      client ? client.openExternalURL(url) : openInNewWindow(url),
+    )
+  ) {
+    return;
+  }
   const target = (event.target as HTMLElement).closest('[data-action]') as HTMLElement | null;
   if (!target) return;
   const action = target.getAttribute('data-action');
@@ -491,11 +538,11 @@ async function undoSave(): Promise<void> {
       >
         <span class="font-ui text-sm text-ink">
           Saved as
-          <code class="font-mono text-[12px] text-ink-muted">{{ undoToast.title }}</code>.
+          <code class="font-mono text-small text-ink-muted">{{ undoToast.title }}</code>.
         </span>
         <button
           type="button"
-          class="font-ui text-[12px] uppercase tracking-[0.14em] text-accent hover:underline ml-3"
+          class="font-ui text-small uppercase tracking-eyebrow text-accent hover:underline ml-3"
           data-testid="undo-toast-button"
           @click.stop="undoSave"
         >
@@ -640,7 +687,7 @@ async function undoSave(): Promise<void> {
 .md-body :deep(.code-header-bar) {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: var(--space-8);
   background: var(--surface-2);
   border: 1px solid var(--border-muted);
   border-bottom: none;
@@ -651,7 +698,7 @@ async function undoSave(): Promise<void> {
 
 .md-body :deep(.code-header-lang) {
   font-family: var(--font-ui);
-  font-size: 10px;
+  font-size: var(--type-eyebrow-size);
   text-transform: uppercase;
   letter-spacing: 0.16em;
   color: var(--ink-subtle);
@@ -660,13 +707,13 @@ async function undoSave(): Promise<void> {
 .md-body :deep(.code-header-actions) {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  gap: var(--space-4);
   margin-left: auto;
 }
 
 .md-body :deep(.code-header-btn) {
   font-family: var(--font-ui);
-  font-size: 10px;
+  font-size: var(--type-eyebrow-size);
   text-transform: uppercase;
   letter-spacing: 0.16em;
   padding: 0.15em 0.5em;
@@ -696,11 +743,11 @@ async function undoSave(): Promise<void> {
   z-index: 50;
   display: flex;
   align-items: center;
-  padding: 0.6rem 1rem;
+  padding: var(--space-10) var(--space-16);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-muted);
   background: var(--surface-1);
-  box-shadow: var(--shadow-lg, 0 4px 6px -1px rgb(0 0 0 / 0.1)); /* css-tokens-allow: shadow fallback for older render paths */
+  box-shadow: 0 6px 18px var(--modal-shadow);
 }
 
 .undo-fade-enter-active,
@@ -716,8 +763,17 @@ async function undoSave(): Promise<void> {
 /*
  * .math-display wraps KaTeX display-mode output. We add block-level
  * centering and vertical margin so display equations stand out visually.
- * .math-inline wraps inline KaTeX output; no special block layout needed.
+ * .math-inline wraps inline KaTeX output.
  * .math-fallback is used when KaTeX fails to render (raw TeX in <code>).
+ *
+ * Containment (review-harness-525 O1): KaTeX keeps its inline styles,
+ * and `maxSize` bounds each kern or raise but not their sum, so
+ * `\kern{-20em}\kern{-20em}…` or `\mathrlap` can paint text far outside
+ * the bubble, over other content in the pane. Both wrappers clip: the
+ * display wrapper by its overflow-x scroll box, the inline one as an
+ * inline-block with `overflow: clip`, which (unlike `hidden`) keeps the
+ * box's baseline on the text's, so inline math stays aligned. Checked in
+ * Chrome: the kerned text was painted ~1160px outside before, none after.
  */
 .md-body :deep(.math-display) {
   display: block;
@@ -726,7 +782,17 @@ async function undoSave(): Promise<void> {
   overflow-x: auto;
 }
 .md-body :deep(.math-inline) {
-  display: inline;
+  display: inline-block;
+  max-width: 100%;
+  overflow: clip;
+  vertical-align: baseline;
+}
+/* Model-authored images and SVG cannot outgrow the bubble
+   (review-harness-525 O4). */
+.md-body :deep(img),
+.md-body :deep(svg) {
+  max-width: 100%;
+  height: auto;
 }
 .md-body :deep(.math-fallback) {
   font-family: var(--font-mono);

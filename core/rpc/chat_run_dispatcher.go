@@ -4,8 +4,10 @@
 // manager, the LLM view and the in-process event bus; core/scheduler must
 // not import core/rpc.
 //
-// Design (spec.md §5.2): reload the row, render the prompt, create a
-// session, append the rendered prompt as the user turn, start the stream
+// Design (spec.md §5.2): reload the row, render the prompt, resolve the
+// schedule's ONE conversation (create it on the first fire, continue it on
+// every later one — sessions/0348), append the rendered prompt as a new
+// user turn, start the stream
 // through the SAME production surface the interactive chat path uses
 // (llmview.API.StartStream, not a second chat stack), and await the
 // terminal "llm:stream-closed" event on the in-process EventBus —
@@ -26,6 +28,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/kameas-ai/kenaz-harness/core/logging"
@@ -34,6 +37,7 @@ import (
 	sessionsview "github.com/kameas-ai/kenaz-harness/core/rpc/views/sessions"
 	"github.com/kameas-ai/kenaz-harness/core/runposture"
 	"github.com/kameas-ai/kenaz-harness/core/scheduler"
+	"github.com/kameas-ai/kenaz-harness/core/session"
 )
 
 // defaultDispatchTimeout bounds how long DispatchChatRun waits for the
@@ -51,9 +55,24 @@ type ChatRunDispatcherDeps struct {
 	// edits (model, sink, template) take effect without re-registering
 	// the cron schedule (spec.md §5.2 step 1).
 	Store scheduler.ScheduledChatStore
-	// Sessions creates the headless session and appends the rendered
-	// prompt as its opening user turn.
+	// Sessions creates the schedule's conversation on its first fire and
+	// appends each fire's rendered prompt to it as a new user turn.
 	Sessions sessionsview.SessionsAPI
+	// ActiveRuns reports whether a turn is still executing in a session —
+	// the chat runner (*chat.ChatRunner). A fire whose conversation has a
+	// live turn (the previous run outliving its dispatch timeout, or one
+	// the user started) is skipped and recorded as such rather than run
+	// as a second, concurrent turn in one session. nil only detects
+	// overlap within this dispatcher (one dispatch per schedule at a
+	// time); production wires the runner (api.go).
+	ActiveRuns llmview.ActiveRunChecker
+	// PausedTurns reports whether a turn in a session is paused awaiting
+	// provider credentials (the chat runner's key-rotation pause). Such a
+	// turn is not "active" — it has no running sub — yet RedriveLastTurn
+	// can re-run it in the session at any time, so a fire in that
+	// conversation is skipped too. nil disables the check; production
+	// wires the runner (api.go).
+	PausedTurns PausedTurnChecker
 	// LLM is the same production LLM view the interactive chat surface
 	// calls — StartStream is dispatched through the ONE chat stack that
 	// exists, not a second one built for scheduling (spec.md §1.3).
@@ -98,8 +117,40 @@ type ChatRunDispatcherDeps struct {
 	// rather than run unrestricted; an uncontained (user, no allowlist)
 	// run is unaffected.
 	Containment *ScheduledRunContainmentRegistry
+	// Compactor enforces the schedule's context budget on its reused
+	// conversation (scheduled-chat-context-budget): before a fire appends
+	// its prompt, a conversation over context_budget_tokens keeps its
+	// newest keep_recent_runs runs verbatim and folds the rest into one
+	// rolling summary; a fire that still ends "session full" compacts
+	// and retries once. Production wires chat.ScheduledBudgetCompactor
+	// over the chat stack's compaction deps (api.go). nil (compaction
+	// unavailable: HARNESS_COMPACTION=off, no engine) leaves every fire
+	// replaying the whole conversation, as before the budget existed.
+	Compactor ScheduledConversationCompactor
 	// Timeout overrides defaultDispatchTimeout. Zero uses the default.
 	Timeout time.Duration
+}
+
+// ScheduledConversationCompactor is the seam onto the per-schedule
+// context budget. *chat.ScheduledBudgetCompactor implements it.
+type ScheduledConversationCompactor interface {
+	CompactForSchedule(ctx context.Context, sessionID, profileID, modelOverride string, b chat.ScheduledBudget) (chat.ScheduledBudgetOutcome, error)
+}
+
+// promptHistoryDepth bounds how many history rows a fire reads to find
+// its schedule's run boundaries (prompt_message_id). Only runs still in
+// the active conversation matter — at most keep_recent_runs plus the
+// runs since the last compaction — so this is far above what is used.
+const promptHistoryDepth = 200
+
+// PausedTurnChecker is the seam onto the chat runner's paused-for-key-
+// rotation turns. *chat.ChatRunner implements it.
+type PausedTurnChecker interface {
+	HasPausedTurnIn(sessionID string) bool
+	// SubStillLive reports whether a sub is executing or paused (and so
+	// redrivable). The containment watcher does not give up on a run
+	// while one of its own subs is.
+	SubStillLive(subID string) bool
 }
 
 // BannerPublisher is the minimal seam LiveChatRunDispatcher needs to
@@ -113,6 +164,62 @@ type BannerPublisher interface {
 // LiveChatRunDispatcher is the production scheduler.ChatRunDispatcher.
 type LiveChatRunDispatcher struct {
 	deps ChatRunDispatcherDeps
+
+	// inflight holds the schedule ids with a dispatch in progress, so a
+	// RunNow racing a cron fire of the same schedule (or two overlapping
+	// fires) cannot both pass the active-turn check before either has
+	// started its stream.
+	mu       sync.Mutex
+	inflight map[string]bool
+}
+
+// skipReasonInFlight / skipReasonActiveTurn are the history Error text of
+// a skipped fire (Status scheduler.ChatRunStatusSkipped).
+const (
+	skipReasonInFlight   = "skipped: this schedule's previous run is still in progress"
+	skipReasonActiveTurn = "skipped: a turn is still running in this schedule's conversation (the previous run, or one started there by hand), so this fire did not start another"
+	skipReasonPausedTurn = "skipped: a turn in this schedule's conversation is paused awaiting provider credentials; it resumes once the key is rotated, so this fire did not start another"
+	// skipReasonBusyAfterCompaction: a turn started in the conversation
+	// while this fire was summarising older runs.
+	skipReasonBusyAfterCompaction = "skipped: a turn started in this schedule's conversation while older runs were being summarised, so this fire did not start another"
+	// failReasonSessionFull is the history Error of a fire that ran out
+	// of context window even after the budget compacted and retried.
+	failReasonSessionFull = "the conversation no longer fits the model's context window, even after summarising older runs and retrying once; this fire was not answered. Lower the schedule's context budget or keep fewer runs verbatim, or delete the conversation to start a new one"
+	// failReasonSessionFullNoRetry: the same, when the retry never
+	// started — nothing older was left to summarise, or summarising
+	// failed (the cause is appended).
+	failReasonSessionFullNoRetry = "the conversation no longer fits the model's context window and no older runs could be summarised to make room, so this fire was not answered. Lower the schedule's context budget or keep fewer runs verbatim, or delete the conversation to start a new one"
+	// failReasonSessionFullRanTools: the turn had already delivered
+	// output or run tools before it ran out of room; re-running it could
+	// repeat their effects (a mail sent twice), the same rule the chat
+	// runner applies to its own partial-turn resume.
+	failReasonSessionFullRanTools = "the conversation ran out of the model's context window after this run had already produced output or run tools; it was not retried, because re-running it could repeat what the tools did. Lower the schedule's context budget or keep fewer runs verbatim"
+	// failReasonSessionFullBusy: a turn started in the conversation
+	// while the retry was summarising; the retry does not run beside it.
+	failReasonSessionFullBusy = "the conversation ran out of the model's context window, and a turn started in it while older runs were being summarised, so this fire was not retried beside it"
+	// failReasonSessionFullRestartFailed: the retry compacted but its
+	// stream could not start (the cause is appended).
+	failReasonSessionFullRestartFailed = "the conversation ran out of the model's context window; older runs were summarised, but the retry could not start"
+)
+
+// claim marks id in flight and reports whether it was free.
+func (d *LiveChatRunDispatcher) claim(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.inflight[id] {
+		return false
+	}
+	if d.inflight == nil {
+		d.inflight = map[string]bool{}
+	}
+	d.inflight[id] = true
+	return true
+}
+
+func (d *LiveChatRunDispatcher) unclaim(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.inflight, id)
 }
 
 // NewChatRunDispatcher constructs a LiveChatRunDispatcher over deps.
@@ -122,6 +229,12 @@ func NewChatRunDispatcher(deps ChatRunDispatcherDeps) *LiveChatRunDispatcher {
 	}
 	return &LiveChatRunDispatcher{deps: deps}
 }
+
+// ReportsRunStart implements scheduler.RunStartReporter: DispatchChatRun
+// calls scheduler.MarkRunDispatched just before it appends the prompt.
+func (d *LiveChatRunDispatcher) ReportsRunStart() {}
+
+var _ scheduler.RunStartReporter = (*LiveChatRunDispatcher)(nil)
 
 // DispatchChatRun implements scheduler.ChatRunDispatcher.
 //
@@ -221,36 +334,93 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 		model = d.deps.DefaultModel(profileID)
 	}
 
-	// Step 4: create a headless session.
+	// One dispatch per schedule at a time (see LiveChatRunDispatcher.
+	// inflight). Taken before the conversation is resolved, so the
+	// active-turn check below cannot race a sibling dispatch's StartStream.
+	if !d.claim(id) {
+		return skippedRecord(rec.SessionID, now, skipReasonInFlight), nil
+	}
+	defer d.unclaim(id)
+
+	// Step 4 (sessions/0348): the schedule's ONE conversation. The first
+	// fire creates it; every later fire continues it.
 	if d.deps.Sessions == nil {
 		return failedRecord(now, "no sessions API wired"), nil
 	}
-	sessionName := rec.Name
-	if sessionName == "" {
-		sessionName = "Scheduled chat run"
+	sess, created, skipReason, serr := d.conversation(ctx, rec)
+	if serr != "" {
+		return failedRecord(now, serr), nil
 	}
-	sess, cerr := d.deps.Sessions.Create(ctx, "Scheduled: "+sessionName)
-	if cerr != nil {
-		return failedRecord(now, fmt.Sprintf("create session: %v", cerr)), nil
+	if skipReason != "" {
+		return skippedRecord(sess.ID, now, skipReason), nil
 	}
 	// model-scheduled-jobs-01PMSJ01 WP06: record this session's origin
 	// for the lifetime of the dispatch, so a filesystem-permission denial
 	// mid-run (core/tools/fs.RecordingPrompter, wired at
 	// builtins_wiring.go) can attribute its blocked_permission_requests
 	// row to THIS scheduled run rather than defaulting to "interactive".
-	// Cleared on every return path via defer — the run is over either
-	// way once DispatchChatRun returns.
+	// Set again on every fire of the reused conversation (an overwrite,
+	// same value) and cleared on every return path via defer, so a turn
+	// the user runs in the conversation between fires reads as
+	// interactive. Only one dispatch per schedule runs at a time (claim
+	// above) and no two schedules share a conversation, so one fire's
+	// Clear cannot drop another's Set.
 	if d.deps.Origins != nil {
 		d.deps.Origins.Set(sess.ID, id)
 		defer d.deps.Origins.Clear(sess.ID)
 	}
-	// WP02 (H-1): contain the session before its first turn. Released
-	// when one of the run's OWN streams ends — this sub or a key-rotation
-	// redrive of it (ownStreams, below; releaseOnOwnTerminal after a
-	// timeout) — never at the timeout itself, and never on another
-	// stream in the same session (see ScheduledRunContainmentRegistry).
+	// WP02 (H-1): contain the session before this fire's turn — re-armed
+	// on every fire of the reused conversation. Released when one of THIS
+	// run's own streams ends — this sub or a key-rotation redrive of it
+	// (ownStreams, below; releaseOnOwnTerminal after a timeout) — never at
+	// the timeout itself, and never on another stream in the same session
+	// (see ScheduledRunContainmentRegistry). The generation makes that
+	// release specific to this fire: a late release from an earlier run
+	// of the conversation cannot end this one's containment.
+	// scheduled-chat-context-budget: enforce the schedule's context
+	// budget BEFORE this fire's prompt is appended and before its
+	// containment is armed — the summariser runs no tools, and the
+	// containment generation must bind exactly the scheduled turn. A
+	// conversation this fire just created has nothing to compact.
+	var budget budgetAccount
+	var runStarts []string
+	if !created && d.deps.Compactor != nil {
+		runStarts = d.runStartIDs(ctx, id)
+		// model (the override, or what the default resolved to) is the
+		// summariser fallback and the window that caps the budget.
+		budget.add(d.deps.Compactor.CompactForSchedule(ctx, sess.ID, profileID, model, chat.ScheduledBudget{
+			BudgetTokens:   rec.EffectiveContextBudget(),
+			KeepRecentRuns: rec.EffectiveKeepRecentRuns(),
+			MemoryFocus:    rec.MemoryFocus,
+			RunStartIDs:    runStarts,
+			PendingPrompt:  prompt,
+		}))
+		if budget.attempted {
+			// The summary call took time: a turn the user started in the
+			// conversation meanwhile must not get a concurrent one.
+			if d.conversationBusy(sess.ID) {
+				r := skippedRecord(sess.ID, now, skipReasonBusyAfterCompaction)
+				budget.apply(&r)
+				return r, nil
+			}
+		}
+	}
+
+	// The cron engine's Stop (app quit) cancels ctx. Until the prompt is
+	// written nothing has run — the budget pass above is only a summary
+	// call, which is where a quit usually lands — so return here without
+	// marking the run started: the engine records "skipped" and a
+	// one-shot is not used up (scheduler.RunStartReporter).
+	if ctx.Err() != nil {
+		r := skippedRecord(sess.ID, now, fmt.Sprintf("cancelled before the prompt was written: %v", ctx.Err()))
+		r.Model = model
+		budget.apply(&r)
+		return r, nil
+	}
+
+	var containGen uint64
 	if containment.Contained {
-		d.deps.Containment.Contain(sess.ID, id, containment.Allow)
+		containGen = d.deps.Containment.Contain(sess.ID, id, containment.Allow)
 	}
 
 	// Step 5: append the rendered prompt as the user turn BEFORE calling
@@ -261,10 +431,21 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 	// LLM_StartStream). This append is the turn's ONLY write: the chat
 	// runner never persists a user turn (chat-single-writer-01DOGF0G).
 	// Without it, StartStream runs with no user message at all.
-	if _, aerr := d.deps.Sessions.AppendMessage(ctx, sess.ID, "user", prompt); aerr != nil {
+	//
+	// The prompt row is this fire's first durable effect on the
+	// conversation, so tell the cron engine the run has started: from
+	// here on, a Stop that cancels ctx uses the attempt up instead of
+	// leaving a one-shot to fire again (scheduler.RunStartReporter).
+	scheduler.MarkRunDispatched(ctx)
+	promptMsg, aerr := d.deps.Sessions.AppendMessage(ctx, sess.ID, "user", prompt)
+	if aerr != nil {
+		if containment.Contained {
+			d.deps.Containment.Release(sess.ID, containGen)
+		}
 		r := failedRecord2(sess.ID, now, fmt.Sprintf("append prompt: %v", aerr))
 		r.Model = model
-		d.discardEmptyFailedSession(ctx, &r, prompt)
+		budget.apply(&r)
+		d.discardNewEmptySession(ctx, id, created, &r, prompt)
 		return r, nil
 	}
 
@@ -278,38 +459,49 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 	subCh, cancel := d.deps.Bus.Subscribe(64, "llm:stream-closed", topicAuthResumed)
 	defer cancel()
 
-	subID, serr := d.deps.LLM.StartStream(ctx, profileID, sess.ID, rec.Model)
-	if serr != nil {
+	// Answer exactly THIS fire's prompt row (see startOwnStream).
+	subID, sterr := d.startOwnStream(ctx, profileID, sess.ID, rec.Model, promptMsg.ID)
+	if sterr != nil {
 		// No stream started, so nothing can run under the containment.
 		if containment.Contained {
-			d.deps.Containment.Release(sess.ID)
+			d.deps.Containment.Release(sess.ID, containGen)
 		}
-		r := failedRecord2(sess.ID, now, fmt.Sprintf("start stream: %v", serr))
+		r := failedRecord2(sess.ID, now, fmt.Sprintf("start stream: %v", sterr))
 		r.Model = model
-		d.discardEmptyFailedSession(ctx, &r, prompt)
+		r.PromptMessageID = promptMsg.ID
+		budget.apply(&r)
+		d.discardNewEmptySession(ctx, id, created, &r, prompt)
 		return r, nil
 	}
 
 	// WP02 re-review: the run's OWN streams — this sub plus any
 	// key-rotation redrive of it — decide when containment ends; a
 	// stream someone else runs in the same session never does.
-	own := newOwnStreams(sess.ID, subID)
+	own := newOwnStreams(sess.ID, subID, containGen)
 
 	log.Info("scheduler.chat_dispatch.started",
 		"chat_run_id", id, "session_id", sess.ID, "sub_id", subID,
+		"continued_conversation", !created,
 		"output_sink_kind", sinkKind, "output_sink_path", sinkPath)
 
 	deadline := time.NewTimer(d.deps.Timeout)
 	defer deadline.Stop()
+	// retried: the one session-full retry this fire may make;
+	// noRetryReason: why it did not start ("" once it has).
+	retried, noRetryReason := false, ""
 
 	for {
 		select {
 		case ev, ok := <-subCh:
 			if !ok {
-				return failedRecord2(sess.ID, now, "event bus subscription closed before a terminal event arrived"), nil
+				r := failedRecord2(sess.ID, now, "event bus subscription closed before a terminal event arrived")
+				r.Model = model
+				r.PromptMessageID = promptMsg.ID
+				budget.apply(&r)
+				return r, nil
 			}
 			if containment.Contained && own.observe(ev) {
-				d.deps.Containment.Release(sess.ID)
+				d.deps.Containment.Release(sess.ID, own.gen)
 			}
 			payload, ok := ev.Payload.(chat.StreamClosedPayload)
 			if !ok {
@@ -320,13 +512,45 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 			if payload.SubID != subID {
 				continue // another stream's terminal event; keep waiting.
 			}
-			histRec := d.buildRecord(ctx, sess.ID, now, payload)
+			sessionFull := payload.ErrorKind == chat.StreamClosedErrorKindSessionFull
+			if sessionFull && !retried && !created && d.deps.Compactor != nil {
+				// Session-full safety net: the conversation outgrew the
+				// window anyway (the budget pass failed, or this run's
+				// own rows are large). Compact once more — forced, this
+				// prompt kept — and answer the same prompt row again.
+				// Once only: a second session-full is recorded, not
+				// looped on.
+				retried = true
+				nsub, ngen, why := d.retryAfterSessionFull(ctx, rec, containment, sess.ID, profileID, model, promptMsg.ID, payload, append(append([]string(nil), runStarts...), promptMsg.ID), &budget)
+				noRetryReason = why
+				if why == "" {
+					subID = nsub
+					own = newOwnStreams(sess.ID, nsub, ngen)
+					deadline.Reset(d.deps.Timeout)
+					log.Info("scheduler.chat_dispatch.session_full_retry",
+						"chat_run_id", id, "session_id", sess.ID, "sub_id", nsub)
+					continue
+				}
+			}
+			histRec := d.buildRecord(ctx, sess.ID, promptMsg.ID, now, payload)
 			histRec.Model = model
+			if sessionFull && d.deps.Compactor != nil && !created {
+				histRec.Error = failReasonSessionFull
+				if noRetryReason != "" {
+					histRec.Error = noRetryReason
+				}
+				if budget.err != nil {
+					histRec.Error += fmt.Sprintf(" (summarising older runs failed: %v)", budget.err)
+				}
+			}
+			budget.apply(&histRec)
 			// The run is over (terminal event), so a failure that never
-			// produced an assistant message leaves an empty session
-			// nobody will open: delete it. Not on timeout / ctx-cancel
-			// below — the run may still be executing there.
-			d.discardEmptyFailedSession(ctx, &histRec, prompt)
+			// produced an assistant message in a conversation THIS fire
+			// created leaves an empty session nobody will open: delete
+			// it. A continued conversation is never deleted. Not on
+			// timeout / ctx-cancel below — the run may still be
+			// executing there.
+			d.discardNewEmptySession(ctx, id, created, &histRec, prompt)
 			if sinkKind == "banner" {
 				d.deliverBanner(id, rec.Name, histRec.SessionID, histRec)
 			}
@@ -337,6 +561,8 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 			}
 			histRec := failedRecord2(sess.ID, now, fmt.Sprintf("timed out after %s waiting for the run to finish", d.deps.Timeout))
 			histRec.Model = model
+			histRec.PromptMessageID = promptMsg.ID
+			budget.apply(&histRec)
 			if sinkKind == "banner" {
 				d.deliverBanner(id, rec.Name, histRec.SessionID, histRec)
 			}
@@ -347,6 +573,8 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 			}
 			histRec := failedRecord2(sess.ID, now, fmt.Sprintf("context cancelled while awaiting completion: %v", ctx.Err()))
 			histRec.Model = model
+			histRec.PromptMessageID = promptMsg.ID
+			budget.apply(&histRec)
 			if sinkKind == "banner" {
 				d.deliverBanner(id, rec.Name, histRec.SessionID, histRec)
 			}
@@ -355,11 +583,17 @@ func (d *LiveChatRunDispatcher) DispatchChatRun(ctx context.Context, job schedul
 	}
 }
 
-// containmentWatchMax bounds how long releaseOnOwnTerminal waits. A
-// session whose stream never terminates (an auth-paused turn nobody
-// redrives) stays contained when the watch gives up — the fail-safe
-// direction — and the watcher goroutine does not leak.
-const containmentWatchMax = 24 * time.Hour
+// containmentWatchMax bounds how long releaseOnOwnTerminal waits before
+// it re-checks the run. While one of the run's own subs is still live —
+// executing, or paused for key rotation and so redrivable at any time
+// (PausedTurns.SubStillLive) — the watch is extended: a redrive days
+// later must still be seen ending. A paused turn that is dropped instead
+// is closed by the runner ("abandoned"), which the watch sees as the
+// run's own terminal. Only a run whose subs are neither live nor ever
+// observed ending stays contained when the watch gives up — the
+// fail-safe direction — and the watcher goroutine does not leak. A var so
+// tests can shorten it.
+var containmentWatchMax = 24 * time.Hour
 
 // topicAuthResumed is the chat runner's redrive announcement
 // (chat.AuthResumedPayload), which links a key-rotation redrive's new sub
@@ -380,10 +614,13 @@ type ownStreams struct {
 	owned       map[string]bool
 	endedOthers map[string]bool
 	released    bool
+	// gen is the containment generation this run armed (Contain's return);
+	// its release presents it, so it can only end its own binding.
+	gen uint64
 }
 
-func newOwnStreams(sessionID, subID string) *ownStreams {
-	return &ownStreams{sessionID: sessionID, owned: map[string]bool{subID: true}, endedOthers: map[string]bool{}}
+func newOwnStreams(sessionID, subID string, gen uint64) *ownStreams {
+	return &ownStreams{sessionID: sessionID, owned: map[string]bool{subID: true}, endedOthers: map[string]bool{}, gen: gen}
 }
 
 // observe feeds one bus event and reports whether it is the moment the
@@ -431,16 +668,17 @@ func (d *LiveChatRunDispatcher) releaseOnOwnTerminal(own *ownStreams, pending <-
 				drained = true
 			} else if own.observe(ev) {
 				cancel()
-				d.deps.Containment.Release(own.sessionID)
+				d.deps.Containment.Release(own.sessionID, own.gen)
 				return
 			}
 		default:
 			drained = true
 		}
 	}
+	watchMax := containmentWatchMax
 	go func() {
 		defer cancel()
-		timer := time.NewTimer(containmentWatchMax)
+		timer := time.NewTimer(watchMax)
 		defer timer.Stop()
 		for {
 			select {
@@ -449,14 +687,35 @@ func (d *LiveChatRunDispatcher) releaseOnOwnTerminal(own *ownStreams, pending <-
 					return
 				}
 				if own.observe(ev) {
-					d.deps.Containment.Release(own.sessionID)
+					d.deps.Containment.Release(own.sessionID, own.gen)
 					return
 				}
 			case <-timer.C:
+				if d.ownSubLive(own) {
+					timer.Reset(watchMax)
+					continue
+				}
 				return
 			}
 		}
 	}()
+}
+
+// ownSubLive reports whether the run may still be running (see
+// containmentWatchMax): one of its own subs is executing or paused, or a
+// turn is executing in its session — a redrive of the run whose link
+// (auth-resumed) the watch has not seen yet. The latter can also be a
+// user's turn; that only keeps the WATCH alive, never the containment.
+// Without the seams nothing is known to be live.
+func (d *LiveChatRunDispatcher) ownSubLive(own *ownStreams) bool {
+	if d.deps.PausedTurns != nil {
+		for sub := range own.owned {
+			if d.deps.PausedTurns.SubStillLive(sub) {
+				return true
+			}
+		}
+	}
+	return d.deps.ActiveRuns != nil && d.deps.ActiveRuns.HasActiveRun(own.sessionID)
 }
 
 // deliverBanner publishes TopicScheduledChatBanner with this run's
@@ -479,13 +738,18 @@ func (d *LiveChatRunDispatcher) deliverBanner(chatRunID, name, sessionID string,
 // buildRecord translates the terminal payload's Reason/ErrorKind into a
 // ChatRunHistoryRecord.Status and reads the assistant reply back from
 // PERSISTED history, not from the stream (spec.md §5.2 step 8 / D-4 — the
-// stream is drop-tolerant, history is not).
-func (d *LiveChatRunDispatcher) buildRecord(ctx context.Context, sessionID string, startedAt time.Time, payload chat.StreamClosedPayload) scheduler.ChatRunHistoryRecord {
+// stream is drop-tolerant, history is not). Snippet and cost come from
+// THIS run's turn only (the rows spanned by promptID, runTurnRows): the
+// conversation also holds every earlier run and any turn the user ran in
+// it, so neither "the last assistant row" nor the session's cumulative
+// usage answers what this run did or cost.
+func (d *LiveChatRunDispatcher) buildRecord(ctx context.Context, sessionID, promptID string, startedAt time.Time, payload chat.StreamClosedPayload) scheduler.ChatRunHistoryRecord {
 	ended := time.Now().UTC()
 	rec := scheduler.ChatRunHistoryRecord{
-		SessionID: sessionID,
-		StartedAt: startedAt,
-		EndedAt:   &ended,
+		SessionID:       sessionID,
+		StartedAt:       startedAt,
+		EndedAt:         &ended,
+		PromptMessageID: promptID,
 	}
 	switch {
 	case payload.Reason == "completed" && payload.FinishReason == "paused":
@@ -507,16 +771,57 @@ func (d *LiveChatRunDispatcher) buildRecord(ctx context.Context, sessionID strin
 		}
 	}
 	if d.deps.Sessions != nil {
-		if snippet, ok := lastAssistantSnippet(ctx, d.deps.Sessions, sessionID); ok {
-			rec.OutputSnippet = snippet
-		}
-		// The run's cost: each scheduled run owns its session, so the
-		// session's cumulative usage at the terminal event IS the run's.
-		if usage, err := d.deps.Sessions.GetUsage(ctx, sessionID); err == nil {
-			rec.CostUSD = usage.CostUSD
+		if msgs, err := d.deps.Sessions.ListMessages(ctx, sessionID); err == nil {
+			turn := runTurnRows(msgs, promptID)
+			rec.OutputSnippet = lastAssistantSnippet(turn)
+			rec.CostUSD = turnCost(turn)
 		}
 	}
 	return rec
+}
+
+// runTurnRows returns the rows the turn opened by user message promptID
+// wrote: every later row whose TurnSpanID is promptID, plus — for rows
+// written without span metadata — the unspanned non-user rows before the
+// next user message. Rows of any other turn (an earlier run, a turn the
+// user ran in the conversation) are excluded. nil when promptID is not in
+// msgs.
+func runTurnRows(msgs []sessionsview.Message, promptID string) []sessionsview.Message {
+	start := -1
+	for i, m := range msgs {
+		if m.ID == promptID {
+			start = i
+			break
+		}
+	}
+	if start < 0 || promptID == "" {
+		return nil
+	}
+	var out []sessionsview.Message
+	otherTurnBegan := false
+	for _, m := range msgs[start+1:] {
+		switch {
+		case m.TurnSpanID == promptID:
+			out = append(out, m)
+		case m.Role == "user":
+			otherTurnBegan = true
+		case m.TurnSpanID == "" && !otherTurnBegan:
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// turnCost sums the per-row cost the usage pipeline recorded on a turn's
+// rows (session_messages.cost_usd). Rows with no recorded cost add 0.
+func turnCost(rows []sessionsview.Message) float64 {
+	var total float64
+	for _, m := range rows {
+		if m.CostUSD != nil {
+			total += *m.CostUSD
+		}
+	}
+	return total
 }
 
 // discardEmptyFailedSession deletes the run's session when a failed run
@@ -553,25 +858,245 @@ func (d *LiveChatRunDispatcher) discardEmptyFailedSession(ctx context.Context, r
 	rec.SessionID = ""
 }
 
-// lastAssistantSnippet reads the persisted assistant reply back from
-// session history (never from the stream — spec.md D-4), truncated to a
-// reasonable snippet length.
-func lastAssistantSnippet(ctx context.Context, sessionsAPI sessionsview.SessionsAPI, sessionID string) (string, bool) {
-	msgs, err := sessionsAPI.ListMessages(ctx, sessionID)
-	if err != nil {
-		return "", false
+// discardNewEmptySession applies discardEmptyFailedSession only to a
+// conversation THIS fire created (sessions/0348): a continued conversation
+// holds earlier runs and is never deleted, whatever this fire left in it.
+// When the new session is deleted the schedule's stored link is cleared
+// too, so the next fire starts a fresh conversation instead of chasing a
+// deleted id.
+func (d *LiveChatRunDispatcher) discardNewEmptySession(ctx context.Context, chatRunID string, created bool, rec *scheduler.ChatRunHistoryRecord, prompt string) {
+	if !created {
+		return
 	}
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == "assistant" && msgs[i].Content != "" {
+	sessionID := rec.SessionID
+	d.discardEmptyFailedSession(ctx, rec, prompt)
+	if rec.SessionID == "" && sessionID != "" && d.deps.Store != nil {
+		if err := d.deps.Store.SetSessionID(context.WithoutCancel(ctx), chatRunID, ""); err != nil {
+			logging.L().Warn("scheduler.chat_dispatch.clear_conversation_failed",
+				"chat_run_id", chatRunID, "error", err.Error())
+		}
+	}
+}
+
+// conversation resolves the session this fire runs in (sessions/0348):
+// the schedule's stored conversation when it still exists, else a new
+// "Scheduled: <name>" session whose id is stored on the schedule. A
+// non-empty skipReason means the stored conversation is busy — a turn is
+// executing (ActiveRuns) or paused awaiting credentials (PausedTurns) —
+// and the fire must not start a second turn there. A non-empty failure is
+// the history Error for a fire that cannot proceed.
+func (d *LiveChatRunDispatcher) conversation(ctx context.Context, rec scheduler.ChatRunRecord) (sess sessionsview.Session, created bool, skipReason, failure string) {
+	if rec.SessionID != "" {
+		existing, err := d.deps.Sessions.Get(ctx, rec.SessionID)
+		switch {
+		case err == nil:
+			if d.deps.ActiveRuns != nil && d.deps.ActiveRuns.HasActiveRun(existing.ID) {
+				return existing, false, skipReasonActiveTurn, ""
+			}
+			if d.deps.PausedTurns != nil && d.deps.PausedTurns.HasPausedTurnIn(existing.ID) {
+				return existing, false, skipReasonPausedTurn, ""
+			}
+			return existing, false, "", ""
+		case errors.Is(err, session.ErrSessionNotFound):
+			// The user deleted the conversation: start a new one below.
+			logging.L().Info("scheduler.chat_dispatch.conversation_gone",
+				"chat_run_id", rec.ID, "session_id", rec.SessionID)
+		default:
+			// Cannot tell whether it still exists; creating a second
+			// conversation on a transient read error would split the
+			// schedule's history, so this fire fails instead.
+			return sessionsview.Session{}, false, "", fmt.Sprintf("look up the schedule's conversation: %v", err)
+		}
+	}
+	name := rec.Name
+	if name == "" {
+		name = "Scheduled chat run"
+	}
+	fresh, err := d.deps.Sessions.Create(ctx, "Scheduled: "+name)
+	if err != nil {
+		return sessionsview.Session{}, false, "", fmt.Sprintf("create session: %v", err)
+	}
+	if serr := d.deps.Store.SetSessionID(ctx, rec.ID, fresh.ID); serr != nil {
+		// The run still proceeds in the new session; the next fire,
+		// finding no link, starts another conversation. Logged, because
+		// that is exactly the one-chat-per-fire behaviour this column
+		// exists to end.
+		logging.L().Warn("scheduler.chat_dispatch.store_conversation_failed",
+			"chat_run_id", rec.ID, "session_id", fresh.ID, "error", serr.Error())
+	}
+	return fresh, true, "", ""
+}
+
+// lastAssistantSnippet returns the newest non-empty assistant reply among
+// a run's turn rows (read back from persisted history, never from the
+// stream — spec.md D-4), truncated to a reasonable snippet length.
+func lastAssistantSnippet(rows []sessionsview.Message) string {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].Role == "assistant" && rows[i].Content != "" {
 			const maxSnippet = 2000
-			c := msgs[i].Content
+			c := rows[i].Content
 			if len(c) > maxSnippet {
 				c = c[:maxSnippet]
 			}
-			return c, true
+			return c
 		}
 	}
-	return "", false
+	return ""
+}
+
+// startOwnStream answers exactly the prompt row promptID, never "the
+// newest user row": the conversation is shared with the user, and a
+// message they send between the append and this call would otherwise be
+// the turn this run answers (and runs contained), with the scheduled
+// prompt never answered. A view that cannot target a row is refused
+// rather than risked.
+func (d *LiveChatRunDispatcher) startOwnStream(ctx context.Context, profileID, sessionID, model, promptID string) (string, error) {
+	ts, ok := d.deps.LLM.(llmview.MessageTargetedStreamer)
+	if !ok {
+		return "", errors.New("the LLM view cannot start a stream for a specific message, so a scheduled run could answer another turn in its conversation")
+	}
+	return ts.StartStreamForMessage(ctx, profileID, sessionID, model, promptID)
+}
+
+// runStartIDs returns the session rows this schedule's earlier fires
+// appended their prompts as — the run boundaries the context budget
+// counts (scheduled_chat_run_history.prompt_message_id, sessions/0349).
+// A read failure returns none: the budget then counts every user row as
+// a run, the reading it gives a conversation from before 0349.
+func (d *LiveChatRunDispatcher) runStartIDs(ctx context.Context, chatRunID string) []string {
+	hist, err := d.deps.Store.History(ctx, chatRunID, promptHistoryDepth)
+	if err != nil {
+		logging.L().Warn("scheduler.chat_dispatch.run_boundaries_unread",
+			"chat_run_id", chatRunID, "error", err.Error())
+		return nil
+	}
+	ids := make([]string, 0, len(hist))
+	for _, h := range hist {
+		if h.PromptMessageID != "" {
+			ids = append(ids, h.PromptMessageID)
+		}
+	}
+	return ids
+}
+
+// retryAfterSessionFull is the one retry a fire gets after its stream
+// ended "session full": a forced budget pass that keeps this fire's
+// prompt (and keep_recent_runs earlier runs, budget permitting), then a
+// new stream for the same prompt row, contained again under a fresh
+// generation when the schedule is contained. It returns the history
+// Error to record ("" when the retry stream started):
+//
+//   - the turn delivered output or ran tools: not retried at all, since
+//     re-running it could repeat their effects;
+//   - nothing could be summarised;
+//   - a turn started in the conversation during the forced pass (the
+//     user, after seeing the failure): the retry must neither run beside
+//     it nor re-arm containment over it;
+//   - the stream could not start.
+func (d *LiveChatRunDispatcher) retryAfterSessionFull(ctx context.Context, rec scheduler.ChatRunRecord, containment scheduler.RunContainment,
+	sessionID, profileID, model, promptID string, payload chat.StreamClosedPayload, runStarts []string, budget *budgetAccount) (subID string, gen uint64, noRetry string) {
+	if payload.Delivered || d.turnRanTools(ctx, sessionID, promptID) {
+		return "", 0, failReasonSessionFullRanTools
+	}
+	budget.add(d.deps.Compactor.CompactForSchedule(ctx, sessionID, profileID, model, chat.ScheduledBudget{
+		BudgetTokens:   rec.EffectiveContextBudget(),
+		KeepRecentRuns: rec.EffectiveKeepRecentRuns() + 1, // + this fire's own run
+		MemoryFocus:    rec.MemoryFocus,
+		RunStartIDs:    runStarts,
+		Force:          true,
+		MinKeepRuns:    1,
+	}))
+	if !budget.compactedLast {
+		return "", 0, failReasonSessionFullNoRetry
+	}
+	if d.conversationBusy(sessionID) {
+		return "", 0, failReasonSessionFullBusy
+	}
+	if containment.Contained {
+		gen = d.deps.Containment.Contain(sessionID, rec.ID, containment.Allow)
+	}
+	sub, err := d.startOwnStream(ctx, profileID, sessionID, rec.Model, promptID)
+	if err != nil {
+		if containment.Contained {
+			d.deps.Containment.Release(sessionID, gen)
+		}
+		logging.L().Warn("scheduler.chat_dispatch.session_full_retry_failed",
+			"chat_run_id", rec.ID, "session_id", sessionID, "error", err.Error())
+		return "", 0, fmt.Sprintf("%s: %v", failReasonSessionFullRestartFailed, err)
+	}
+	return sub, gen, ""
+}
+
+// conversationBusy reports a turn executing, or paused for key rotation,
+// in sessionID — the two states in which a fire must not start a turn.
+func (d *LiveChatRunDispatcher) conversationBusy(sessionID string) bool {
+	return (d.deps.ActiveRuns != nil && d.deps.ActiveRuns.HasActiveRun(sessionID)) ||
+		(d.deps.PausedTurns != nil && d.deps.PausedTurns.HasPausedTurnIn(sessionID))
+}
+
+// turnRanTools reports whether the turn opened by promptID wrote a tool
+// call or result. A read failure answers true: unable to prove the turn
+// is side-effect free, it is not re-run.
+func (d *LiveChatRunDispatcher) turnRanTools(ctx context.Context, sessionID, promptID string) bool {
+	msgs, err := d.deps.Sessions.ListMessages(ctx, sessionID)
+	if err != nil {
+		return true
+	}
+	for _, m := range runTurnRows(msgs, promptID) {
+		if m.Role == "tool" || len(m.ToolCalls) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// budgetAccount accumulates what the context budget did during one fire
+// (the pre-fire pass and, at most, one session-full retry) so the
+// history row reports it: the summarisation cost is added to the run's
+// cost and stated on its own (compaction_cost_usd), never dropped.
+type budgetAccount struct {
+	// attempted: some pass was over budget (or forced) and asked the
+	// summariser — the fire's cost line then names it.
+	attempted bool
+	// compactedLast: the latest pass wrote a summary.
+	compactedLast bool
+	calls         int
+	costUSD       float64
+	// err is the latest pass's failure, nil when it succeeded.
+	err error
+}
+
+func (b *budgetAccount) add(out chat.ScheduledBudgetOutcome, err error) {
+	if errors.Is(err, chat.ErrScheduledBudgetUnavailable) {
+		b.compactedLast = false
+		return
+	}
+	b.attempted = b.attempted || out.Attempted
+	b.compactedLast = out.Compacted
+	b.calls += out.Cost.Calls
+	b.costUSD += out.Cost.TotalUSD
+	b.err = err
+}
+
+// apply stamps the account onto a history row: CompactionCostUSD set
+// (possibly 0, a price the catalog does not know) whenever a summariser
+// call was made, and included in CostUSD.
+//
+// A call whose price is unknown (CallCostSnapshot.Indeterminate) adds
+// nothing to the figure; when every call was unpriced the row reads 0
+// and the run list says "cost not reported". A mix of priced and
+// unpriced calls in one fire (at most two passes) is reported at the
+// priced total only — the unpriced count is in the
+// chat.scheduled_budget.compacted log line, not on the row.
+//
+// Over budget with no call made (nothing aged out yet) adds nothing.
+func (b *budgetAccount) apply(r *scheduler.ChatRunHistoryRecord) {
+	if b.calls == 0 {
+		return
+	}
+	c := b.costUSD
+	r.CompactionCostUSD = &c
+	r.CostUSD += c
 }
 
 // failedRecord builds a ChatRunHistoryRecord for a failure that occurred
@@ -586,6 +1111,16 @@ func failedRecord(now time.Time, reason string) scheduler.ChatRunHistoryRecord {
 	}
 }
 
+// skippedRecord is the history row of a fire that did not run because its
+// conversation already had a turn in flight. sessionID links the row to
+// that conversation ("" when the schedule has none yet).
+func skippedRecord(sessionID string, now time.Time, reason string) scheduler.ChatRunHistoryRecord {
+	r := failedRecord(now, reason)
+	r.Status = scheduler.ChatRunStatusSkipped
+	r.SessionID = sessionID
+	return r
+}
+
 // failedRecord2 is failedRecord plus a session id, for failures that
 // occurred after the session was created.
 func failedRecord2(sessionID string, now time.Time, reason string) scheduler.ChatRunHistoryRecord {
@@ -595,3 +1130,13 @@ func failedRecord2(sessionID string, now time.Time, reason string) scheduler.Cha
 }
 
 var _ scheduler.ChatRunDispatcher = (*LiveChatRunDispatcher)(nil)
+
+// scheduledCompactor converts a possibly-nil *chat.ScheduledBudgetCompactor
+// into the dispatcher's interface without producing a typed-nil value
+// (which would read as wired and fail every call).
+func scheduledCompactor(c *chat.ScheduledBudgetCompactor) ScheduledConversationCompactor {
+	if c == nil {
+		return nil
+	}
+	return c
+}

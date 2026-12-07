@@ -394,6 +394,10 @@ export function ContextBootstrap_Resume(arg1) {
   return window['go']['rpc']['Bindings']['ContextBootstrap_Resume'](arg1);
 }
 
+export function ContextBootstrap_Sources() {
+  return window['go']['rpc']['Bindings']['ContextBootstrap_Sources']();
+}
+
 export function ContextBootstrap_Start(arg1) {
   return window['go']['rpc']['Bindings']['ContextBootstrap_Start'](arg1);
 }
@@ -440,6 +444,10 @@ export function Contexts_ContextPublish(arg1) {
 
 export function Contexts_ContextSearch(arg1, arg2, arg3) {
   return window['go']['rpc']['Bindings']['Contexts_ContextSearch'](arg1, arg2, arg3);
+}
+
+export function Contexts_ContextShareStates(arg1) {
+  return window['go']['rpc']['Bindings']['Contexts_ContextShareStates'](arg1);
 }
 
 export function Contexts_ContextSyncStatus() {
@@ -586,16 +594,28 @@ export function Fleet_GetTelemetryConsent() {
   return window['go']['rpc']['Bindings']['Fleet_GetTelemetryConsent']();
 }
 
-export function Fleet_MLAckNotice(arg1) {
-  return window['go']['rpc']['Bindings']['Fleet_MLAckNotice'](arg1);
+export function Fleet_MLAckNotice(arg1, arg2) {
+  return window['go']['rpc']['Bindings']['Fleet_MLAckNotice'](arg1, arg2);
 }
 
 export function Fleet_MLStatus() {
   return window['go']['rpc']['Bindings']['Fleet_MLStatus']();
 }
 
+export function Fleet_MemberNotices() {
+  return window['go']['rpc']['Bindings']['Fleet_MemberNotices']();
+}
+
+export function Fleet_MemorySyncContinueOlderNotes() {
+  return window['go']['rpc']['Bindings']['Fleet_MemorySyncContinueOlderNotes']();
+}
+
 export function Fleet_MemorySyncDisable(arg1, arg2) {
   return window['go']['rpc']['Bindings']['Fleet_MemorySyncDisable'](arg1, arg2);
+}
+
+export function Fleet_MemorySyncDismissNotice(arg1) {
+  return window['go']['rpc']['Bindings']['Fleet_MemorySyncDismissNotice'](arg1);
 }
 
 export function Fleet_MemorySyncEnable(arg1, arg2) {
@@ -610,8 +630,12 @@ export function Fleet_PendingApprovals() {
   return window['go']['rpc']['Bindings']['Fleet_PendingApprovals']();
 }
 
-export function Fleet_SetTelemetryConsent(arg1) {
-  return window['go']['rpc']['Bindings']['Fleet_SetTelemetryConsent'](arg1);
+export function Fleet_RespondMemberNotice(arg1, arg2, arg3, arg4) {
+  return window['go']['rpc']['Bindings']['Fleet_RespondMemberNotice'](arg1, arg2, arg3, arg4);
+}
+
+export function Fleet_SetTelemetryConsent(arg1, arg2) {
+  return window['go']['rpc']['Bindings']['Fleet_SetTelemetryConsent'](arg1, arg2);
 }
 
 export function Fleet_SetWorkflowEventsOptIn(arg1) {
@@ -748,6 +772,10 @@ export function LLM_DeleteChain(arg1) {
 
 export function LLM_GetAttachmentLimits(arg1, arg2) {
   return window['go']['rpc']['Bindings']['LLM_GetAttachmentLimits'](arg1, arg2);
+}
+
+export function LLM_ListCredentialKeys() {
+  return window['go']['rpc']['Bindings']['LLM_ListCredentialKeys']();
 }
 
 export function LLM_ListCustomTemplates() {
@@ -1024,6 +1052,10 @@ export function Onboarding_State() {
 
 export function Onboarding_Step(arg1) {
   return window['go']['rpc']['Bindings']['Onboarding_Step'](arg1);
+}
+
+export function Permissions_Extend(arg1) {
+  return window['go']['rpc']['Bindings']['Permissions_Extend'](arg1);
 }
 
 export function Permissions_ListGrants(arg1) {
@@ -1378,12 +1410,24 @@ export function SetSettingsStore(arg1) {
   return window['go']['rpc']['Bindings']['SetSettingsStore'](arg1);
 }
 
+export function Settings_DeleteMLLocalActivity() {
+  return window['go']['rpc']['Bindings']['Settings_DeleteMLLocalActivity']();
+}
+
+export function Settings_DismissPolicyDefaultNotice() {
+  return window['go']['rpc']['Bindings']['Settings_DismissPolicyDefaultNotice']();
+}
+
 export function Settings_FleetCapabilities() {
   return window['go']['rpc']['Bindings']['Settings_FleetCapabilities']();
 }
 
 export function Settings_FleetConfigPullStatus() {
   return window['go']['rpc']['Bindings']['Settings_FleetConfigPullStatus']();
+}
+
+export function Settings_FleetDeviceKeysReauth() {
+  return window['go']['rpc']['Bindings']['Settings_FleetDeviceKeysReauth']();
 }
 
 export function Settings_FleetHealth() {
@@ -1424,6 +1468,10 @@ export function Settings_FleetSignInCancel() {
 
 export function Settings_FleetSignOut() {
   return window['go']['rpc']['Bindings']['Settings_FleetSignOut']();
+}
+
+export function Settings_FleetTeams() {
+  return window['go']['rpc']['Bindings']['Settings_FleetTeams']();
 }
 
 export function Settings_FleetTelemetryOptIns() {
@@ -1490,12 +1538,20 @@ export function Settings_GetFSWriteEnabled() {
   return window['go']['rpc']['Bindings']['Settings_GetFSWriteEnabled']();
 }
 
+export function Settings_GetFleetDeviceName() {
+  return window['go']['rpc']['Bindings']['Settings_GetFleetDeviceName']();
+}
+
 export function Settings_GetLocalRuntimeRAMOverrideGB() {
   return window['go']['rpc']['Bindings']['Settings_GetLocalRuntimeRAMOverrideGB']();
 }
 
 export function Settings_GetMCPAutoRestart() {
   return window['go']['rpc']['Bindings']['Settings_GetMCPAutoRestart']();
+}
+
+export function Settings_GetMLLocalActivity() {
+  return window['go']['rpc']['Bindings']['Settings_GetMLLocalActivity']();
 }
 
 export function Settings_GetMaxAgentTurns() {
@@ -1534,6 +1590,10 @@ export function Settings_GetPermissionsMigrationToastShown() {
   return window['go']['rpc']['Bindings']['Settings_GetPermissionsMigrationToastShown']();
 }
 
+export function Settings_GetPolicyDefault() {
+  return window['go']['rpc']['Bindings']['Settings_GetPolicyDefault']();
+}
+
 export function Settings_GetRiskRaterBenchmark() {
   return window['go']['rpc']['Bindings']['Settings_GetRiskRaterBenchmark']();
 }
@@ -1564,6 +1624,10 @@ export function Settings_GetWebFetchEnabled() {
 
 export function Settings_GetWebSearch() {
   return window['go']['rpc']['Bindings']['Settings_GetWebSearch']();
+}
+
+export function Settings_ResetUnreadable() {
+  return window['go']['rpc']['Bindings']['Settings_ResetUnreadable']();
 }
 
 export function Settings_Set(arg1) {
@@ -1622,12 +1686,20 @@ export function Settings_SetFSWriteEnabled(arg1) {
   return window['go']['rpc']['Bindings']['Settings_SetFSWriteEnabled'](arg1);
 }
 
+export function Settings_SetFleetDeviceName(arg1) {
+  return window['go']['rpc']['Bindings']['Settings_SetFleetDeviceName'](arg1);
+}
+
 export function Settings_SetLocalRuntimeRAMOverrideGB(arg1) {
   return window['go']['rpc']['Bindings']['Settings_SetLocalRuntimeRAMOverrideGB'](arg1);
 }
 
 export function Settings_SetMCPAutoRestart(arg1) {
   return window['go']['rpc']['Bindings']['Settings_SetMCPAutoRestart'](arg1);
+}
+
+export function Settings_SetMLLocalActivityRetention(arg1) {
+  return window['go']['rpc']['Bindings']['Settings_SetMLLocalActivityRetention'](arg1);
 }
 
 export function Settings_SetMaxAgentTurns(arg1) {
@@ -1664,6 +1736,10 @@ export function Settings_SetPermissionMode(arg1) {
 
 export function Settings_SetPermissionsMigrationToastShown(arg1) {
   return window['go']['rpc']['Bindings']['Settings_SetPermissionsMigrationToastShown'](arg1);
+}
+
+export function Settings_SetPolicyDefault(arg1) {
+  return window['go']['rpc']['Bindings']['Settings_SetPolicyDefault'](arg1);
 }
 
 export function Settings_SetSaveArtifactEnabled(arg1) {
@@ -1836,6 +1912,10 @@ export function Subagent_Resume(arg1) {
 
 export function Subagent_Steer(arg1, arg2) {
   return window['go']['rpc']['Bindings']['Subagent_Steer'](arg1, arg2);
+}
+
+export function Sync_ConfirmUploads() {
+  return window['go']['rpc']['Bindings']['Sync_ConfirmUploads']();
 }
 
 export function Sync_ForcePull(arg1) {

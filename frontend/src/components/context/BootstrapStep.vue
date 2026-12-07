@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import { useEventStream } from '@/lib/useEventStream';
-import type { ContextBootstrapRunStatus, ContextConnectorProgress } from '@/lib/harnessClient';
+import type {
+  BootstrapSource,
+  ContextBootstrapRunStatus,
+  ContextConnectorProgress,
+} from '@/lib/harnessClient';
 
 /**
  * BootstrapStep — the onboarding context-bootstrap step
  * (context-bootstrap-harness-integration WP07a).
  *
  * Flow:
- *   1. Interview: the user picks which connectors to learn from (seeded from
- *      the `sources` prop — the welcome checklist / recipe tool list). The
- *      parent onboarding flow is responsible for ensuring the required MCPs
- *      are installed + connected (reuse the existing MCP install/connect UI);
- *      this component only collects consent + drives the run.
+ *   1. Interview: the user picks which connectors to learn from. The list
+ *      is the connectors a run could actually read
+ *      (contextBootstrap.sources(): recipe connectors whose MCP server is
+ *      running), and NOTHING is ticked to begin with: consent is an
+ *      affirmative act, never a pre-ticked box (GDPR Art. 7, Recital 32;
+ *      HARNESSUI-016). With nothing connected the step says so instead of
+ *      listing tools the user never connected.
  *   2. Run: "Start" calls onboarding.runBootstrap(consented), which kicks the
  *      engine and marks the bootstrap_run milestone when it finishes.
  *   3. Live progress: per-connector counts + phase, driven by the
@@ -22,19 +28,28 @@ import type { ContextBootstrapRunStatus, ContextConnectorProgress } from '@/lib/
  * Emits `done` with the run id when the run finishes.
  */
 
-const props = defineProps<{
-  /** Candidate connector ids (seeded from the recipe / welcome checklist). */
-  sources: string[];
-}>();
-
 const emit = defineEmits<{
   (e: 'done', runID: string): void;
 }>();
 
 const client = useHarnessClient();
 
-// Interview: which connectors the user consents to. Default: all selected.
-const selected = ref<Set<string>>(new Set(props.sources));
+const sources = ref<BootstrapSource[]>([]);
+const loading = ref(true);
+const loadError = ref<string | null>(null);
+
+onMounted(async () => {
+  try {
+    sources.value = await client.contextBootstrap.sources();
+  } catch (e: unknown) {
+    loadError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    loading.value = false;
+  }
+});
+
+// Interview: which connectors the user consents to. Default: none.
+const selected = ref<Set<string>>(new Set());
 
 function toggle(id: string): void {
   const next = new Set(selected.value);
@@ -43,7 +58,9 @@ function toggle(id: string): void {
   selected.value = next;
 }
 
-const consented = computed<string[]>(() => props.sources.filter((s) => selected.value.has(s)));
+const consented = computed<string[]>(() =>
+  sources.value.map((s) => s.id).filter((id) => selected.value.has(id)),
+);
 
 // Live run status from the progress stream.
 const status = ref<ContextBootstrapRunStatus | null>(null);
@@ -79,32 +96,49 @@ async function start(): Promise<void> {
     <div class="flex flex-col gap-1">
       <span class="font-ui text-sm font-medium text-ink">Learn from your tools</span>
       <span class="font-ui text-xs text-ink-muted">
-        Pick which connected tools the harness may read to build your context.
+        Tick the connected tools the harness may read to build your context. Nothing is read unless you tick it.
       </span>
     </div>
 
-    <ul class="flex flex-col gap-1">
+    <p v-if="loading" class="font-ui text-xs text-ink-muted" data-testid="bootstrap-sources-loading">
+      Checking which tools are connected…
+    </p>
+    <p
+      v-else-if="loadError"
+      class="font-ui text-xs text-signal-warn-text"
+      data-testid="bootstrap-sources-error"
+    >
+      Could not list your connected tools: {{ loadError }}
+    </p>
+    <p
+      v-else-if="sources.length === 0"
+      class="font-ui text-xs text-ink-muted"
+      data-testid="bootstrap-sources-empty"
+    >
+      No tools are connected yet, so there is nothing to learn from. Connect a tool in Capabilities first, or skip this step.
+    </p>
+    <ul v-else class="flex flex-col gap-1">
       <li
-        v-for="id in props.sources"
-        :key="id"
+        v-for="src in sources"
+        :key="src.id"
         class="flex items-center gap-2"
       >
         <input
-          :id="`bootstrap-src-${id}`"
+          :id="`bootstrap-src-${src.id}`"
           type="checkbox"
-          :checked="selected.has(id)"
+          :checked="selected.has(src.id)"
           :disabled="running"
-          :data-testid="`bootstrap-src-${id}`"
-          @change="toggle(id)"
+          :data-testid="`bootstrap-src-${src.id}`"
+          @change="toggle(src.id)"
         />
-        <label :for="`bootstrap-src-${id}`" class="font-ui text-sm text-ink">{{ id }}</label>
+        <label :for="`bootstrap-src-${src.id}`" class="font-ui text-sm text-ink">{{ src.label }}</label>
       </li>
     </ul>
 
-    <div v-if="!running && !status">
+    <div v-if="!running && !status && sources.length > 0">
       <button
         type="button"
-        class="font-ui text-sm px-3 py-1.5 rounded-sm bg-accent text-on-accent disabled:opacity-50"
+        class="font-ui text-sm px-3 py-1.5 rounded-sm bg-accent text-surface-0 disabled:opacity-50"
         :disabled="consented.length === 0"
         data-testid="bootstrap-start"
         @click="start"
@@ -123,7 +157,7 @@ async function start(): Promise<void> {
       Starting…
     </p>
 
-    <p v-if="error" class="font-ui text-xs text-signal-warning" data-testid="bootstrap-error">
+    <p v-if="error" class="font-ui text-xs text-signal-warn-text" data-testid="bootstrap-error">
       {{ error }}
     </p>
 

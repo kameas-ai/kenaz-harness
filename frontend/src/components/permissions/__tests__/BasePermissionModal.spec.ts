@@ -35,6 +35,7 @@ function mountModal(request: PermissionRequest | null, resolveImpl = vi.fn(async
       listGrants: async () => [],
       revokeGrant: async () => undefined,
       listPending: async () => [],
+      extend: async () => new Date(Date.now() + 5 * 60 * 1000).toISOString(),
     },
   });
 

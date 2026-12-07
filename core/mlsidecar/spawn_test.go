@@ -79,3 +79,69 @@ func TestProcessSpawner_RealProcessSeesRootAndLeaseDir(t *testing.T) {
 		t.Errorf("engine.log not created: %v", err)
 	}
 }
+
+// EnvFunc is read on every spawn and reaches the real child, after
+// ExtraEnv (the harness's KENAZ_ML_ACTIVITY_RETENTION_DAYS rides on it).
+func TestProcessSpawner_EnvFuncReadPerSpawnReachesChild(t *testing.T) {
+	root := t.TempDir()
+	l := NewLayout(root)
+	if err := os.MkdirAll(l.LeaseDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(root, "engine.sh")
+	body := "#!/bin/sh\necho \"x=$ZZ_EXTRA y=$ZZ_FRESH\" > \"$ZZ_OUT.tmp\"\nmv \"$ZZ_OUT.tmp\" \"$ZZ_OUT\"\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, want := range []string{"x=e y=1", "x=e y=2"} {
+		out := filepath.Join(root, "out"+want[len(want)-1:])
+		sp := ProcessSpawner{Layout: l, ExtraEnv: []string{"ZZ_EXTRA=e", "ZZ_OUT=" + out},
+			EnvFunc: func() []string { n++; return []string{"ZZ_FRESH=" + strconv.Itoa(n)} }}
+		if _, err := sp.Spawn(context.Background(), script, 0); err != nil {
+			t.Fatal(err)
+		}
+		var got []byte
+		for i := 0; i < 200; i++ {
+			if b, rerr := os.ReadFile(out); rerr == nil {
+				got = b
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if strings.TrimSpace(string(got)) != want {
+			t.Fatalf("child saw %q, want %q", got, want)
+		}
+	}
+}
+
+// Review nit 2 (#429): an inherited variable the harness sets is replaced
+// (never duplicated), and a ScrubEnv name is never inherited — when
+// EnvFunc omits it (its read failed) the child does not see the
+// launcher's value.
+func TestProcessSpawner_EnvScrubsAndReplacesInherited(t *testing.T) {
+	const v = "ZZ_RETENTION"
+	count := func(env []string) []string {
+		var out []string
+		for _, kv := range env {
+			if strings.HasPrefix(kv, v+"=") {
+				out = append(out, kv)
+			}
+		}
+		return out
+	}
+	inherited := []string{"PATH=/bin", v + "=7"}
+	sp := ProcessSpawner{Layout: NewLayout("/r"), ScrubEnv: []string{v},
+		EnvFunc: func() []string { return nil }}
+	if got := count(sp.Env(inherited)); len(got) != 0 {
+		t.Fatalf("read failed: child env has %v, want the inherited value stripped", got)
+	}
+	sp.EnvFunc = func() []string { return []string{v + "=3650"} }
+	if got := count(sp.Env(inherited)); len(got) != 1 || got[0] != v+"=3650" {
+		t.Fatalf("read ok: child env has %v, want exactly the harness's value", got)
+	}
+	// Without ScrubEnv, an extra still replaces an inherited entry.
+	if got := count(SpawnEnv(inherited, "/r", v+"=30")); len(got) != 1 || got[0] != v+"=30" {
+		t.Fatalf("SpawnEnv duplicate: %v", got)
+	}
+}

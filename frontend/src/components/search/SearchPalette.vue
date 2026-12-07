@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick, onBeforeUnmount, h, type VNode } from 'vue';
 import { useRouter } from 'vue-router';
+import { Search } from '@/shell/icons';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import type { SearchHit, SearchHighlight } from '@/lib/harnessClient';
 import { useSearchPalette } from '@/lib/useSearchPalette';
+import { isServedMode } from '@/lib/useServedMode';
 
 /**
  * SearchPalette — floating ⌘K search overlay.
@@ -39,6 +41,14 @@ const inputEl = ref<HTMLInputElement | null>(null);
 const query = ref('');
 const hits = ref<SearchHit[]>([]);
 const loading = ref(false);
+/** Why the last search failed, or null — never shown as "No results". */
+const searchError = ref<string | null>(null);
+/**
+ * The workbench serves message search only (Search_Sessions); unified
+ * search also reaches memory and audit, which it does not expose. There
+ * the palette searches messages and says so (HARNESSUI-011).
+ */
+const messagesOnly = isServedMode();
 const highlightedIndex = ref(-1);
 const resultListEl = ref<HTMLElement | null>(null);
 
@@ -46,6 +56,12 @@ const resultListEl = ref<HTMLElement | null>(null);
 /** All corpus identifiers available for filtering. */
 const ALL_CORPORA = ['messages', 'artifacts', 'memory', 'corpus', 'audit'] as const;
 type CorpusId = (typeof ALL_CORPORA)[number];
+/**
+ * Corpora offered as filter chips. "corpus" is still searched (no filter
+ * = every corpus) but has no chip: the Corpora surface it names was
+ * retired into Knowledge › Curated.
+ */
+const CHIP_CORPORA: readonly CorpusId[] = ['messages', 'artifacts', 'memory', 'audit'];
 
 /** Human-readable label for each corpus. */
 const CORPUS_LABEL: Record<CorpusId, string> = {
@@ -71,8 +87,8 @@ function toggleCorpus(c: CorpusId) {
   } else {
     next.add(c);
   }
-  // If all corpora are selected, treat it as "no filter".
-  if (next.size === ALL_CORPORA.length) {
+  // If every chip is selected, treat it as "no filter".
+  if (next.size === CHIP_CORPORA.length) {
     activeCorpora.value = new Set();
   } else {
     activeCorpora.value = next;
@@ -123,12 +139,19 @@ async function runSearch() {
     return;
   }
   loading.value = true;
+  searchError.value = null;
   try {
-    const corpora = corpusFilterArg();
-    hits.value = await client.search.unified(q, corpora ? { corpora } : {});
+    if (messagesOnly) {
+      const raw = await client.search.sessions(q, {});
+      hits.value = raw.map((h) => ({ ...h, corpus: h.corpus ?? 'messages' }));
+    } else {
+      const corpora = corpusFilterArg();
+      hits.value = await client.search.unified(q, corpora ? { corpora } : {});
+    }
     highlightedIndex.value = hits.value.length > 0 ? 0 : -1;
-  } catch {
+  } catch (e: unknown) {
     hits.value = [];
+    searchError.value = e instanceof Error ? e.message : String(e);
   } finally {
     loading.value = false;
   }
@@ -222,10 +245,22 @@ function openHit(hit: SearchHit) {
   if (hit.sessionId) {
     const hash = hit.messageId ? `#${hit.messageId}` : '';
     void router.push(`/sessions/${hit.sessionId}${hash}`);
+    return;
   }
-  // Artifacts, memory, corpus, audit hits without a session — no navigation
-  // for now; the palette simply closes.
+  // A hit with no session opens the surface that lists its corpus, so
+  // the click is never a silent close (HARNESSUI-011). These views do not
+  // yet focus a single item from a link.
+  const home = CORPUS_HOME[hit.corpus ?? ''];
+  if (home) void router.push(home);
 }
+
+/** Where each non-message corpus lives in the app. */
+const CORPUS_HOME: Record<string, string> = {
+  artifacts: '/library/captured',
+  memory: '/knowledge/learned',
+  corpus: '/knowledge/curated',
+  audit: '/audit',
+};
 
 // ── snippet rendering (no v-html) ──────────────────────────────────────
 function renderSnippet(text: string, highlights: SearchHighlight[]): VNode[] {
@@ -275,7 +310,7 @@ function relativeTime(iso: string): string {
 // ── computed ───────────────────────────────────────────────────────────
 const hasResults = computed(() => hits.value.length > 0);
 const showEmpty = computed(
-  () => !loading.value && query.value.trim() && !hasResults.value,
+  () => !loading.value && query.value.trim() && !hasResults.value && !searchError.value,
 );
 
 onBeforeUnmount(() => {
@@ -287,7 +322,7 @@ onBeforeUnmount(() => {
   <!-- Rendered only when palette is open -->
   <div
     v-if="palette.isOpen.value"
-    class="fixed inset-0 z-50 flex items-start justify-center pt-16 px-4"
+    class="fixed inset-0 z-50 flex items-start justify-center pt-12 px-4"
     role="dialog"
     aria-modal="true"
     aria-label="Search"
@@ -309,17 +344,7 @@ onBeforeUnmount(() => {
       <!-- Input row -->
       <div class="px-3 py-2 border-b border-border-muted flex items-center gap-2">
         <span class="text-ink-subtle shrink-0" aria-hidden="true">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="m21 21-4.35-4.35" />
-          </svg>
+          <Search class="inline-block" :size="16" />
         </span>
         <input
           ref="inputEl"
@@ -327,8 +352,12 @@ onBeforeUnmount(() => {
           type="text"
           class="flex-1 bg-transparent font-mono text-sm text-ink outline-none placeholder:text-ink-subtle"
           placeholder="Search messages…"
+          role="combobox"
+          aria-autocomplete="list"
+          :aria-expanded="hits.length > 0"
           aria-label="Search query"
           aria-controls="search-palette-results"
+          :aria-activedescendant="highlightedIndex >= 0 && highlightedIndex < hits.length ? `search-palette-hit-${highlightedIndex}` : undefined"
           data-testid="search-palette-input"
           @keydown="onInputKeydown"
         />
@@ -356,10 +385,10 @@ onBeforeUnmount(() => {
         data-testid="search-palette-corpus-filters"
       >
         <button
-          v-for="c in ALL_CORPORA"
+          v-for="c in (messagesOnly ? [] : CHIP_CORPORA)"
           :key="c"
           type="button"
-          class="px-2 py-0.5 rounded-full text-[11px] font-medium border transition-opacity"
+          class="px-2 py-0.5 rounded-full text-caption font-medium border transition-opacity"
           :class="[
             corpusBadgeClass(c),
             activeCorpora.size === 0 || activeCorpora.has(c)
@@ -406,7 +435,7 @@ onBeforeUnmount(() => {
             <!-- Corpus source badge -->
             <span
               v-if="hit.corpus"
-              class="px-1.5 py-0.5 rounded text-[10px] font-semibold shrink-0"
+              class="px-1.5 py-0.5 rounded text-eyebrow font-semibold shrink-0"
               :class="corpusBadgeClass(hit.corpus)"
               :data-testid="`search-palette-corpus-badge-${idx}`"
             >
@@ -429,6 +458,16 @@ onBeforeUnmount(() => {
           </p>
         </li>
 
+        <!-- Failure — never shown as "No results" -->
+        <li
+          v-if="searchError && query.trim() && !loading"
+          class="px-4 py-8 text-center text-sm text-signal-warn"
+          role="alert"
+          data-testid="search-palette-error"
+        >
+          Search failed: {{ searchError }}
+        </li>
+
         <!-- Empty state — no results for a query -->
         <li
           v-if="showEmpty"
@@ -445,7 +484,9 @@ onBeforeUnmount(() => {
           class="px-4 py-8 text-center text-sm text-ink-subtle"
           data-testid="search-palette-placeholder"
         >
-          Type to search across messages, artifacts, memory, corpus, and audit
+          {{ messagesOnly
+            ? 'Type to search your messages'
+            : 'Type to search across messages, artifacts, memory, corpus, and audit' }}
         </li>
       </ul>
 
@@ -468,8 +509,8 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .search-palette-highlight {
-  background-color: color-mix(in srgb, var(--color-accent-a, #f59e0b) 35%, transparent); /* css-tokens-allow: --color-accent-a fallback for older render paths */
-  border-radius: 2px;
+  background-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  border-radius: var(--radius-xs);
   padding: 0 1px;
 }
 </style>

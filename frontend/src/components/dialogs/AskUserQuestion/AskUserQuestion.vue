@@ -56,6 +56,7 @@ import {
 } from 'vue';
 import { useEventStream } from '@/lib/useEventStream';
 import { useHarnessClient } from '@/lib/harnessClientContext';
+import { useSessionLabels } from '@/lib/useSessionLabels';
 import type { ElicitRequest } from '@/lib/types';
 import RadioQuestion from './RadioQuestion.vue';
 import CheckboxQuestion from './CheckboxQuestion.vue';
@@ -66,7 +67,19 @@ import DateQuestion from './DateQuestion.vue';
 import FileQuestion from './FileQuestion.vue';
 import PreviewFrame from './PreviewFrame.vue';
 
+const props = withDefaults(
+  defineProps<{
+    /** The session on screen; labels the asker, never filters. */
+    activeSessionId?: string;
+  }>(),
+  { activeSessionId: '' },
+);
+
 const client = useHarnessClient();
+// The dialog is app-wide, so a question can come from a session that is
+// not on screen. Name it (HARNESSUI-023, MCP elicitation security
+// considerations: "clear indication of which server is requesting").
+const sessions = useSessionLabels(client);
 
 // ── queue ──────────────────────────────────────────────────────────────
 
@@ -111,6 +124,18 @@ async function reconcile() {
 }
 
 const head = computed<ElicitRequest | null>(() => queue.value[0] ?? null);
+
+watch(
+  () => head.value?.session_id,
+  (id) => {
+    if (id) void sessions.hydrate([id]);
+  },
+  { immediate: true },
+);
+
+const headIsForeign = computed(
+  () => !!head.value?.session_id && head.value.session_id !== props.activeSessionId,
+);
 
 const extraPending = computed<number>(() =>
   Math.max(0, queue.value.length - 1),
@@ -281,10 +306,19 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
       >
         <!-- Eyebrow -->
         <div
-          class="font-ui text-[11px] uppercase tracking-[0.18em] text-ink-subtle"
+          class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle"
           data-testid="ask-dialog-eyebrow"
         >
           Question from model
+        </div>
+        <div
+          v-if="head.session_id"
+          class="mt-0.5 flex items-center gap-1.5 font-ui text-eyebrow uppercase tracking-eyebrow"
+          :class="headIsForeign ? 'text-signal-warn' : 'text-ink-subtle'"
+          data-testid="ask-dialog-session"
+        >
+          <span class="truncate">Asked by {{ sessions.label(head.session_id) }}</span>
+          <span v-if="headIsForeign" data-testid="ask-dialog-foreign">· other session</span>
         </div>
 
         <!-- Question text -->
@@ -354,7 +388,7 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
           <!-- Fallback for unknown kinds (forward-compat) -->
           <div
             v-else
-            class="font-ui text-[12px] text-signal-warn"
+            class="font-ui text-small text-signal-warn"
             data-testid="ask-dialog-unknown-kind"
           >
             Unsupported question kind: {{ head.kind }}
@@ -364,7 +398,7 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
         <!-- Error -->
         <div
           v-if="lastError"
-          class="mt-3 rounded-sm border border-signal-warn bg-surface-2 px-3 py-2 font-ui text-[12px] text-signal-warn"
+          class="mt-3 rounded-sm border border-signal-warn bg-surface-2 px-3 py-2 font-ui text-small text-signal-warn"
           role="alert"
           data-testid="ask-dialog-error"
         >
@@ -373,7 +407,7 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
 
         <!-- Actions -->
         <div
-          class="mt-5 flex items-center gap-2 font-ui text-[11px] uppercase tracking-[0.18em]"
+          class="mt-5 flex items-center gap-2 font-ui text-caption uppercase tracking-eyebrow"
           data-testid="ask-dialog-actions"
         >
           <button
@@ -399,7 +433,7 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
         <!-- Queue overflow badge -->
         <div
           v-if="extraPending > 0"
-          class="mt-3 font-ui text-[10px] uppercase tracking-[0.18em] text-ink-subtle"
+          class="mt-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
           data-testid="ask-dialog-queue-badge"
         >
           +{{ extraPending }} more pending

@@ -343,6 +343,85 @@ prose and in a TS union; they do not call `MoveKinds()`.
 
 ## Open — ungated findings
 
+### 2026-12-05 (sweep wave 2, HARNESSUI-019) · `ListMessagesResult.SweptCount` is always 0 — dated
+
+`core/rpc/views/sessions/impl.go` `ListMessagesActive` / `ListMessagesAll`
+return `SweptCount: 0`, so `MessageList.vue`'s "N earlier turns no longer
+available" marker can never render, and when the soft-archive sweep
+(`core/agentgraph/compaction/session_sweep.go` →
+`sqlStore.DeleteArchivedBefore`) hard-deletes archived originals the
+transcript loses them with no marker. Nothing claims a count today (the
+marker is simply absent), so this is a missing readout, not a fabricated one.
+
+**Blocker:** no per-session record of what the sweep removed. The DELETE
+runs across sessions and keeps no count; the summary rows do not record
+how many originals they replaced.
+**Exit (the change that deletes this entry):** a `sessions` migration adding
+`swept_message_count INTEGER NOT NULL DEFAULT 0`; `DeleteArchivedBefore`
+selects `session_id, COUNT(*)` for each page inside the same write tx and
+increments it; the memory store mirrors it; `session.Manager` exposes it and
+both list paths return it. Test on real sqlite AND from the newest
+`testdata/upgrade/` snapshot (blind spots 2 and 3): archive, sweep, assert
+`SweptCount` equals the deleted rows and the marker renders.
+**Owner:** Nick Wisner (repo owner), named by the PR #527 review on
+2026-12-05 because nobody had claimed it; hand it on when a mission takes
+the exit change.
+
+### 2026-12-05 (sweep wave 2, HARNESSUI-012) · five advertised shortcuts removed — dispositions
+
+Each was listed in the cheat sheet and rebindable in Settings with no
+handler. Removed from `frontend/src/lib/shortcuts/registry.ts`; the
+`registryWired.spec.ts` gate now fails on any rebindable entry without a
+handler.
+
+- `selection.select-all-msg` (Cmd+A): **live substitute**, the platform's
+  select-all.
+- `chat.regenerate` (Cmd+R): **no producer and no product intent** today;
+  there is no regenerate action to bind to.
+- `nav.prev-session` / `nav.next-session` / `nav.toggle-sidebar`
+  (Cmd+[ / Cmd+] / Cmd+\\): **escalated, not settled.** The intent is real
+  (keyboard navigation of the left rail) but no handler or rail API exists;
+  the lie (an advertised key that does nothing) is ended here. Re-adding
+  them is the job of a left-rail keyboard mission, with the handler in the
+  same change. Owner: Nick Wisner (repo owner), to decide whether that
+  mission is wanted.
+
+### 2026-10-16 (provider-credentials-client-01PCCLI01 WP04) · Fleet credential groundwork with no producer yet — dated
+
+WP04 lands the local model for Fleet-delivered keys with no Fleet calls, so
+these pieces have no production writer yet. None of them claims to do
+something it does not: no profile can carry a Fleet source until a writer
+binds one, and every reader below reports exactly what exists.
+
+- `secrets.FleetCredentialStore` (`Put`, `Delete`, `Purge`, `IDs`) and
+  `NewFleetCredentialStore` — the only writer of
+  `kenaz-harness/fleet/<env>/<realm>/<sub>/{org,user}/<credential_id>`;
+  `Put` is called only by tests. Live today: resolution
+  (`credref.Resolver.WithFleetPrincipal(fleet.CredentialPrincipal)` on
+  every model call), the sign-out and `node_removed` purge
+  (`secrets.PurgeFleetCredentialsForSignOut` from `FleetSignOut` /
+  `handleNodeRemoved`) and the account/org-change purge
+  (`settings.ReconcileFleetCredentialsOnSessionReset` on
+  `OnFleetSessionReset`). **Owner:** WP05 (org/team fetch + unwrap →
+  `Put(FleetNamespaceOrg, …)`; tombstone and lockdown purges) and WP06
+  (synced user keys → `Put`/`Purge(FleetNamespaceUser)`).
+- `llm.BuildKeyList`'s `policy` (`*llm.CredentialPolicy`) and `scopeNames`
+  arguments — the one production caller (`views/llm.CredentialKeys`, behind
+  `LLM_ListCredentialKeys`) passes nil for both, so `CredentialKey.OrgDefault`
+  is never true, `ScopeName` is always empty (the Providers view falls back
+  to "Provided by your organization") and — failing closed, since the
+  contract's `allow_user_selection` defaults to false — no key is
+  `UserSelectable`. **Owner:** WP05, which fetches the policy
+  (`GET /me/credentials/policy`) and org/team names; WP12 then narrows
+  `llm.userKeySelectionAllowed` further with the Cedar Credential family.
+- `readSessionCredential` / `writeSessionCredential`
+  (`frontend/src/lib/sessionModelStash.ts`) — the per-chat key selection,
+  stored per Fleet account (`FleetSessionView.accountKey`) and bound to the
+  provider it was made for; `clearSessionCredentials` is live (sign-out and
+  account change, from `lib/fleetSession.ts`), but only the spec reaches the
+  reader and writer. **Owner:** WP07 (the per-chat key picker, and the send
+  path that re-checks the selection against policy on every use).
+
 ### 2026-10-09 (ml-producer-01MLPRD01 WP03) · Fleet's OTLP-JSON decode — the ML shipper sends protobuf
 
 (WP03's dev-org-only guard entry that stood here was closed by WP05, which
@@ -4272,15 +4351,23 @@ Each has a persisted field and (usually) a Wails binding, and changes
 nothing. Grouped by why:
 
 *No implementation at all:*
-`PermissionMode` (the documented "every call prompts" / "all non-dangerous
-permitted" semantics are unimplemented — `EffectivePermissionMode()`'s only
-non-test callers are the two store accessors `FileStore.LoadPermissionMode`
-/ `memoryStore.LoadPermissionMode`, whose only caller in turn is the
-`Settings_GetPermissionMode` binding, so the value round-trips to
-`PermissionDialsPanel.vue` and nothing ever branches on it),
-`MCPAutoRestartDisabled` (the stdio supervisor calls
+~~`PermissionMode`~~ (**drained** — was: the documented "every call
+prompts" / "all non-dangerous permitted" semantics were unimplemented and
+the value only round-tripped to `PermissionDialsPanel.vue`. Wired by
+permission-mode-wiring (owner ruling 2026-09-16): `core/rpc/api.go`
+`foldPermissionModeIntoGlobal` folds the preset into the global autonomy
+layer's RiskThreshold, and `settings_knob_coverage.go` registers it.
+Re-verified 2026-12-05 (HARNESSUI-026)),
+~~`MCPAutoRestartDisabled`~~ (**drained** — was: the stdio supervisor calls
 `attemptRestart()` unconditionally; nothing in `core/mcp` reads any settings
-gate), `SkippedUpdateVersions` (the doc claims the updater filters these
+gate. Wired by connector-lifecycle-truth-01PMZ303 UNIT-9:
+`core/rpc/api.go` feeds `stdio.PoolOptions.AutoRestartEnabled` from
+`Store().LoadMCPAutoRestart()` live, and `core/mcp/transport/stdio/health.go`
+skips the ping-failure restart trip when it is false, pinned by
+`TestHealth_AutoRestartDisabled_TwoConsecutiveFailedPingsDoNotRestart`.
+Re-verified 2026-10-15; `settings_knob_coverage.go` now `Register`s it.
+Process exits still restart — the dial governs the ping path only),
+`SkippedUpdateVersions` (the doc claims the updater filters these
 out; no filter exists), `LocalRuntimeRAMOverrideGB`
 (`EffectiveLocalRuntimeRAMBytes` has zero callers) —
 **`EffectiveLocalRuntimeRAMBytes` claimed and narrowed** by
@@ -4319,9 +4406,12 @@ default. Two sequencing constraints G-4 records: **`PermissionMode` must be
 ruled together with X-2 and B-4**, since its documented "every call prompts"
 semantics *is* the per-call tool authorization those two already ruled wire; and
 **`MCPAutoRestartDisabled` must get a reader before `MCPHealthSettingsPanel` is
-mounted** (see the frontend orphan backlog below). Inertness re-verified
-2026-08-19 for `EffectivePermissionMode`, `MCPAutoRestart()`,
-`EffectiveLocalRuntimeRAMBytes`.
+mounted** (see the frontend orphan backlog below) — **satisfied 2026-10-15**:
+the reader landed in 01PMZ303 UNIT-9 and the panel is now mounted at
+Settings › Integrations › MCP Servers (`?tab=mcp-servers`). Inertness
+re-verified 2026-08-19 for `EffectivePermissionMode`, `MCPAutoRestart()`,
+`EffectiveLocalRuntimeRAMBytes` (`MCPAutoRestart()` is no longer inert — see
+above).
 
 ### 2026-08-14 · knob-coverage tracks one struct out of the several that need it
 
@@ -4598,8 +4688,12 @@ flags). WP07's own caller-site pass found several MORE affordances
 reachable from the live, routed chat surface (`SessionsView.vue`,
 `MessageBubble.vue`, `CodeBlock.vue`/`MarkdownBlock.vue`) with no
 `isServedMode()` guard of their own — none is an active data-fabrication
-lie (each fails via an honest `ServedUnsupportedError` today), but none
-has had the WP04-shape port-or-gate review either. Full detail and
+lie, but none had had the WP04-shape port-or-gate review either.
+**Correction (2026-12-05, HARNESSUI-026):** this entry said each "fails
+via an honest `ServedUnsupportedError`". Not all did: Resume on a dropped
+reply did nothing in served mode, and the code-block save failed
+silently. Both are now hidden in served mode with copy saying why
+(HARNESSUI-008, HARNESSUI-010, kenaz-harness #525). Full detail and
 per-binding reasoning: the `untriaged` class in
 `scripts/ci/allowlists/i15-serve-dispatch-gap.txt`. Summary, owner alec
 for all:
@@ -4713,9 +4807,13 @@ surface for a real capability). Do **not** re-find these as orphans:
   `core/rpc/api.go:4304`.
 - `HookJournalView` — rows **are** being written to SQL in production;
   the read path is what is missing.
-- `MCPHealthSettingsPanel` — blocked on an inert Go knob (see "Settings
-  fields that are stored, bound, and inert" above). Wire the consumer
-  first, in the same PR.
+- ~~`MCPHealthSettingsPanel`~~ — **drained 2026-10-15.** Its Go knob is
+  no longer inert (01PMZ303 UNIT-9 wired `MCPAutoRestartDisabled` into the
+  stdio healthPinger's restart trip — see "Settings fields that are
+  stored, bound, and inert" above), and the panel is mounted at
+  Settings › Integrations › MCP Servers (`?tab=mcp-servers`, desktop-only),
+  pinned through the real parent by
+  `views/settings/__tests__/SettingsView.mcpServers.spec.ts`.
 - ~~`BranchAdvisorSettings`~~ — **drained 2026-08-18** by
   engineer-truth-pass-01PMTP01 WP02/WP03. This entry previously pointed
   at "Settings fields that are stored, bound, and inert" above, but
@@ -4783,7 +4881,8 @@ difference is the difference between "urgent" and "housekeeping".
   recommended default: mount `RecoveryCodeFlow`, `ProjectAutonomyPanel` and
   `CrashReportingOnboardingModal` now; hold `HookJournalView` until its read
   path exists; **do not mount `MCPHealthSettingsPanel` until G-4 wires
-  `MCPAutoRestartDisabled`**; hold `CedarEditor` for the `PolicyView` port.
+  `MCPAutoRestartDisabled`** (both done — wired by 01PMZ303 UNIT-9, mounted
+  2026-10-15); hold `CedarEditor` for the `PolicyView` port.
 - The **P3** item (`lib/capability-keys.ts`) is not ownerless — it carries a
   live disposition ("Being wired as a typed import").
 
@@ -6534,21 +6633,38 @@ entry.
 ### 2026-10-15 (signed-bundle-bytes-01SBBYT01) — `model_prefs.allow_user_credentials` / `credential_refs` are carried, not consumed
 
 `BundleModelPrefs.AllowUserCredentials` (`*bool`) and
-`BundleModelPrefs.CredentialRefs` (`map[string]string`) decode on both
-verification paths (the v2 envelope, and the legacy re-marshal via
-`bundleSigningPayload`'s `*BundleModelPrefs`, where `omitempty` keeps a
-bundle without them byte-identical), but nothing in the harness reads them:
-`llmview.ApplyFleetModelPrefs` still applies only `default_model` and
-`provider_allowlist`. They landed early on purpose (spec "Sequencing") so
-Fleet can populate them without a minimum-version gate. Until the consumer
-lands, `allow_user_credentials: false` is not enforced; Fleet ruling 6
-lists it as restriction-bearing, so Fleet should name it in
-`min_client_versions`, and this build then reports "can't enforce" for it
-instead of claiming compliance. `BundleModelPrefs` is not a
-knob-coverage-tracked type (only `Bundle` is), so no allowlist holds this.
+`BundleModelPrefs.CredentialRefs` (`map[string]string`) are mirrored from
+Fleet's signed `BundleModelPrefs` by #532 (main), so the legacy re-marshal
+keeps verifying (`omitempty` keeps a bundle without them byte-identical).
+They decode on both verification paths (the v2 envelope, and the legacy
+re-marshal via `bundleSigningPayload`'s `*BundleModelPrefs`), but nothing
+in the harness reads them: `llmview.ApplyFleetModelPrefs` still applies
+only `default_model` and `provider_allowlist`. Until the consumer lands,
+`allow_user_credentials: false` is not enforced. Fleet gates them by
+`min_client_versions` (Fleet ruling 6: `model_prefs.allow_user_credentials`
+and `model_prefs.credential_refs` are the initial restriction-bearing set),
+so this build reports "can't enforce" for them instead of claiming
+compliance. `BundleModelPrefs` is not a knob-coverage-tracked type (only
+`Bundle` is), so no allowlist holds this.
 **Blocker:** the credential consumer. **Owner:**
 provider-credentials-client-01PCCLI01 WP08, which wires both fields into
 the LLM stack and deletes this entry.
+
+### 2026-10-16 (legal kameas-ai-11, ML notice ack surface/action) — `include_ai_usage` ack action has no control
+
+`fleet.(*Client).AckMLNotice` accepts the third legal notice-ack action,
+`fleet.MLNoticeAckActionIncludeAIUsage` (`"include_ai_usage"`), and refuses
+it client-side unless the served `ai_usage_epoch` is passed (Fleet answers
+422 without it); pinned by `TestAckMLNotice_BodyCarriesSurfaceActionAndEpoch`
+and `TestAckMLNotice_RefusesInvalidActionWithoutRequest`. Nothing sends
+it: `CloudMLPanel.vue` has no AI-usage add-on control ("Include AI usage" /
+"Cancel"), and `FleetMLAckNotice` only maps org_policy to `turn_on` /
+`read` (the epoch is echoed there as served, which never implies
+`include_ai_usage`). Not a lie — no surface claims the capability — but the
+action is built and unreached. Per the brief, no new UI was built in this
+change. **Blocker:** a product/legal-approved design for the AI-usage
+add-on control in Settings › Cloud ML. **Owner:** the change that adds that
+control (it wires the action through a binding and deletes this entry).
 
 ## Drained
 

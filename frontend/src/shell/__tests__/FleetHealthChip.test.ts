@@ -51,6 +51,27 @@ describe('FleetHealthChip', () => {
     expect(chip.attributes('title')).toContain('bundle signed with an unknown key');
   });
 
+  it('names the applied bundle and the fleet rules in force (fleet-policy push-down)', async () => {
+    const w = await mountChip({
+      configSource: 'fleet',
+      lastAppliedId: 42,
+      lastAppliedAt: '2026-10-31T12:00:00Z',
+      fleetRulesActive: true,
+      fleetCedarRules: ['r1'],
+      mcpAllowlistActive: true,
+    });
+    const title = w.find('[data-testid="fleet-health-chip"]').attributes('title');
+    expect(title).toContain('Bundle #42 applied at 2026-10-31T12:00:00Z.');
+    expect(title).toContain('In force: 1 fleet Cedar rule, fleet MCP allow-list.');
+  });
+
+  it('says when a bundle is applied but no fleet rules are in force', async () => {
+    const w = await mountChip({ lastAppliedId: 7, fleetRulesActive: false, fleetCedarRules: [] });
+    expect(w.find('[data-testid="fleet-health-chip"]').attributes('title')).toContain(
+      'No fleet rules in force.',
+    );
+  });
+
   it('keeps the healthy fleet state green', async () => {
     const w = await mountChip({ configSource: 'fleet' });
     const chip = w.find('[data-testid="fleet-health-chip"]');
@@ -68,6 +89,82 @@ describe('FleetHealthChip', () => {
     const chip = w.find('[data-testid="fleet-health-chip"]');
     expect(chip.text()).toBe('fleet: default-deny');
     expect(chip.attributes('title')).toContain('no fleet config bundle is in force on this device');
+  });
+});
+
+// Dev-realm workbench 2026-12-05 (Harness v0.108.6): the dev Fleet was powered
+// off and the chip read plain "fleet: default-deny", the same as for a
+// rejected bundle, no session or a poller that never started. The backend's
+// configDenyReason now says which, and the chip shows it.
+describe('FleetHealthChip default-deny reason', () => {
+  it('says the fetch is failing, in warn style, with the error', async () => {
+    const err = 'fetch config: Get "https://api.dev.fleet.kameas.ai/api/v1/configs": dial tcp: connection refused';
+    const w = await mountChip({
+      configSource: 'default-deny',
+      configDenyReason: 'fetch-failed',
+      configLastError: err,
+    });
+    const chip = w.find('[data-testid="fleet-health-chip"]');
+    expect(chip.text()).toBe('fleet: default-deny — fetch failing');
+    expect(chip.classes()).toContain('text-signal-warn');
+    const title = chip.attributes('title')!;
+    expect(title).toContain('fetch this device\'s config bundle from the fleet server failed');
+    expect(title).toContain('fleet-gated features stay off');
+    expect(title).toContain(`Last error: ${err}`);
+    expect(title).not.toContain('config poller is not running');
+  });
+
+  it('says a bundle was rejected, in warn style', async () => {
+    const w = await mountChip({
+      configSource: 'default-deny',
+      configDenyReason: 'bundle-rejected',
+      configLastError: 'bundle verification failed (hard-reject): bad signature',
+    });
+    const chip = w.find('[data-testid="fleet-health-chip"]');
+    expect(chip.text()).toBe('fleet: default-deny — bundle rejected');
+    expect(chip.classes()).toContain('text-signal-warn');
+    expect(chip.attributes('title')).toContain('a config bundle was rejected');
+  });
+
+  it('says when no fleet session was found, without a stale error', async () => {
+    const w = await mountChip({
+      configSource: 'default-deny',
+      configDenyReason: 'signed-out',
+      configLastError: 'fetch config: an earlier failure',
+    });
+    const chip = w.find('[data-testid="fleet-health-chip"]');
+    expect(chip.text()).toBe('fleet: default-deny — not signed in');
+    expect(chip.classes()).toContain('text-ink-muted');
+    expect(chip.attributes('title')).toContain('there is no fleet session on this device');
+    expect(chip.attributes('title')).not.toContain('Last error');
+  });
+
+  it('says a check is still running', async () => {
+    const w = await mountChip({ configSource: 'default-deny-degraded', configDenyReason: 'checking' });
+    const chip = w.find('[data-testid="fleet-health-chip"]');
+    expect(chip.text()).toBe('fleet: default-deny — checking');
+    expect(chip.attributes('title')).toContain('a config check is under way and has not finished');
+    // One line in the footer: a long reason truncates instead of wrapping.
+    expect(chip.classes()).toEqual(expect.arrayContaining(['truncate', 'min-w-0']));
+  });
+
+  it('says when the config poller is not running', async () => {
+    const w = await mountChip({ configSource: 'default-deny-degraded', configDenyReason: 'poller-not-running' });
+    const chip = w.find('[data-testid="fleet-health-chip"]');
+    expect(chip.text()).toBe('fleet: default-deny — poller off');
+    expect(chip.attributes('title')).toContain('config poller is not running');
+  });
+
+  it('keeps plain default-deny when polls ran cleanly with nothing applied', async () => {
+    const w = await mountChip({ configSource: 'default-deny-degraded', configDenyReason: 'none-applied' });
+    const chip = w.find('[data-testid="fleet-health-chip"]');
+    expect(chip.text()).toBe('fleet: default-deny');
+    expect(chip.attributes('title')).toContain('no fleet config bundle has been applied on this device');
+  });
+
+  it('ignores a deny reason when a bundle is in force', async () => {
+    const w = await mountChip({ configSource: 'fleet', configDenyReason: 'fetch-failed' });
+    expect(w.find('[data-testid="fleet-health-chip"]').text()).toBe('fleet: fleet');
   });
 });
 

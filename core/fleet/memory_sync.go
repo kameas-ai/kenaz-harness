@@ -3,7 +3,9 @@
 // Learned-memory sync client (memory-sync-01MEMSY01 WP07; Fleet contract
 // docs/contract-harness-memory.md, live on fleet main since #183 / 0113).
 // A user's global + long_term memory follows them across their own
-// enrolled devices: opt-in, user-private, erasable.
+// enrolled devices: opt-in and erasable. Synced notes are server-readable
+// (encrypted in transit and at rest, not end-to-end); only the member can
+// view them in Fleet today.
 //
 // One cycle = pull (to exhaustion, bounded) → push (forgets first, then
 // dirty chunks, ≤100 items per request). Pull before push so a push's
@@ -35,6 +37,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,8 +64,28 @@ const (
 )
 
 // MemoryConsentVersion is the disclosure version the settings UI shows and
-// sends when enabling (Fleet requires one; it records it with opted_in_at).
-const MemoryConsentVersion = "2026-10-07"
+// sends when enabling (Fleet requires one; it records it with opted_in_at and
+// in the member's consent history). It is the revision of the text the enable
+// screen shows, which since v0.106.2 is the corrected one (Fleet agreed on
+// 2026-11-15: the value records the notice the member actually read). Members
+// who turned sync on under the earlier text send a re-acknowledgement instead
+// (sendDisclosureReack), which never overwrites a memory-sync/vN edition.
+const MemoryConsentVersion = MemoryDisclosureRevision
+
+// MemoryDisclosureRevision is the revision of the memory-sync disclosure text
+// the settings panel shows (the v0.106.2 correction: notes are server-readable,
+// org read needs an org switch plus a member notice, connected apps can read
+// them on opt-in, and they are deleted on leaving the org). Members who turned
+// sync on under the earlier text acknowledge it once. The ack is recorded on
+// this device and sent to Fleet as a re-acknowledgement of this revision.
+const MemoryDisclosureRevision = "2026-11-14"
+
+// MemoryDisclosureAck records that an account acknowledged a revision of the
+// memory-sync disclosure on this device.
+type MemoryDisclosureAck struct {
+	Revision string    `json:"revision"`
+	At       time.Time `json:"at"`
+}
 
 // ErrMemorySyncUnavailable is returned by the settings operations when the
 // lane is not wired (no store / no fleet client).
@@ -182,6 +205,9 @@ type memSettingsUpdate struct {
 	Enabled        *bool     `json:"enabled,omitempty"`
 	Scopes         *[]string `json:"scopes,omitempty"`
 	ConsentVersion string    `json:"consent_version,omitempty"`
+	// Reacknowledge: the member read a corrected disclosure while sync was
+	// already on. Sent only with ConsentVersion and nothing else.
+	Reacknowledge bool `json:"reacknowledge,omitempty"`
 }
 
 type memForgetAllResponse struct {
@@ -208,6 +234,29 @@ func (e *MemorySyncError) Error() string {
 // ── persisted state ─────────────────────────────────────────────────────────
 
 type memSyncState struct {
+	// Account is who the embedded sync state belongs to: "<org>:<user>", ""
+	// until an account is first seen on this device (legal D164).
+	Account string `json:"account,omitempty"`
+	// LegacyOwner is the first account seen on this device: the only one
+	// that may upload unstamped notes. Set once.
+	LegacyOwner string `json:"legacy_owner,omitempty"`
+	// OlderNotesAck: the legacy owner continued past the one-time line, so
+	// unstamped notes may upload.
+	OlderNotesAck bool `json:"older_notes_ack,omitempty"`
+	// InheritedErase, InheritedOptOut: an earlier version left this request
+	// unfinished when the first account was recorded. Settings shows each, in
+	// legal's wording, until it's dismissed or no longer true.
+	InheritedErase  bool `json:"inherited_erase,omitempty"`
+	InheritedOptOut bool `json:"inherited_opt_out,omitempty"`
+	// Parked holds other accounts' sync state, so an account that returns
+	// resumes its own opt-in, cursor and pending erase or forget-all.
+	Parked map[string]memSyncAccountState `json:"parked,omitempty"`
+
+	memSyncAccountState
+}
+
+// memSyncAccountState is the sync state of one account on this device.
+type memSyncAccountState struct {
 	Enabled        bool     `json:"enabled"`
 	Scopes         []string `json:"scopes,omitempty"`
 	ConsentVersion string   `json:"consent_version,omitempty"`
@@ -231,6 +280,26 @@ type memSyncState struct {
 	// everything from Fleet. The lane's retry finishes BOTH the PUT and the
 	// forget-all; Enable abandons both (the user changed their mind).
 	ForgetAllPending bool `json:"forget_all_pending,omitempty"`
+	// EraseCutoff: this device's clock when the person asked for forget-all. A
+	// local cutoff, because Fleet's clock can sit behind notes made here, and a
+	// late retry must not take notes made after the request.
+	EraseCutoff string `json:"erase_cutoff,omitempty"`
+	// LocalErasePending: Fleet has erased, this device hasn't finished. Holds
+	// the cutoff. Persisted first, and nothing syncs while it's set, so erased
+	// notes can't upload again. LocalEraseFleet is Fleet's erased_before for
+	// the same erase, to recognise it when Fleet offers it back.
+	LocalErasePending string `json:"local_erase_pending,omitempty"`
+	LocalEraseFleet   string `json:"local_erase_fleet,omitempty"`
+	// AppliedErase: the erased_before this device last finished, so an erase
+	// offered on every empty-cursor pull runs once.
+	AppliedErase string `json:"applied_erase,omitempty"`
+	// DisclosureAck: the last memory-sync disclosure revision this account
+	// acknowledged on this device (see MemoryDisclosureRevision). Parked with
+	// the rest of the account's state on an account switch.
+	DisclosureAck *MemoryDisclosureAck `json:"disclosure_ack,omitempty"`
+	// DisclosureReackPending: the ack has not reached Fleet yet. The lane
+	// retries it until Fleet answers (sendDisclosureReack).
+	DisclosureReackPending bool `json:"disclosure_reack_pending,omitempty"`
 }
 
 // MemorySyncStatePath is the canonical state-file location under dataDir.
@@ -271,8 +340,12 @@ type MemorySync struct {
 
 	mu          sync.Mutex
 	st          memSyncState
+	tokenKey    string // the token ensureAccount last confirmed st.Account with
 	nextAttempt time.Time
 	failures    int
+	// reackRetryAt holds off the lane's re-acknowledgement retry after a
+	// failure, so a Fleet fault on that one PUT doesn't repeat every cycle.
+	reackRetryAt time.Time
 	// pausedHold: the current backoff was set by a 403 org_paused, so the
 	// OnOrgUnpaused fan-out may clear it (ResumeAfterOrgUnpause).
 	pausedHold bool
@@ -281,13 +354,18 @@ type MemorySync struct {
 	// serverDate is Fleet's last Date header — the reference for naming
 	// how far ahead a fast OS clock is (clock_in_future).
 	serverDate time.Time
-	kick       chan struct{}
+	// serverOffset: how far this device's clock was from Fleet's at that answer.
+	serverOffset time.Duration
+	kick         chan struct{}
 	// skipped holds chunks Fleet refused for a reason other than a
 	// credential (or that rode a dropped 400/413 batch), keyed to the
 	// SyncGen they were refused at: they are not resent until they change
 	// locally (or the process restarts). Deliberately NOT persisted — only
 	// secret_detected earns a durable SyncBlocked (spec: drop and log).
 	skipped map[string]int64
+	// notice is the last memory-access notice hold decision (D168(2),
+	// memory_notice_hold.go), for one account.
+	notice noticeHold
 
 	// runMu guards the loop lifecycle (Start / Stop). cancel and done are
 	// non-nil exactly while the loop goroutine runs; stopped is set by
@@ -504,6 +582,23 @@ func (m *MemorySync) RunOnce(ctx context.Context) {
 		m.lanes().RecordOff(LaneMemorySync, "fleet_disabled")
 		return
 	}
+	// Before anything else, including the data-rights requests below: every
+	// request from here on must act for the account the state belongs to.
+	if _, err := m.ensureAccount(); err != nil {
+		if errors.Is(err, errNoAccount) {
+			m.lanes().RecordOff(LaneMemorySync, "signed_out")
+		} else {
+			logging.L().Warn("fleet.memory_sync.account_state_failed", "err", err.Error())
+			m.lanes().RecordFailure(LaneMemorySync, "account_state", err, 0, time.Time{})
+		}
+		return
+	}
+	if err := m.finishLocalErase(ctx); err != nil {
+		// Nothing syncs until it's done: a pull would bring back what's being
+		// erased, and a push would upload it.
+		m.lanes().RecordFailure(LaneMemorySync, "local_erase", err, 0, time.Time{})
+		return
+	}
 	if paused, _ := m.orgPaused(); paused {
 		// A reversible staff hold, not a tier answer. Fleet keeps the
 		// data-rights half of the lane open while paused (kenaz-fleet
@@ -542,6 +637,14 @@ func (m *MemorySync) RunOnce(ctx context.Context) {
 	m.mu.Unlock()
 	if m.now().Before(wait) {
 		return
+	}
+	m.mu.Lock()
+	reackWait := m.reackRetryAt
+	m.mu.Unlock()
+	if m.state().DisclosureReackPending && !m.now().Before(reackWait) {
+		if err := m.sendDisclosureReack(ctx); err != nil {
+			logging.L().Warn("fleet.memory_sync.disclosure_reack_failed", "err", err.Error())
+		}
 	}
 	if err := m.cycle(ctx); err != nil {
 		m.fail(err)
@@ -592,7 +695,7 @@ func (m *MemorySync) fail(err error) {
 		_ = m.update(func(s *memSyncState) { s.Enabled = false })
 		m.lanes().RecordOff(LaneMemorySync, "disabled_on_fleet")
 		return
-	case errors.Is(err, ErrNotSignedIn), errors.Is(err, ErrTokenExpired):
+	case errors.Is(err, ErrNotSignedIn), errors.Is(err, ErrTokenExpired), errors.Is(err, errNoAccount):
 		m.mu.Unlock()
 		m.lanes().RecordOff(LaneMemorySync, "signed_out")
 		return
@@ -651,12 +754,22 @@ func (m *MemorySync) cycle(ctx context.Context) error {
 		// contract order is pull to exhaustion, THEN push.
 		return nil
 	}
-	return m.push(ctx, set)
+	// D168(2): while Fleet serves a memory-access notice this org has not
+	// seen, upserts wait on this device. Forgets still go. With nothing
+	// registered (404) this is always false and push is unchanged.
+	return m.push(ctx, set, m.memoryNoticeHeld(ctx))
 }
 
 // ── HTTP helpers ────────────────────────────────────────────────────────────
 
 func (m *MemorySync) doJSON(ctx context.Context, method, path string, body, out any) error {
+	// Checked per request, not per cycle: a sign-in can change the account
+	// mid-cycle, and everything queued belongs to the old one.
+	id, ok := m.verifiedIdentity()
+	if !ok || AccountKey(id) != m.state().Account {
+		return errNoAccount
+	}
+	ctx = requireTokenKey(ctx, id.TokenKey)
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -697,6 +810,7 @@ func (m *MemorySync) noteServerDate(resp *http.Response) {
 		if t, err := http.ParseTime(d); err == nil {
 			m.mu.Lock()
 			m.serverDate = t
+			m.serverOffset = m.cfg.Clock.OffsetFrom(t)
 			m.mu.Unlock()
 		}
 	}
@@ -713,14 +827,18 @@ func (m *MemorySync) currentSettings(ctx context.Context, force bool) (MemorySyn
 		m.mu.Unlock()
 		return s, nil
 	}
+	account := m.st.Account
 	m.mu.Unlock()
 	var s MemorySyncSettings
 	if err := m.doJSON(ctx, http.MethodGet, "/api/v1/memory/settings", nil, &s); err != nil {
 		return MemorySyncSettings{}, err
 	}
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.st.Account != account {
+		return MemorySyncSettings{}, errNoAccount // the answer is the previous account's
+	}
 	m.settings, m.settingsAt = &s, m.now()
-	m.mu.Unlock()
 	return s, nil
 }
 
@@ -770,8 +888,8 @@ var errResetChurn = errors.New("fleet: memory reset snapshot restarted too many 
 // epoch. Every row a reset page touches is stamped SyncedAt >= epoch; the
 // mid-reset cursor is persisted after each applied page, so a snapshot of
 // any size completes across cycles. After the final page, synced rows the
-// snapshot never touched are swept (and, for erased, sync-scope rows
-// created before erased_before). The only reset DURING a snapshot is an
+// snapshot never touched are swept (and, for erased, the rows the account's
+// erase covers, created before erased_before). The only reset DURING a snapshot is an
 // epoch change; it restarts the snapshot from "" (bounded).
 func (m *MemorySync) pull(ctx context.Context) (applied, complete bool, err error) {
 	device := m.cfg.Clock.NodeID()
@@ -797,6 +915,23 @@ func (m *MemorySync) pull(ctx context.Context) (applied, complete bool, err erro
 		}
 		if !resp.Enabled {
 			return applied, false, errDisabledOnFleet
+		}
+		if resp.ErasedBefore != "" {
+			m.cfg.Clock.Observe(resp.ErasedBefore)
+		}
+		cur := m.state()
+		// An erase this device hasn't applied yet, on a pull that didn't call it
+		// a reset: a device that has never pulled can't be told any other way.
+		// It runs as a reset, so the snapshot's rows are told from older ones,
+		// and it upgrades any other reset already running.
+		if !resp.Reset && cursor == "" && resp.ErasedBefore != "" && resp.ErasedBefore != cur.AppliedErase &&
+			!(cur.ResetPending == "erased" && resp.ErasedBefore == cur.ErasedBefore) {
+			resp.Reset, resp.ResetReason = true, "erased"
+		}
+		// This device already finished that erase. Fleet can still offer it, and
+		// its cutoff is Fleet's clock, so running it again could take newer notes.
+		if resp.Reset && resp.ResetReason == "erased" && resp.ErasedBefore != "" && resp.ErasedBefore == cur.AppliedErase {
+			resp.ResetReason, resp.ErasedBefore = "cursor_expired", ""
 		}
 		if resp.Reset {
 			logging.L().Info("fleet.memory_sync.reset", "reason", resp.ResetReason, "restart", resetting)
@@ -878,18 +1013,21 @@ func (m *MemorySync) beginReset(ctx context.Context, reason, erasedBefore string
 // cursor (Fleet guarantees it is >= the floor, #191).
 func (m *MemorySync) finishReset(ctx context.Context, cursor string) error {
 	st := m.state()
-	n, err := m.cfg.Store.DeleteSyncedBefore(ctx, st.ResetEpoch)
+	n, err := m.cfg.Store.DeleteSyncedBefore(ctx, st.ResetEpoch, m.scope())
 	if err != nil {
 		return err
 	}
 	erased := 0
 	if st.ResetPending == "erased" && st.ErasedBefore != "" {
-		if erased, err = m.cfg.Store.DeleteCreatedBefore(ctx, st.ErasedBefore, st.ResetEpoch); err != nil {
+		if erased, err = m.cfg.Store.DeleteCreatedBefore(ctx, m.localCutoff(st.ErasedBefore), st.ResetEpoch, m.scope()); err != nil {
 			return err
 		}
 	}
 	logging.L().Info("fleet.memory_sync.reset_done", "reason", st.ResetPending, "deleted_absent", n, "deleted_erased", erased)
 	return m.update(func(s *memSyncState) {
+		if s.ResetPending == "erased" && s.ErasedBefore != "" {
+			s.AppliedErase = s.ErasedBefore
+		}
 		s.ResetPending, s.ErasedBefore, s.ResetEpoch, s.ResetCursor, s.ResetRestarts, s.Cursor = "", "", time.Time{}, "", 0, cursor
 	})
 }
@@ -933,7 +1071,7 @@ func (m *MemorySync) applyPage(ctx context.Context, recs []memPullRecord, at tim
 			Aliases:   r.Aliases,
 		})
 	}
-	if err := m.cfg.Store.ApplyRemote(ctx, out, at); err != nil {
+	if err := m.cfg.Store.ApplyRemote(ctx, out, at, m.scope()); err != nil {
 		return 0, err
 	}
 	if err := m.cfg.Outbox.Ack(acks...); err != nil {
@@ -986,16 +1124,28 @@ type pushEntry struct {
 	demote bool
 }
 
-func (m *MemorySync) push(ctx context.Context, set MemorySyncSettings) error {
+// push sends queued forgets and changed notes. noticeHeld holds every upsert
+// (the notes stay dirty and local, nothing is dropped) while forgets still go.
+func (m *MemorySync) push(ctx context.Context, set MemorySyncSettings, noticeHeld bool) error {
 	scopes := enabledScopes(set)
-	forgets := m.cfg.Outbox.Pending()
-	all, err := m.cfg.Store.List(ctx)
+	scope, olderOK := m.scope(), m.state().OlderNotesAck
+	forgets := m.cfg.Outbox.PendingFor(scope)
+	all, err := m.cfg.Store.ListAll(ctx)
 	if err != nil {
 		return err
 	}
 	var ids []string
 	m.mu.Lock()
 	for _, c := range all {
+		if noticeHeld && memory.IsSyncScope(c.ScopeKind) {
+			// D168(2): sync-scope upserts wait (the refused-chunk marks stay
+			// as they are). A demotion still goes: leaving sync never waits
+			// (D164, §17.4(3)).
+			continue
+		}
+		if !mayPush(c, scope, olderOK) {
+			continue
+		}
 		if gen, skip := m.skipped[c.ID]; skip && gen == c.SyncGen {
 			continue
 		}
@@ -1042,6 +1192,20 @@ func (m *MemorySync) push(ctx context.Context, set MemorySyncSettings) error {
 	return nil
 }
 
+// olderNoteToUpload: an unstamped note Fleet doesn't hold yet. This is what the
+// one-time line is about. An unstamped note already on Fleet can still send its
+// changes, and a demotion must always go: leaving sync never waits (D164).
+func olderNoteToUpload(c memory.Chunk) bool {
+	return c.AccountUnstamped() && memory.IsSyncScope(c.ScopeKind) && c.SyncedAt.IsZero()
+}
+
+// mayPush is the account half of the push decision (D164): never another
+// account's note, never a note made signed out, and an older note only for
+// the legacy owner once they've continued past the one-time line.
+func mayPush(c memory.Chunk, scope memory.AccountScope, olderOK bool) bool {
+	return scope.Owns(c) && (olderOK || !olderNoteToUpload(c))
+}
+
 // pushCandidate: a chunk pushes when it is in an enabled sync scope and is
 // new to Fleet or changed (and not blocked); or when it left the sync
 // scopes while Fleet may still hold it (the demotion push). A
@@ -1053,6 +1217,14 @@ func pushCandidate(c memory.Chunk, scopes map[string]bool) bool {
 		return c.SyncBlocked == "" && scopes[c.ScopeKind] && (c.SyncDirty || c.SyncedAt.IsZero())
 	}
 	return c.SyncDirty && c.FleetMayKnow() // demotion (to session or project)
+}
+
+// deviceAhead reports whether this device's clock is more than HLCMaxSkew
+// ahead of Fleet's, going by the last response's Date header.
+func (m *MemorySync) deviceAhead() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.serverOffset > memory.HLCMaxSkew
 }
 
 // skip records a refused chunk for the in-memory, change-scoped skip set.
@@ -1245,6 +1417,20 @@ func (m *MemorySync) applyResults(ctx context.Context, entries []pushEntry, resp
 		case "rejected":
 			retry := r.Retry != nil && *r.Retry
 			switch {
+			case memory.BlockFollowsCreatedAt(r.Code):
+				// Fleet's D157 erase signal refuses a create by its
+				// created_at (contract §11): older than a forget-all made
+				// elsewhere, or stamped more than 5 minutes after Fleet's
+				// clock. Both are permanent. A future stamp would get in
+				// once Fleet's clock caught up, which is the note the erase
+				// keeps out, so the block is durable (it survives restarts
+				// and edits; created_at never changes). The note stays on
+				// this device. A device that is fast now still gets the
+				// clock warning so its next notes aren't refused too.
+				o.Kind, o.Code = memory.OutcomeBlocked, r.Code
+				if r.Code == memory.BlockCreatedAtInFuture && m.deviceAhead() {
+					clockFuture = true
+				}
 			case r.Code == "clock_in_future":
 				clockFuture = true
 				continue // stays dirty; lane degraded until the clock is fixed
@@ -1285,7 +1471,7 @@ func (m *MemorySync) applyResults(ctx context.Context, entries []pushEntry, resp
 	if err := m.cfg.Outbox.Ack(acks...); err != nil {
 		return err
 	}
-	if err := m.cfg.Store.ApplySyncOutcomes(ctx, outs, m.now().UTC()); err != nil {
+	if err := m.cfg.Store.ApplySyncOutcomes(ctx, outs, m.now().UTC(), m.scope()); err != nil {
 		return err
 	}
 	if clockFuture {
@@ -1315,13 +1501,42 @@ type MemorySyncStatus struct {
 	FleetError     string
 	BlockedCount   int
 	PendingPush    int
-	Lane           LaneSnapshot
+	// OlderNotes: unstamped notes held back until the legacy owner continues
+	// past the one-time line (D164). OlderNotesAccount names that account.
+	OlderNotes        int
+	OlderNotesAccount string
+	// LocalErasePending: erased from Fleet, not yet from this device.
+	LocalErasePending bool
+	// UnresolvedNotes: notes written while the keychain couldn't be read. They
+	// stay on this device.
+	UnresolvedNotes int
+	// InheritedErase, InheritedOptOut: see memSyncState.
+	InheritedErase  bool
+	InheritedOptOut bool
+	// NoticeHold: uploads are waiting until the memory-access notice is seen
+	// in this org (D168(2)); NoticeHoldReason is one of NoticeHold*. Never
+	// set while no memory-access text is registered.
+	NoticeHold       bool
+	NoticeHoldReason string
+	// DisclosureAcked: the signed-in account has acknowledged the current
+	// MemoryDisclosureRevision on this device. Informational only: it never
+	// gates sync.
+	DisclosureAcked bool
+	Lane            LaneSnapshot
 }
 
 // Status reads the local state, the lane, and (when entitled) Fleet's
 // settings — a user-initiated request, never made by the idle lane.
 func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
-	out := MemorySyncStatus{Entitled: m.entitled(), LocalEnabled: m.state().Enabled, Lane: m.lanes().Snapshot(LaneMemorySync)}
+	// A running cycle does this itself; don't wait for it to finish.
+	if m.cycleMu.TryLock() {
+		_, _ = m.ensureAccount()
+		m.cycleMu.Unlock()
+	}
+	st := m.state()
+	scope, current := m.scope(), m.currentAccount() != "" && m.currentAccount() == st.Account
+	var older []string // scope kinds of the older notes waiting on the line
+	out := MemorySyncStatus{Entitled: m.entitled(), LocalEnabled: st.Enabled, Lane: m.lanes().Snapshot(LaneMemorySync)}
 	out.OrgPaused, out.PausedCategory = m.orgPaused()
 	if m.isStopped() {
 		// A lane stopped by sign-out (or node_removed) records nothing; the
@@ -1329,16 +1544,57 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 		// capability answer (not_entitled) the signed-out client gives.
 		out.Lane = LaneSnapshot{Status: LaneOff, Reason: "signed_out", LastSuccessAt: out.Lane.LastSuccessAt}
 	}
-	if all, err := m.cfg.Store.List(ctx); err == nil {
+	out.LocalErasePending = current && st.LocalErasePending != ""
+	out.DisclosureAcked = current && st.DisclosureAck.covers(MemoryDisclosureRevision)
+	if current {
+		out.NoticeHold, out.NoticeHoldReason = m.noticeHoldFor(st.Account)
+	}
+	if all, err := m.cfg.Store.ListAll(ctx); err == nil {
 		for _, c := range all {
-			if c.SyncBlocked != "" {
+			if c.Account == memory.AccountUnresolved && memory.IsSyncScope(c.ScopeKind) {
+				out.UnresolvedNotes++
+			}
+			// Only this account's notes: the panel must not count another
+			// account's, or say they're waiting to sync here.
+			if !current || !scope.Owns(c) {
+				continue
+			}
+			switch {
+			case c.SyncBlocked != "":
 				out.BlockedCount++
-			} else if memory.IsSyncScope(c.ScopeKind) && (c.SyncDirty || c.SyncedAt.IsZero()) {
+			case !memory.IsSyncScope(c.ScopeKind) || !(c.SyncDirty || c.SyncedAt.IsZero()):
+			case !st.OlderNotesAck && olderNoteToUpload(c):
+				// Counted against the enabled scopes below: N must be what
+				// would really upload.
+				older = append(older, c.ScopeKind)
+			default:
 				out.PendingPush++
 			}
 		}
 	}
-	if !out.Entitled || m.cfg.Client == nil || m.cfg.Client.IsNop() {
+	// Fleet's scopes when it answers, because that's what push uses; the last
+	// known ones when it doesn't.
+	countOlder := func(enabled func(string) bool) {
+		out.OlderNotes = 0
+		for _, kind := range older {
+			if enabled(kind) {
+				out.OlderNotes++
+			}
+		}
+		out.OlderNotesAccount = ""
+		if out.OlderNotes > 0 {
+			out.OlderNotesAccount = m.accountLabel()
+		}
+	}
+	countOlder(func(kind string) bool { return slices.Contains(st.Scopes, kind) })
+	// Only to the account they were recorded for, and only once the panel can
+	// show them: it's hidden without the capability, unless the org is paused.
+	// The opt-out line offers to turn sync back on, which a paused org can't.
+	if current && st.Account == st.LegacyOwner {
+		out.InheritedErase = st.InheritedErase && (out.Entitled || out.OrgPaused)
+		out.InheritedOptOut = st.InheritedOptOut && !st.Enabled && out.Entitled && !out.OrgPaused
+	}
+	if !out.Entitled || !current || m.cfg.Client == nil || m.cfg.Client.IsNop() {
 		return out
 	}
 	set, err := m.currentSettings(ctx, true)
@@ -1347,14 +1603,28 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 		return out
 	}
 	out.Fleet = &set
+	fleetScopes := enabledScopes(set)
+	countOlder(func(kind string) bool { return fleetScopes[kind] })
 	// Fleet's opt-in is user-level. A disable elsewhere reaches this device
 	// on its own (the lane sees enabled:false / sync_disabled and turns
 	// itself off); a RE-enable elsewhere is picked up only here, when the
 	// user opens this panel — intended: consent is per device, so a device
 	// never starts uploading again without its user looking (F11, blessed).
 	// An unconfirmed local opt-out (DisablePending) is never undone here.
-	if set.Enabled != out.LocalEnabled && !m.state().DisablePending {
-		_ = m.update(func(s *memSyncState) { s.Enabled = set.Enabled; s.Scopes = set.Scopes })
+	// Nor an unfinished erase: sync must stay off until it has run, or a later
+	// plain "Turn off" would run it, and erase this device, unasked.
+	if cur := m.state(); set.Enabled != out.LocalEnabled && !cur.DisablePending && !cur.ForgetAllPending {
+		_ = m.update(func(s *memSyncState) {
+			if s.Account == st.Account { // the account may have changed during the read
+				s.Enabled, s.Scopes = set.Enabled, set.Scopes
+				// Turned back on from another device: the same as turning it
+				// on here, or the line would return if they turn it off later.
+				s.InheritedOptOut = s.InheritedOptOut && !(set.Enabled && s.Account == s.LegacyOwner)
+			}
+		})
+		if set.Enabled {
+			out.InheritedOptOut = false
+		}
 		out.LocalEnabled = set.Enabled
 	}
 	return out
@@ -1363,6 +1633,11 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 // Enable opts this user in on Fleet (PUT settings with consent) and this
 // device locally, then kicks a cycle. scopes must be ⊆ {long_term, global}.
 func (m *MemorySync) Enable(ctx context.Context, scopes []string, consentVersion string) (MemorySyncSettings, error) {
+	m.cycleMu.Lock()
+	defer m.cycleMu.Unlock()
+	if _, err := m.ensureAccount(); err != nil {
+		return MemorySyncSettings{}, err
+	}
 	if paused, cat := m.orgPaused(); paused {
 		// Enabling / widening is refused while paused; say so, not "tier".
 		return MemorySyncSettings{}, &OrgPausedError{PausedCategory: NormalizePausedCategory(cat)}
@@ -1395,10 +1670,19 @@ func (m *MemorySync) Enable(ctx context.Context, scopes []string, consentVersion
 	m.mu.Unlock()
 	if err := m.update(func(s *memSyncState) {
 		s.Enabled, s.Scopes, s.ConsentVersion = true, clean, consentVersion
+		// Turning sync on here means the off-state disclosure, which carries
+		// the current revision, was just read: no re-acknowledgement owed.
+		s.DisclosureAck = &MemoryDisclosureAck{Revision: MemoryDisclosureRevision, At: m.now().UTC()}
+		// The enable just sent a consent version, so a re-ack still waiting
+		// to go would only repeat it.
+		s.DisclosureReackPending = false
 		// A re-enable supersedes any unconfirmed opt-out: without this the
 		// lane's retry PUT enabled=false could overwrite this (or another
 		// device's) re-enable, and Status would stop mirroring Fleet.
-		s.DisablePending, s.ForgetAllPending = false, false
+		s.DisablePending, s.ForgetAllPending, s.EraseCutoff = false, false, ""
+		// Sync is back on, so the line is no longer true. Only the account it
+		// was recorded for can end it: another account's sync says nothing.
+		s.InheritedOptOut = s.InheritedOptOut && s.Account != s.LegacyOwner
 	}); err != nil {
 		return set, err
 	}
@@ -1420,10 +1704,9 @@ func (m *MemorySync) Enable(ctx context.Context, scopes []string, consentVersion
 //     left queued while off would never be sent);
 //  3. PUT enabled=false — a failure returns the error and leaves
 //     DisablePending set; the lane retries the PUT (never re-enables);
-//  4. POST forget-all. Fleet's data is gone; THIS device's memory is not
-//     ("delete from Fleet" is not "delete here"): its synced markers are
-//     cleared so a later re-opt-in uploads it afresh, and its cursor
-//     restarts so its own next pull is not an erase replay.
+//  4. POST forget-all, then erase this device's copy (legal D157), persisted
+//     first and pausing sync until it's done, so nothing erased can upload
+//     again.
 //
 // forget-all is allowed even after a tier lapse (Fleet gates it on
 // permission only), so this needs no capability. Returns the erased count.
@@ -1433,9 +1716,24 @@ func (m *MemorySync) Disable(ctx context.Context, deleteFromFleet bool, confirm 
 	}
 	m.cycleMu.Lock()
 	defer m.cycleMu.Unlock()
+	// With no account known nothing is sent, because the tokens could be
+	// anyone's. An opt-out is recorded on the state it belongs to and finishes
+	// when that account returns. An erase is refused: it can't be undone, and
+	// whoever is at the device may not be that account.
+	_, acctErr := m.ensureAccount()
+	if acctErr != nil && deleteFromFleet {
+		return 0, acctErr
+	}
+	var cutoff string
+	if deleteFromFleet {
+		cutoff = m.cfg.Clock.Tick()
+	}
 	if err := m.update(func(s *memSyncState) {
 		s.Enabled, s.DisablePending = false, true
 		s.ForgetAllPending = s.ForgetAllPending || deleteFromFleet
+		if deleteFromFleet {
+			s.EraseCutoff = cutoff
+		}
 	}); err != nil {
 		return 0, err
 	}
@@ -1445,6 +1743,9 @@ func (m *MemorySync) Disable(ctx context.Context, deleteFromFleet bool, confirm 
 		if deleteFromFleet {
 			return 0, ErrFleetDisabled
 		}
+		return 0, nil
+	}
+	if acctErr != nil {
 		return 0, nil
 	}
 	m.flushForgets(ctx)
@@ -1471,7 +1772,7 @@ func (m *MemorySync) finishDisable(ctx context.Context) (int, error) {
 	if err := m.doJSON(ctx, http.MethodPost, "/api/v1/memory/forget-all", map[string]string{"confirm": "forget-all"}, &resp); err != nil {
 		return 0, err
 	}
-	pend := m.cfg.Outbox.Pending()
+	pend := m.cfg.Outbox.PendingFor(m.scope())
 	ids := make([]string, 0, len(pend))
 	for _, p := range pend {
 		ids = append(ids, p.ID)
@@ -1479,18 +1780,80 @@ func (m *MemorySync) finishDisable(ctx context.Context) (int, error) {
 	if err := m.cfg.Outbox.Ack(ids...); err != nil {
 		return resp.Erased, err
 	}
-	if err := m.cfg.Store.ClearSyncMarkers(ctx); err != nil {
+	if resp.ErasedBefore != "" {
+		m.cfg.Clock.Observe(resp.ErasedBefore)
+	}
+	// A request with no cutoff was made on a version that promised only Fleet's
+	// copy would go. It finishes as promised: this device keeps its notes, and
+	// they can upload again if sync returns.
+	if m.state().EraseCutoff == "" {
+		if err := m.cfg.Store.ClearSyncMarkers(ctx, m.scope()); err != nil {
+			return resp.Erased, err
+		}
+		return resp.Erased, m.update(func(s *memSyncState) {
+			s.AppliedErase = resp.ErasedBefore
+			s.Cursor, s.ResetPending, s.ErasedBefore, s.ResetEpoch, s.ResetCursor, s.ResetRestarts = "", "", "", time.Time{}, "", 0
+			s.ForgetAllPending = false
+			s.InheritedErase = s.InheritedErase && s.Account != s.LegacyOwner
+		})
+	}
+	if err := m.update(func(s *memSyncState) {
+		s.LocalErasePending, s.LocalEraseFleet = s.EraseCutoff, resp.ErasedBefore
+		s.Cursor, s.ResetPending, s.ErasedBefore, s.ResetEpoch, s.ResetCursor, s.ResetRestarts = "", "", "", time.Time{}, "", 0
+		s.ForgetAllPending, s.EraseCutoff = false, ""
+		// Done, if it was this account's erase. Another account's says nothing.
+		s.InheritedErase = s.InheritedErase && s.Account != s.LegacyOwner
+	}); err != nil {
 		return resp.Erased, err
 	}
-	return resp.Erased, m.update(func(s *memSyncState) {
-		s.Cursor, s.ResetPending, s.ErasedBefore, s.ResetEpoch, s.ResetCursor, s.ResetRestarts = "", "", "", time.Time{}, "", 0
-		s.ForgetAllPending = false
+	return resp.Erased, m.finishLocalErase(ctx)
+}
+
+// localCutoff turns Fleet's erased_before into this device's clock. A clock ahead
+// of Fleet's stamps notes later than Fleet's time, so they'd look newer than an
+// erase they came before, and upload; a clock behind would take notes made after
+// it. Good to about a second: Fleet's Date header has no finer grain.
+func (m *MemorySync) localCutoff(erasedBefore string) string {
+	m.mu.Lock()
+	offset := m.serverOffset
+	m.mu.Unlock()
+	// A wrong Date header or a clock jump must not reach far: an erase can't be
+	// undone. Past this, Fleet refuses this device's pushes anyway.
+	offset = max(min(offset, memory.HLCMaxSkew), -memory.HLCMaxSkew)
+	return memory.ShiftHLC(erasedBefore, offset)
+}
+
+// finishLocalErase erases this device's copy of what Fleet has erased. Sync is off
+// and paused until it's done, so every row it covers is older than the cutoff by
+// this device's clock, and no snapshot needs telling apart.
+func (m *MemorySync) finishLocalErase(ctx context.Context) error {
+	st := m.state()
+	if st.LocalErasePending == "" {
+		return nil
+	}
+	scope := m.scope()
+	n, err := m.cfg.Store.DeleteCreatedBefore(ctx, st.LocalErasePending, m.now().Add(24*time.Hour), scope)
+	if err != nil {
+		logging.L().Warn("fleet.memory_sync.local_erase_failed", "err", err.Error())
+		return fmt.Errorf("fleet: memory sync: erased from Fleet, but not yet from this device: %w", err)
+	}
+	// What's left is newer than the erase, so it uploads like any new note.
+	if err := m.cfg.Store.ClearSyncMarkers(ctx, scope); err != nil {
+		return err
+	}
+	logging.L().Info("fleet.memory_sync.local_erase_done", "deleted", n)
+	return m.update(func(s *memSyncState) {
+		s.AppliedErase = s.LocalEraseFleet
+		if s.AppliedErase == "" {
+			s.AppliedErase = s.LocalErasePending
+		}
+		s.LocalErasePending, s.LocalEraseFleet = "", ""
 	})
 }
 
 // flushForgets sends every queued forget (best effort; failures stay queued).
 func (m *MemorySync) flushForgets(ctx context.Context) {
-	pend := m.cfg.Outbox.Pending()
+	pend := m.cfg.Outbox.PendingFor(m.scope())
 	if len(pend) == 0 {
 		return
 	}
@@ -1515,3 +1878,63 @@ func (m *MemorySync) putDisabled(ctx context.Context) error {
 	}
 	return m.update(func(s *memSyncState) { s.DisablePending = false })
 }
+
+// sendDisclosureReack tells Fleet the member read the corrected disclosure
+// (MemoryDisclosureRevision) while sync was on, as Fleet specified on
+// 2026-11-15: PUT {consent_version, reacknowledge: true} and nothing else,
+// only when Fleet has sync on and its stored consent_version is a date, not a
+// memory-sync/vN edition. Fleet records it in the member's consent history.
+// DisclosureReackPending is cleared once Fleet has answered for good (stored,
+// kept, sync off, or a refusal a retry can't change); a transport or server
+// failure leaves it for the lane to retry. The local ack stands either way.
+func (m *MemorySync) sendDisclosureReack(ctx context.Context) error {
+	err := m.sendDisclosureReackOnce(ctx)
+	m.mu.Lock()
+	if err != nil {
+		m.reackRetryAt = m.now().Add(memReackRetry)
+	} else {
+		m.reackRetryAt = time.Time{}
+	}
+	m.mu.Unlock()
+	return err
+}
+
+func (m *MemorySync) sendDisclosureReackOnce(ctx context.Context) error {
+	if !m.state().DisclosureReackPending {
+		return nil
+	}
+	done := func() error {
+		return m.update(func(s *memSyncState) { s.DisclosureReackPending = false })
+	}
+	set, err := m.currentSettings(ctx, true)
+	if err != nil {
+		return err
+	}
+	if !set.Enabled || strings.HasPrefix(set.ConsentVersion, "memory-sync/") ||
+		set.ConsentVersion == MemoryDisclosureRevision {
+		return done() // nothing to re-acknowledge, or Fleet keeps its edition
+	}
+	var out MemorySyncSettings
+	err = m.doJSON(ctx, http.MethodPut, "/api/v1/memory/settings",
+		memSettingsUpdate{ConsentVersion: MemoryDisclosureRevision, Reacknowledge: true}, &out)
+	var me *MemorySyncError
+	if errors.As(err, &me) && me.Status/100 == 4 && me.Status != http.StatusTooManyRequests &&
+		me.Status != http.StatusUnauthorized && me.Status != http.StatusForbidden {
+		// 422 memory_sync_off (turned off meanwhile) or 400 (a bug here):
+		// repeating the same request can't succeed.
+		logging.L().Warn("fleet.memory_sync.disclosure_reack_refused", "status", me.Status, "code", me.Code)
+		m.invalidateSettings()
+		return done()
+	}
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.settings, m.settingsAt = &out, m.now()
+	m.mu.Unlock()
+	return done()
+}
+
+// memReackRetry is how long the lane waits after a failed re-acknowledgement
+// before trying it again.
+const memReackRetry = 30 * time.Minute

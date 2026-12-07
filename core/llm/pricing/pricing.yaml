@@ -94,6 +94,14 @@ entries:
     output_per_1m_usd: 1.25
 
   # ── OpenAI ───────────────────────────────────────────────────────────
+  # gpt-6-luna: developers.openai.com/api/docs/models/gpt-6-luna,
+  # read 2026-12-05 ($0.10 in, $0.01 cached in, $0.50 out per 1M).
+  - provider_kind: openai
+    model_pattern: "gpt-6-luna*"
+    input_per_1m_usd: 0.10
+    output_per_1m_usd: 0.50
+    cached_input_per_1m_usd: 0.01
+
   - provider_kind: openai
     model_pattern: "gpt-4o-mini*"
     input_per_1m_usd: 0.15

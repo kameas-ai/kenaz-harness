@@ -332,6 +332,22 @@ describe('CompactionStrategyPanel', () => {
     ).toBe(true);
   });
 
+  // HARNESSUI-027: the rolling preview keeps the user's recent window
+  // (Settings.CompactionRecentWindow), not a fixed 2.
+  it('rolling preview keeps the configured recent window', async () => {
+    const { wrapper } = mountWith({
+      settings: { compactionAggressiveness: 'maximal', compactionRecentWindow: 3 },
+    });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="csp-preview-note"]').text()).toContain('last 3 turns');
+  });
+
+  it('rolling preview uses the backend default of 4 when the window is unset', async () => {
+    const { wrapper } = mountWith({ settings: { compactionAggressiveness: 'maximal' } });
+    await flushPromises();
+    expect(wrapper.find('[data-testid="csp-preview-note"]').text()).toContain('last 4 turns');
+  });
+
   it('renders "What does this mean?" disclosure with description and numerics', async () => {
     const { wrapper } = mountWith({ settings: { compactionAggressiveness: 'balanced' } });
     await flushPromises();

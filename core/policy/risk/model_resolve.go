@@ -68,9 +68,22 @@ func ProviderDefaultModel(kind, templateID string) (model string, unbenchmarked 
 	case "openrouter":
 		return "qwen/qwen-2.5-7b-instruct", false
 	case "openai":
-		return "gpt-4o-mini", false // model-lit-allow: benchmarked default-model id, not classification logic (task #109)
+		// gpt-4o-mini (benchmarked in task #109) shuts down on 2027-01-14;
+		// OpenAI lists gpt-6-luna as its replacement (developers.openai.com/
+		// api/docs/deprecations, read 2026-12-05). Nobody has benchmarked
+		// gpt-6-luna as a rater, so it is reported unbenchmarked. The rater
+		// sends no tools and no effort, so the OpenAI adapter sends
+		// reasoning_effort "none" and the call stays a quick judgment
+		// (HARNESSBE-005).
+		return "gpt-6-luna", true // model-lit-allow: conservative default-model id, not classification logic
 	case "anthropic":
-		return "claude-haiku-4.5", false // model-lit-allow: benchmarked default-model id, not classification logic (task #109)
+		// The Anthropic API id. The benchmark ran Haiku 4.5 through
+		// OpenRouter, whose id is "anthropic/claude-haiku-4.5"; the dotted
+		// form is OpenRouter's naming and never matched a direct-Anthropic
+		// profile, so rung b never fired for one (HARNESSBE-006). Alias and
+		// snapshot claude-haiku-4-5-20251001 verified on
+		// platform.claude.com/docs/en/models/haiku-4-5/overview, 2026-12-04.
+		return "claude-haiku-4-5", false // model-lit-allow: benchmarked default-model id, not classification logic (task #109)
 	case "custom-openai":
 		// deepseek is a custom-openai TEMPLATE (core/llm/custom/
 		// templates.yaml), not its own provider Kind — every other
@@ -84,9 +97,18 @@ func ProviderDefaultModel(kind, templateID string) (model string, unbenchmarked 
 		}
 		return "gpt-4o-mini", true // model-lit-allow: conservative default-model id, not classification logic
 	case "bedrock":
-		return "anthropic.claude-3-5-haiku-20241022-v1:0", true // model-lit-allow: conservative default-model id, not classification logic
+		// Haiku 4.5's global inference profile: on bedrock-runtime (the
+		// Converse API core/llm/bedrock calls) Haiku 4.5 is not invocable by
+		// its bare model id on demand. Verified on AWS's model card
+		// (docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-haiku-4-5.html),
+		// 2026-12-04. The previous default, Claude 3.5 Haiku, is retired
+		// (HARNESSBE-006).
+		return "global.anthropic.claude-haiku-4-5-20251001-v1:0", true // model-lit-allow: conservative default-model id, not classification logic
 	case "gemini": // model-lit-allow: provider Kind constant, not a model-family classification
-		return "gemini-1.5-flash", true // model-lit-allow: conservative default-model id, not classification logic
+		// Same id as envprovider's gemini default. gemini-1.5-flash is no
+		// longer on Google's deprecations table (shut down); 2.5 Flash is
+		// listed there with no shutdown date (checked 2026-12-04).
+		return "gemini-2.5-flash", true // model-lit-allow: conservative default-model id, not classification logic
 	case "ollama":
 		return "qwen2.5:7b-instruct", true
 	default:

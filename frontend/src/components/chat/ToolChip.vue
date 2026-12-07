@@ -11,7 +11,7 @@
  * grep result costs one row of chat instead of scrolling the answer off
  * the screen.
  *
- * Visual register: the ArtifactChip idiom (rounded-sm, border-muted,
+ * Visual register: the ArtifactChip idiom (rounded-sm, border-border-muted,
  * surface-1, 11px font-ui, monospace for the machine-readable parts)
  * with a status dot on the leading edge. Colours come from the signal
  * ramp so both themes track automatically:
@@ -19,9 +19,13 @@
  *   ok      → signal-ok
  *   error   → signal-danger, and the chip itself takes the danger tint
  *
- * REDACTION. `argsSummary` is the display-layer summary the backend
- * computed (argument names + value types). The wire type carries no raw
- * argument values at all, so there is nothing here that could leak them.
+ * REDACTION. `argsSummary` is the chip string the backend rendered
+ * through its single redaction policy (core/tooldisplay, audit finding
+ * HR-7): non-secret argument values are shown (`path=/workspace/src`),
+ * secret-named or secret-looking ones arrive as `<redacted>`, and tools
+ * whose arguments are inherently sensitive arrive as names + types.
+ * Nothing here decides what is secret — the frontend renders what it is
+ * given and never sees the raw arguments.
  */
 
 import { computed, ref } from 'vue';
@@ -46,6 +50,28 @@ const expanded = ref(false);
 const hasOutput = computed(() => props.chip.output.length > 0);
 
 /**
+ * A failed call is ALWAYS expandable (audit finding HR-7): the status
+ * word alone ("ERROR") tells the user nothing they can act on. When the
+ * bound tool_result carried the error text it is shown; when it did not
+ * (the live stream carries boundaries, not tool output, and a reload has
+ * not landed yet) the panel says so instead of the chip being inert.
+ */
+const isError = computed(() => props.chip.status === 'error');
+const expandable = computed(() => hasOutput.value || isError.value);
+
+/**
+ * The args text truncates to one line, so the full string is on hover,
+ * with a note on why some values read `<redacted>`.
+ */
+const argsTitle = computed(
+  () =>
+    `${props.chip.argsSummary}\n\nValues that look like secrets are shown as <redacted>.`,
+);
+
+const NO_ERROR_DETAIL =
+  'The tool reported an error but returned no message.';
+
+/**
  * Cut at OUTPUT_CAP code units, then step back off a lone surrogate.
  *
  * `slice` counts UTF-16 code units, so a cap that lands between the two
@@ -65,6 +91,7 @@ function cutAtRuneBoundary(s: string, cap: number): string {
 
 const outputText = computed(() => {
   const raw = props.chip.output;
+  if (raw.length === 0 && isError.value) return NO_ERROR_DETAIL;
   if (raw.length <= OUTPUT_CAP) return raw;
   const head = cutAtRuneBoundary(raw, OUTPUT_CAP);
   const dropped = raw.length - head.length;
@@ -95,7 +122,7 @@ const dotClass = computed(() => {
 
 const shellClass = computed(() => {
   const base =
-    'w-full flex items-center gap-2 rounded-sm border px-2 py-1 font-ui text-[11px] text-left transition-fast';
+    'w-full flex items-center gap-2 rounded-sm border px-2 py-1 font-ui text-caption text-left transition-fast';
   if (props.chip.status === 'error') {
     return `${base} border-signal-danger bg-signal-danger-soft text-ink`;
   }
@@ -115,7 +142,7 @@ const forkSessionId = computed(() =>
 );
 
 function toggle() {
-  if (!hasOutput.value) return;
+  if (!expandable.value) return;
   expanded.value = !expanded.value;
 }
 </script>
@@ -123,10 +150,10 @@ function toggle() {
 <template>
   <div class="tool-chip" :data-tool-status="chip.status" data-testid="tool-chip">
     <component
-      :is="hasOutput ? 'button' : 'div'"
-      :type="hasOutput ? 'button' : undefined"
+      :is="expandable ? 'button' : 'div'"
+      :type="expandable ? 'button' : undefined"
       :class="shellClass"
-      :aria-expanded="hasOutput ? expanded : undefined"
+      :aria-expanded="expandable ? expanded : undefined"
       :aria-label="`Tool ${chip.name}, ${statusLabel}`"
       :data-testid="`tool-chip-${chip.callId}`"
       @click="toggle"
@@ -141,6 +168,7 @@ function toggle() {
       <span
         v-if="chip.argsSummary"
         class="font-mono truncate text-ink-subtle"
+        :title="argsTitle"
         data-testid="tool-chip-args"
       >
         {{ chip.argsSummary }}
@@ -149,11 +177,11 @@ function toggle() {
         <AlertTriangle
           v-if="chip.status === 'error'"
           :size="12"
-          class="text-signal-danger"
+          class="inline-block text-signal-danger"
           aria-hidden="true"
         />
         <span
-          class="uppercase tracking-[0.14em] text-[10px]"
+          class="uppercase tracking-eyebrow text-eyebrow"
           :class="chip.status === 'error' ? 'text-signal-danger' : 'text-ink-subtle'"
           data-testid="tool-chip-status"
         >
@@ -161,9 +189,9 @@ function toggle() {
         </span>
         <component
           :is="expanded ? ChevronDown : ChevronRight"
-          v-if="hasOutput"
+          v-if="expandable"
           :size="12"
-          class="text-ink-subtle"
+          class="inline-block text-ink-subtle"
           aria-hidden="true"
         />
       </span>
@@ -172,7 +200,7 @@ function toggle() {
     <RouterLink
       v-if="forkSessionId"
       :to="`/sessions/${encodeURIComponent(forkSessionId)}`"
-      class="mt-1 inline-block font-ui text-[11px] text-ink-subtle hover:text-accent underline-offset-2 hover:underline"
+      class="mt-1 inline-block font-ui text-caption text-ink-subtle hover:text-accent underline-offset-2 hover:underline"
       data-testid="tool-chip-open-branch"
     >
       Open branch
@@ -181,8 +209,10 @@ function toggle() {
     <!-- Output on demand. Never in the conversation flow: scrolls inside
          its own box and is capped at OUTPUT_CAP characters. -->
     <pre
-      v-if="expanded && hasOutput"
-      class="mt-1 max-h-64 overflow-auto rounded-sm border border-border-muted bg-surface-0 px-2 py-1.5 font-mono text-[11px] leading-relaxed text-ink-muted whitespace-pre-wrap break-words"
+      v-if="expanded && expandable"
+      class="mt-1 max-h-64 overflow-auto rounded-sm border bg-surface-0 px-2 py-1.5 font-mono text-caption leading-relaxed whitespace-pre-wrap break-words"
+      :class="isError ? 'border-signal-danger text-ink' : 'border-border-muted text-ink-muted'"
+      :role="isError ? 'alert' : undefined"
       data-testid="tool-chip-output"
     >{{ outputText }}</pre>
   </div>

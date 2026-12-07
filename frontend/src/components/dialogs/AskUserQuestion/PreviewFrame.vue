@@ -19,9 +19,11 @@
  * path — remote URLs are blocked by the app's CSP (connect-src 'none').
  */
 
-import { computed } from 'vue';
+import { computed, inject } from 'vue';
+import { HarnessClientKey } from '@/lib/harnessClientContext';
 import { marked } from 'marked';
-import DOMPurify from 'dompurify';
+import { sanitize } from '@/lib/markdown/sanitize';
+import { openSafeLink, openInNewWindow } from '@/lib/markdown/links';
 
 export type PreviewKind =
   | 'markdown'
@@ -49,14 +51,14 @@ const props = withDefaults(
 const markdownHtml = computed<string>(() => {
   if (props.kind !== 'markdown') return '';
   const raw = marked(props.content, { async: false }) as string;
-  return DOMPurify.sanitize(raw);
+  return sanitize(raw);
 });
 
 // ── html ───────────────────────────────────────────────────────────────
 
 const sanitisedHtml = computed<string>(() => {
   if (props.kind !== 'html') return '';
-  return DOMPurify.sanitize(props.content);
+  return sanitize(props.content);
 });
 
 // ── diff ───────────────────────────────────────────────────────────────
@@ -112,6 +114,15 @@ const imageSrc = computed<string>(() => {
   // Block remote URLs — return empty so the placeholder renders.
   return '';
 });
+
+// Links in previewed content open in the user's browser, never in the
+// app's own window (HARNESSUI-003).
+const linkClient = inject(HarnessClientKey, null);
+function onContentClick(event: MouseEvent): void {
+  openSafeLink(event, (url) =>
+    linkClient ? linkClient.openExternalURL(url) : openInNewWindow(url),
+  );
+}
 </script>
 
 <template>
@@ -122,7 +133,7 @@ const imageSrc = computed<string>(() => {
   >
     <!-- Header bar -->
     <div
-      class="flex items-center gap-2 border-b border-border-muted px-4 py-2 font-ui text-[10px] uppercase tracking-[0.18em] text-ink-subtle"
+      class="flex items-center gap-2 border-b border-border-muted px-4 py-2 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
     >
       <span>Preview</span>
       <span class="rounded-sm bg-surface-1 px-1.5 py-0.5 font-mono text-ink-muted">
@@ -137,7 +148,7 @@ const imageSrc = computed<string>(() => {
     </div>
 
     <!-- Content area -->
-    <div class="flex-1 overflow-auto p-4">
+    <div class="flex-1 overflow-auto p-4" @click="onContentClick">
       <!-- markdown -->
       <div
         v-if="kind === 'markdown'"
@@ -149,7 +160,7 @@ const imageSrc = computed<string>(() => {
       <!-- code -->
       <pre
         v-else-if="kind === 'code'"
-        class="overflow-auto rounded-sm bg-surface-1 p-3 font-mono text-[12px] text-ink"
+        class="overflow-auto rounded-sm bg-surface-1 p-3 font-mono text-small text-ink"
         data-testid="preview-code"
       ><code>{{ content }}</code></pre>
 
@@ -167,7 +178,7 @@ const imageSrc = computed<string>(() => {
         />
         <div
           v-else
-          class="font-ui text-[12px] text-ink-subtle"
+          class="font-ui text-small text-ink-subtle"
         >
           Image unavailable (remote URLs blocked by CSP)
         </div>
@@ -176,7 +187,7 @@ const imageSrc = computed<string>(() => {
       <!-- diff -->
       <pre
         v-else-if="kind === 'diff'"
-        class="overflow-auto rounded-sm bg-surface-1 p-3 font-mono text-[12px]"
+        class="overflow-auto rounded-sm bg-surface-1 p-3 font-mono text-small"
         data-testid="preview-diff"
       ><div
           v-for="(line, i) in diffLines"
@@ -197,7 +208,7 @@ const imageSrc = computed<string>(() => {
       >
         <table
           v-if="tableData"
-          class="w-full border-collapse font-ui text-[12px] text-ink"
+          class="w-full border-collapse font-ui text-small text-ink"
         >
           <thead>
             <tr class="border-b border-border-muted bg-surface-1">
@@ -228,7 +239,7 @@ const imageSrc = computed<string>(() => {
         </table>
         <div
           v-else
-          class="font-ui text-[12px] text-signal-warn"
+          class="font-ui text-small text-signal-warn"
         >
           Invalid table data — expected JSON array of arrays.
         </div>
@@ -237,7 +248,7 @@ const imageSrc = computed<string>(() => {
       <!-- html -->
       <div
         v-else-if="kind === 'html'"
-        class="font-ui text-[13px] text-ink"
+        class="font-ui text-ui text-ink"
         data-testid="preview-html"
         v-html="sanitisedHtml"
       />
@@ -248,7 +259,7 @@ const imageSrc = computed<string>(() => {
         class="flex flex-col items-center justify-center gap-2 text-center"
         data-testid="preview-vue-component"
       >
-        <div class="font-ui text-[12px] text-ink-muted">
+        <div class="font-ui text-small text-ink-muted">
           Vue component preview is available in a future release.
         </div>
       </div>
@@ -256,7 +267,7 @@ const imageSrc = computed<string>(() => {
       <!-- plain (default / fallback) -->
       <pre
         v-else
-        class="overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-ink"
+        class="overflow-auto whitespace-pre-wrap break-words font-mono text-small text-ink"
         data-testid="preview-plain"
       >{{ content }}</pre>
     </div>

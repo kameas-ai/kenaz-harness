@@ -1023,6 +1023,35 @@ func (a *API) ListProviders(ctx context.Context) ([]Provider, error) {
 // failure — the surface returns "not wired" rather than silently
 // falling back to a deleted legacy pump path.
 func (a *API) StartStream(ctx context.Context, profileID, sessionID, modelOverride string) (string, error) {
+	return a.startStream(ctx, profileID, sessionID, modelOverride, "")
+}
+
+// ErrTargetMessageNotFound refuses StartStreamForMessage when messageID is
+// not a user row of the session.
+var ErrTargetMessageNotFound = errors.New("llm: the user message to answer is not in this session")
+
+// MessageTargetedStreamer is the optional extension of LLMConnectorAPI
+// that starts a stream answering ONE named user row instead of "the
+// newest user row". *API implements it.
+type MessageTargetedStreamer interface {
+	StartStreamForMessage(ctx context.Context, profileID, sessionID, modelOverride, messageID string) (string, error)
+}
+
+// StartStreamForMessage is StartStream for the user row messageID rather
+// than the session's newest user row. The scheduled-chat dispatcher uses
+// it (sessions/0348): it appends its prompt to a conversation the user
+// can also type into, so a user message landing between that append and
+// the stream start would otherwise be the turn the scheduled run answers
+// — leaving the scheduled prompt unanswered and running the user's turn
+// under the schedule's containment.
+func (a *API) StartStreamForMessage(ctx context.Context, profileID, sessionID, modelOverride, messageID string) (string, error) {
+	if messageID == "" {
+		return "", ErrTargetMessageNotFound
+	}
+	return a.startStream(ctx, profileID, sessionID, modelOverride, messageID)
+}
+
+func (a *API) startStream(ctx context.Context, profileID, sessionID, modelOverride, targetID string) (string, error) {
 	log := logging.L()
 	log.Info("llm.start_stream.requested",
 		"profile_id", profileID,
@@ -1094,7 +1123,7 @@ func (a *API) StartStream(ctx context.Context, profileID, sessionID, modelOverri
 	if a.history != nil && sessionID != "" {
 		if stored, herr := a.history.ListMessages(ctx, sessionID); herr == nil {
 			for i := len(stored) - 1; i >= 0; i-- {
-				if stored[i].Role == "user" {
+				if stored[i].Role == "user" && (targetID == "" || stored[i].ID == targetID) {
 					announce := !turnAlreadySpanned(stored, stored[i].ID)
 					if rr, ok := a.history.(TurnRunSpanReader); ok {
 						if spans, rerr := rr.RunTurnSpans(ctx, sessionID); rerr == nil {
@@ -1127,8 +1156,16 @@ func (a *API) StartStream(ctx context.Context, profileID, sessionID, modelOverri
 			}
 		}
 	}
+	if targetID != "" && turn.MessageID != targetID {
+		// Never fall back to "the newest user row": that is the very
+		// mis-attribution a targeted start exists to prevent.
+		log.Info("llm.start_stream.refused", "reason", "target message not found", "session_id", sessionID)
+		return "", ErrTargetMessageNotFound
+	}
 	return a.chatRunner.StartStream(ctx, profileID, sessionID, modelOverride, turn)
 }
+
+var _ MessageTargetedStreamer = (*API)(nil)
 
 // turnAlreadySpanned reports whether any row carries id as its
 // turn_span_id — i.e. a run of that turn already wrote moves. An empty id
@@ -1262,6 +1299,9 @@ func (a *API) AddProvider(ctx context.Context, in AddProviderInput) error {
 	default:
 		return fmt.Errorf("llm: AddProvider requires an indirect credential kind (keychain|aws_profile|env|file), got %q", in.Cred.Kind)
 	}
+	if err := refuseClientFleetBinding(in.Cred); err != nil {
+		return err
+	}
 	// Only keychain creds need a plaintext write — aws_profile points at
 	// ~/.aws/credentials which the AWS SDK reads directly, env / file
 	// resolve via their respective backends with no upfront staging.
@@ -1286,10 +1326,7 @@ func (a *API) AddProvider(ctx context.Context, in AddProviderInput) error {
 		Model:  in.Model,
 		Models: in.Models,
 		Region: in.Region,
-		Cred: corellm.CredentialReference{
-			Kind:    in.Cred.Kind,
-			Locator: in.Cred.Locator,
-		},
+		Cred:   toCoreCred(in.Cred),
 	}
 	if err := a.store.Add(profile); err != nil {
 		log.Error("llm.add_provider.failed", "id", in.ID, "stage", "store.Add", "err", err.Error())
@@ -1325,6 +1362,9 @@ func (a *API) UpdateProvider(ctx context.Context, in AddProviderInput) error {
 	default:
 		return fmt.Errorf("llm: UpdateProvider requires an indirect credential kind (keychain|aws_profile|env|file), got %q", in.Cred.Kind)
 	}
+	if err := refuseClientFleetBinding(in.Cred); err != nil {
+		return err
+	}
 	if a.bundles != nil {
 		for _, p := range a.bundles.BundleProfiles() {
 			if p.ID == in.ID {
@@ -1353,10 +1393,7 @@ func (a *API) UpdateProvider(ctx context.Context, in AddProviderInput) error {
 		Model:  in.Model,
 		Models: in.Models,
 		Region: in.Region,
-		Cred: corellm.CredentialReference{
-			Kind:    in.Cred.Kind,
-			Locator: in.Cred.Locator,
-		},
+		Cred:   toCoreCred(in.Cred),
 	}
 	if err := a.store.Update(profile); err != nil {
 		return err
@@ -1506,6 +1543,11 @@ func (a *API) UpdateProviderCredential(ctx context.Context, profileID, plaintext
 	if profile.Cred.Kind != "keychain" {
 		return fmt.Errorf("llm: UpdateProviderCredential: profile %q uses kind=%q; only keychain credentials are writable via this RPC", profileID, profile.Cred.Kind)
 	}
+	if profile.Cred.Source.IsFleet() || profile.Cred.CredentialID != "" {
+		// A Fleet-delivered key lives in its own keychain namespace and
+		// is never overwritten from this device (ErrFleetKeyReadOnly).
+		return ErrFleetKeyReadOnly
+	}
 	if a.keychain == nil {
 		return errors.New("llm: UpdateProviderCredential: no keychain writer configured")
 	}
@@ -1653,10 +1695,7 @@ func profileToProvider(p corellm.ProviderProfile, source string, validated bool)
 		Model:  p.Model,
 		Models: p.AvailableModels(),
 		Region: p.Region,
-		Cred: CredentialReference{
-			Kind:    p.Cred.Kind,
-			Locator: p.Cred.Locator,
-		},
+		Cred:      fromCoreCred(p.Cred),
 		Source:    source,
 		Validated: validated,
 	}
@@ -1745,6 +1784,9 @@ func (a *API) TestAndRotateKey(ctx context.Context, profileID, plaintextApiKey, 
 	profile, err := a.lookupProfile(profileID)
 	if err != nil {
 		return RotationResult{}, err
+	}
+	if profile.Cred.Source.IsFleet() || profile.Cred.CredentialID != "" {
+		return RotationResult{}, ErrFleetKeyReadOnly
 	}
 	if profile.Cred.Kind != "keychain" {
 		if profile.Kind == "bedrock" {
@@ -2200,4 +2242,73 @@ func viewToChain(v FallbackChainView) *fallback.Chain {
 		Description: v.Description,
 		Entries:     entries,
 	}
+}
+
+// ErrFleetKeyReadOnly rejects any client-supplied Fleet binding on
+// AddProvider / UpdateProvider: a Source other than local, or any
+// CredentialID. Only the Fleet delivery paths (WP05 org/team keys, WP06
+// synced user keys) bind a profile to a Fleet key, after the key is
+// actually in this user's keychain namespace. Accepting the binding from
+// the form would let any caller point a profile at an arbitrary
+// credential id — the binding would fail open to whatever that id
+// resolves to.
+var ErrFleetKeyReadOnly = errors.New("llm: keys delivered by Fleet are bound by Fleet, not from the provider form")
+
+// refuseClientFleetBinding enforces ErrFleetKeyReadOnly.
+func refuseClientFleetBinding(c CredentialReference) error {
+	src := corellm.CredentialSource(c.Source)
+	if (src != "" && src != corellm.CredSourceLocal) || c.CredentialID != "" {
+		return ErrFleetKeyReadOnly
+	}
+	return nil
+}
+
+// toCoreCred converts the RPC credential reference to the connector shape,
+// carrying Source and CredentialID so an edit of a Fleet-bound profile keeps
+// its binding.
+func toCoreCred(c CredentialReference) corellm.CredentialReference {
+	return corellm.CredentialReference{
+		Kind:         c.Kind,
+		Locator:      c.Locator,
+		Source:       corellm.CredentialSource(c.Source),
+		CredentialID: c.CredentialID,
+	}
+}
+
+// fromCoreCred is the inverse of toCoreCred.
+func fromCoreCred(c corellm.CredentialReference) CredentialReference {
+	return CredentialReference{
+		Kind:         c.Kind,
+		Locator:      c.Locator,
+		Source:       string(c.Source),
+		CredentialID: c.CredentialID,
+	}
+}
+
+// CredentialKeys projects the listed providers onto the keys they use, one
+// row per distinct key (corellm.BuildKeyList). The org credential policy
+// (defaults, allow_user_selection) and org/team display names come from
+// Fleet, which WP05 delivers; until then the policy is nil, so no default
+// is claimed and no key is user-selectable (fail closed).
+func CredentialKeys(provs []Provider) []CredentialKey {
+	profs := make([]corellm.ProviderProfile, 0, len(provs))
+	for _, p := range provs {
+		profs = append(profs, corellm.ProviderProfile{ID: p.ID, Kind: p.Kind, Cred: toCoreCred(p.Cred)})
+	}
+	keys := corellm.BuildKeyList(profs, nil, nil)
+	out := make([]CredentialKey, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, CredentialKey{
+			ID:             k.ID,
+			Provider:       k.Provider,
+			Source:         string(k.Source),
+			ScopeName:      k.ScopeName,
+			ProfileIDs:     k.ProfileIDs,
+			OrgDefault:     k.OrgDefault,
+			TeamDefault:    k.TeamDefault,
+			Preselected:    k.Preselected,
+			UserSelectable: k.UserSelectable,
+		})
+	}
+	return out
 }

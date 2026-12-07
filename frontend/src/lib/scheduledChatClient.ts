@@ -9,6 +9,7 @@
 
 // ── wire types ────────────────────────────────────────────────────────────
 
+import { ServedUnsupportedError } from './errors';
 export interface ScheduledChatEntry {
   id: string;
   name: string;
@@ -41,27 +42,60 @@ export interface ScheduledChatEntry {
    * run.
    */
   lastRun?: ScheduledChatRunSummary;
+  /**
+   * Context policy of the schedule's conversation (sessions/0349). Always
+   * populated on the real wire response (defaults 20000 / 2 / ""); optional
+   * here so fixtures written before the fields existed keep compiling.
+   * Before a fire whose conversation is over `contextBudgetTokens`, older
+   * runs are summarised; `keepRecentRuns` stay verbatim; `memoryFocus` is
+   * what the summary must remember.
+   */
+  contextBudgetTokens?: number;
+  keepRecentRuns?: number;
+  memoryFocus?: string;
 }
+
+/** Context-policy defaults and bounds — mirror core/scheduler/chat_store.go. */
+export const CONTEXT_BUDGET_DEFAULT = 20000;
+export const CONTEXT_BUDGET_MIN = 4000;
+/** Ceiling when the model's context window is unknown. */
+export const CONTEXT_BUDGET_MAX = 2_000_000;
+export const KEEP_RECENT_RUNS_DEFAULT = 2;
+export const KEEP_RECENT_RUNS_MAX = 10;
+export const MEMORY_FOCUS_MAX_CHARS = 2000;
 
 /** What "active default" resolves to for a schedule with no model override. */
 export interface ScheduledChatDefaultModel {
   profileId: string;
   model: string;
+  /** That model's context window — the context budget's ceiling. Absent when unknown. */
+  maxContextTokens?: number;
 }
 
 export interface ScheduledChatRunSummary {
   id: string;
   chatRunId: string;
   sessionId?: string;
-  status: 'completed' | 'failed' | 'running';
+  /**
+   * 'skipped': the fire did not run, and `error` says why: the schedule's
+   * conversation still had a turn in progress, or the app was closing
+   * before the run started (a one-shot then runs the next time the app
+   * starts; a recurring schedule at its next scheduled time).
+   */
+  status: 'completed' | 'failed' | 'running' | 'skipped';
   startedAt: string; // ISO 8601
   endedAt?: string;  // ISO 8601
   outputSnippet?: string;
   error?: string;
   /** Model the run was dispatched with; absent when unknown. */
   model?: string;
-  /** Run cost in USD; absent/0 when unknown or free. */
+  /** Run cost in USD; absent/0 when unknown or free. Includes compactionCostUsd. */
   costUsd?: number;
+  /**
+   * Set when the fire first summarised older runs to fit the schedule's
+   * context budget: what that cost (0 = price unknown). Absent otherwise.
+   */
+  compactionCostUsd?: number;
 }
 
 export interface ScheduledChatCreateInput {
@@ -77,6 +111,10 @@ export interface ScheduledChatCreateInput {
   triggerKind?: 'cron' | 'once';
   /** Required (ISO 8601) when triggerKind is "once"; ignored for "cron". */
   runAt?: string;
+  /** Context policy; absent fields take the defaults. */
+  contextBudgetTokens?: number;
+  keepRecentRuns?: number;
+  memoryFocus?: string;
 }
 
 export interface ScheduledChatUpdateInput {
@@ -90,6 +128,10 @@ export interface ScheduledChatUpdateInput {
   enabled: boolean;
   triggerKind?: 'cron' | 'once';
   runAt?: string;
+  /** Context policy; absent fields keep the schedule's current values. */
+  contextBudgetTokens?: number;
+  keepRecentRuns?: number;
+  memoryFocus?: string;
 }
 
 // ── client interface ──────────────────────────────────────────────────────
@@ -113,9 +155,11 @@ function bridge(): any {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const b = (window as any)?.go?.rpc?.Bindings;
   if (!b) {
-    throw new Error(
-      'window.go.rpc.Bindings is not available. The harness frontend must run inside Wails.',
-    );
+    // No Wails bridge means the served (workbench) build. Throw the same
+    // typed error the served client uses, so views can show the
+    // NotAvailableInServedMode boundary instead of a raw bridge message
+    // (HARNESSUI-018).
+    throw new ServedUnsupportedError('ScheduledChats_*');
   }
   return b;
 }

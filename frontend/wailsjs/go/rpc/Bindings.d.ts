@@ -262,6 +262,8 @@ export function ContextBootstrap_Health():Promise<fleet.ContextHealth>;
 
 export function ContextBootstrap_Resume(arg1:string):Promise<rpc.StartBootstrapRunResult>;
 
+export function ContextBootstrap_Sources():Promise<Array<rpc.BootstrapSource>>;
+
 export function ContextBootstrap_Start(arg1:rpc.StartBootstrapRunRequest):Promise<rpc.StartBootstrapRunResult>;
 
 export function ContextBootstrap_Status():Promise<contextbootstrap.RunStatus>;
@@ -285,6 +287,8 @@ export function Contexts_ContextPromote(arg1:string):Promise<contexts.ContextPro
 export function Contexts_ContextPublish(arg1:contexts.ContextPublishRequest):Promise<contexts.ContextPublishResult>;
 
 export function Contexts_ContextSearch(arg1:string,arg2:string,arg3:number):Promise<Array<contexts.ContextSearchHitView>>;
+
+export function Contexts_ContextShareStates(arg1:Array<string>):Promise<Array<contexts.ContextShareStateView>>;
 
 export function Contexts_ContextSyncStatus():Promise<contexts.ContextSyncStatusView>;
 
@@ -358,11 +362,17 @@ export function Fleet_DismissItemLocally(arg1:string):Promise<settings.PendingAp
 
 export function Fleet_GetTelemetryConsent():Promise<string>;
 
-export function Fleet_MLAckNotice(arg1:number):Promise<settings.MLStatusView>;
+export function Fleet_MLAckNotice(arg1:number,arg2:string):Promise<settings.MLStatusView>;
 
 export function Fleet_MLStatus():Promise<settings.MLStatusView>;
 
+export function Fleet_MemberNotices():Promise<settings.MemberNoticesView>;
+
+export function Fleet_MemorySyncContinueOlderNotes():Promise<settings.MemorySyncStatusView>;
+
 export function Fleet_MemorySyncDisable(arg1:boolean,arg2:string):Promise<settings.MemorySyncStatusView>;
+
+export function Fleet_MemorySyncDismissNotice(arg1:string):Promise<settings.MemorySyncStatusView>;
 
 export function Fleet_MemorySyncEnable(arg1:Array<string>,arg2:string):Promise<settings.MemorySyncStatusView>;
 
@@ -370,7 +380,9 @@ export function Fleet_MemorySyncStatus():Promise<settings.MemorySyncStatusView>;
 
 export function Fleet_PendingApprovals():Promise<settings.PendingApprovalsView>;
 
-export function Fleet_SetTelemetryConsent(arg1:string):Promise<void>;
+export function Fleet_RespondMemberNotice(arg1:string,arg2:string,arg3:string,arg4:string):Promise<settings.MemberNoticesView>;
+
+export function Fleet_SetTelemetryConsent(arg1:string,arg2:string):Promise<void>;
 
 export function Fleet_SetWorkflowEventsOptIn(arg1:boolean):Promise<settings.MLStatusView>;
 
@@ -439,6 +451,8 @@ export function LLM_AutoConfigureLocalRuntime(arg1:string):Promise<llm.LocalRunt
 export function LLM_DeleteChain(arg1:string):Promise<void>;
 
 export function LLM_GetAttachmentLimits(arg1:string,arg2:string):Promise<llm.AttachmentLimitsView>;
+
+export function LLM_ListCredentialKeys():Promise<Array<llm.CredentialKey>>;
 
 export function LLM_ListCustomTemplates():Promise<Array<llm.CustomTemplateSummary>>;
 
@@ -577,6 +591,8 @@ export function Onboarding_RunBootstrap(arg1:Array<string>):Promise<string>;
 export function Onboarding_State():Promise<onboarding.OnboardingState>;
 
 export function Onboarding_Step(arg1:onboarding.StepRequest):Promise<onboarding.StepResponse>;
+
+export function Permissions_Extend(arg1:string):Promise<string>;
 
 export function Permissions_ListGrants(arg1:string):Promise<Array<permissions.Grant>>;
 
@@ -754,9 +770,15 @@ export function SetContext(arg1:context.Context):Promise<void>;
 
 export function SetSettingsStore(arg1:settings.SettingsStore):Promise<void>;
 
+export function Settings_DeleteMLLocalActivity():Promise<rpc.MLLocalActivityView>;
+
+export function Settings_DismissPolicyDefaultNotice():Promise<void>;
+
 export function Settings_FleetCapabilities():Promise<settings.CapabilitiesView>;
 
 export function Settings_FleetConfigPullStatus():Promise<settings.FleetConfigPullStatusView>;
+
+export function Settings_FleetDeviceKeysReauth():Promise<void>;
 
 export function Settings_FleetHealth():Promise<settings.FleetHealthView>;
 
@@ -777,6 +799,8 @@ export function Settings_FleetSignIn():Promise<settings.FleetIdentity>;
 export function Settings_FleetSignInCancel():Promise<void>;
 
 export function Settings_FleetSignOut():Promise<void>;
+
+export function Settings_FleetTeams():Promise<Array<settings.FleetTeamView>>;
 
 export function Settings_FleetTelemetryOptIns():Promise<Array<settings.TelemetryOptInView>>;
 
@@ -810,9 +834,13 @@ export function Settings_GetFSRequestAccessEnabled():Promise<boolean>;
 
 export function Settings_GetFSWriteEnabled():Promise<boolean>;
 
+export function Settings_GetFleetDeviceName():Promise<settings.FleetDeviceNameSettings>;
+
 export function Settings_GetLocalRuntimeRAMOverrideGB():Promise<number>;
 
 export function Settings_GetMCPAutoRestart():Promise<boolean>;
+
+export function Settings_GetMLLocalActivity():Promise<rpc.MLLocalActivityView>;
 
 export function Settings_GetMaxAgentTurns():Promise<number>;
 
@@ -832,6 +860,8 @@ export function Settings_GetPermissionMode():Promise<string>;
 
 export function Settings_GetPermissionsMigrationToastShown():Promise<boolean>;
 
+export function Settings_GetPolicyDefault():Promise<rpc.PolicyDefaultView>;
+
 export function Settings_GetRiskRaterBenchmark():Promise<risk.RiskRaterBenchmark>;
 
 export function Settings_GetSaveArtifactEnabled():Promise<boolean>;
@@ -847,6 +877,8 @@ export function Settings_GetToolExposure():Promise<toolexposure.Settings>;
 export function Settings_GetWebFetchEnabled():Promise<boolean>;
 
 export function Settings_GetWebSearch():Promise<boolean>;
+
+export function Settings_ResetUnreadable():Promise<settings.ResetUnreadableResult>;
 
 export function Settings_Set(arg1:settings.Settings):Promise<void>;
 
@@ -876,9 +908,13 @@ export function Settings_SetFSRequestAccessEnabled(arg1:boolean):Promise<void>;
 
 export function Settings_SetFSWriteEnabled(arg1:boolean):Promise<void>;
 
+export function Settings_SetFleetDeviceName(arg1:settings.FleetDeviceNameSettings):Promise<void>;
+
 export function Settings_SetLocalRuntimeRAMOverrideGB(arg1:number):Promise<void>;
 
 export function Settings_SetMCPAutoRestart(arg1:boolean):Promise<void>;
+
+export function Settings_SetMLLocalActivityRetention(arg1:number):Promise<rpc.MLLocalActivityView>;
 
 export function Settings_SetMaxAgentTurns(arg1:number):Promise<void>;
 
@@ -897,6 +933,8 @@ export function Settings_SetPermissionCacheDangerousOps(arg1:boolean):Promise<vo
 export function Settings_SetPermissionMode(arg1:string):Promise<void>;
 
 export function Settings_SetPermissionsMigrationToastShown(arg1:boolean):Promise<void>;
+
+export function Settings_SetPolicyDefault(arg1:string):Promise<void>;
 
 export function Settings_SetSaveArtifactEnabled(arg1:boolean):Promise<void>;
 
@@ -983,6 +1021,8 @@ export function Subagent_Pause(arg1:string):Promise<void>;
 export function Subagent_Resume(arg1:string):Promise<void>;
 
 export function Subagent_Steer(arg1:string,arg2:string):Promise<void>;
+
+export function Sync_ConfirmUploads():Promise<void>;
 
 export function Sync_ForcePull(arg1:string):Promise<void>;
 

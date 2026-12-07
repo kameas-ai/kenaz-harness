@@ -294,19 +294,20 @@ type BundleModelPrefs struct {
 	// ProviderAllowlist is the set of provider names the fleet admin permits.
 	// nil means "no fleet restriction".
 	ProviderAllowlist []string `json:"provider_allowlist,omitempty"`
-
-	// AllowUserCredentials and CredentialRefs are CARRIED ONLY: decoded and
-	// covered by both signature paths (the legacy bundleSigningPayload
-	// embeds *BundleModelPrefs, so they marshal in this order after
-	// provider_allowlist, and omitempty keeps a bundle without them
-	// byte-identical to before), but nothing in this build reads them yet.
-	// Consumer: provider-credentials-client-01PCCLI01 WP08 (allow/deny a
-	// member's own provider key; resolve org credential references).
-	// Landed with signed-bundle-bytes-01SBBYT01 so Fleet can populate them
-	// without a minimum-version gate (spec "Sequencing"). Ledger entry:
-	// docs/unwired-ledger.md, 2026-10-15.
-	AllowUserCredentials *bool             `json:"allow_user_credentials,omitempty"`
-	CredentialRefs       map[string]string `json:"credential_refs,omitempty"`
+	// AllowUserCredentials and CredentialRefs are signed by Fleet
+	// (kenaz-fleet service/config_bundle.go BundleModelPrefs). They must be
+	// mirrored here, in Fleet's order, even before the harness acts on them:
+	// Verify re-marshals this struct, so a signed field missing here drops
+	// the whole bundle with ErrInvalidSignature. Both are omitempty, so
+	// bundles that don't set them sign exactly the bytes they did before.
+	//
+	// AllowUserCredentials lets members use their own provider credentials
+	// (provider-credentials-01NPCRED01 §1a). nil = unset. Not enforced yet.
+	AllowUserCredentials *bool `json:"allow_user_credentials,omitempty"`
+	// CredentialRefs maps provider → credential_id (UUID), the org/team
+	// default credential per provider. References only, never secrets. Not
+	// consumed yet.
+	CredentialRefs map[string]string `json:"credential_refs,omitempty"`
 }
 
 // bundleSigningPayload is the shape marshalled to produce the signature input.

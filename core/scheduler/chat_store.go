@@ -89,8 +89,68 @@ type ChatRunRecord struct {
 	// unrestricted; model-scheduled-jobs B-3, model-harness-toolset-
 	// 01MHTS001 WP02). ToolAllowlist is nil whenever this is true.
 	ToolAllowlistUnresolvable bool
-	CreatedAt                 time.Time
-	UpdatedAt                 time.Time
+	// SessionID is the schedule's ONE conversation (migration
+	// sessions/0348): the session every fire appends its prompt to as a
+	// new user turn. Empty until the first fire creates it. Written only
+	// by SetSessionID — Create and Update never touch the column, so an
+	// inline edit of the schedule keeps its conversation.
+	SessionID string
+	// Context policy of the schedule's conversation (migration
+	// sessions/0349, scheduled-chat-context-budget). Before a fire whose
+	// conversation is over ContextBudgetTokens, the dispatcher keeps the
+	// newest KeepRecentRuns runs verbatim and folds every older one into
+	// one rolling summary, passing MemoryFocus to the summariser.
+	//
+	// ContextBudgetTokens 0 reads as DefaultContextBudgetTokens and a nil
+	// KeepRecentRuns as DefaultKeepRecentRuns (EffectiveContextBudget /
+	// EffectiveKeepRecentRuns): a record built without them — a test
+	// fixture, a caller written before 0349 — gets the same defaults the
+	// migration gave every existing schedule. KeepRecentRuns is a pointer
+	// because 0 is a legal value (keep no run verbatim).
+	ContextBudgetTokens int
+	KeepRecentRuns      *int
+	MemoryFocus         string
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+}
+
+// Context-policy defaults and bounds (sessions/0349). The defaults are
+// the owner-approved ones the migration backfills; the bounds are what
+// core/rpc/views/scheduledchat validates create/edit input against.
+const (
+	DefaultContextBudgetTokens = 20000
+	DefaultKeepRecentRuns      = 2
+	// MinContextBudgetTokens: below this a single run plus its summary
+	// would not fit, and every fire would compact.
+	MinContextBudgetTokens = 4000
+	// MaxContextBudgetTokens caps the budget when the model's window is
+	// unknown; a known window caps it further.
+	MaxContextBudgetTokens = 2_000_000
+	MaxKeepRecentRuns      = 10
+	// MaxMemoryFocusChars bounds the instructions passed to the
+	// summariser on every compaction.
+	MaxMemoryFocusChars = 2000
+)
+
+// EffectiveContextBudget returns ContextBudgetTokens, or the default when
+// it is unset (<= 0).
+func (r ChatRunRecord) EffectiveContextBudget() int {
+	if r.ContextBudgetTokens <= 0 {
+		return DefaultContextBudgetTokens
+	}
+	return r.ContextBudgetTokens
+}
+
+// EffectiveKeepRecentRuns returns KeepRecentRuns, or the default when it
+// is unset (nil). Negative values read as 0.
+func (r ChatRunRecord) EffectiveKeepRecentRuns() int {
+	if r.KeepRecentRuns == nil {
+		return DefaultKeepRecentRuns
+	}
+	if *r.KeepRecentRuns < 0 {
+		return 0
+	}
+	return *r.KeepRecentRuns
 }
 
 // EffectiveTriggerKind returns r.TriggerKind, treating an empty string as
@@ -138,12 +198,21 @@ func decodeToolAllowlist(raw string) []string {
 	return out
 }
 
+// ChatRunStatusSkipped is the history Status of a fire that did not run,
+// with the reason in Error: the schedule's conversation (sessions/0348)
+// still had a turn in flight — the previous run, or one started there by
+// hand — or the app was closing (engine Stop) before the run started.
+// Running two turns concurrently in one session is never right, so a busy
+// fire is recorded and dropped, not queued; a one-shot stopped before its
+// run started stays enabled and fires on the next start.
+const ChatRunStatusSkipped = "skipped"
+
 // ChatRunHistoryRecord is one row in scheduled_chat_run_history.
 type ChatRunHistoryRecord struct {
 	ID            string
 	ChatRunID     string
 	SessionID     string
-	Status        string // completed | failed | running
+	Status        string // completed | failed | running | skipped
 	StartedAt     time.Time
 	EndedAt       *time.Time
 	OutputSnippet string
@@ -153,9 +222,22 @@ type ChatRunHistoryRecord struct {
 	// (migration sessions/0345). Empty when unknown (pre-0345 rows, or a
 	// failure before the model was resolved).
 	Model string
-	// CostUSD is the run session's cumulative cost at the terminal event
-	// (sessions/0345). 0 when unknown or when the run cost nothing.
+	// CostUSD is THIS run's cost: the summed cost of the rows its own
+	// turn wrote (sessions/0345). Not the session's cumulative cost — a
+	// schedule's conversation carries every earlier run (sessions/0348).
+	// 0 when unknown or when the run cost nothing. Includes
+	// CompactionCostUSD when the fire compacted first.
 	CostUSD float64
+	// PromptMessageID is the session row this fire's prompt was
+	// appended as (sessions/0349) — the boundary the context budget
+	// counts runs by. "" when the fire never appended (a skip, an early
+	// failure) and on rows from before 0349.
+	PromptMessageID string
+	// CompactionCostUSD is what summarising older runs before this fire
+	// cost — part of CostUSD, reported on its own so the run list can
+	// say so. nil when the fire did not compact; 0 when it did and the
+	// summariser's price is unknown.
+	CompactionCostUSD *float64
 }
 
 // ScheduledChatStore is the storage interface for scheduled chat runs.
@@ -177,6 +259,9 @@ type ScheduledChatStore interface {
 	// SetEnabled flips the enabled flag for id.
 	// Returns ErrChatRunNotFound when no row with id exists.
 	SetEnabled(ctx context.Context, id string, enabled bool) error
+	// SetSessionID records the conversation id's runs continue ("" clears
+	// it). Returns ErrChatRunNotFound when no row with id exists.
+	SetSessionID(ctx context.Context, id, sessionID string) error
 
 	// AppendHistory records one execution outcome.
 	AppendHistory(ctx context.Context, h ChatRunHistoryRecord) error
@@ -199,8 +284,9 @@ func NewSQLiteChatStore(db storage.DB) *SQLiteChatStore {
 func (s *SQLiteChatStore) Create(ctx context.Context, r ChatRunRecord) error {
 	const q = `
 		INSERT INTO scheduled_chat_runs
-			(id, name, prompt_template, cron, timezone, model, output_sink, enabled, created_at, updated_at, created_by, tool_allowlist, trigger_kind, run_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, name, prompt_template, cron, timezone, model, output_sink, enabled, created_at, updated_at, created_by, tool_allowlist, trigger_kind, run_at,
+			 context_budget_tokens, keep_recent_runs, memory_focus)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	enabledInt := 0
 	if r.Enabled {
@@ -222,6 +308,7 @@ func (s *SQLiteChatStore) Create(ctx context.Context, r ChatRunRecord) error {
 			r.CreatedAt.Unix(), r.UpdatedAt.Unix(),
 			createdBy, encodeToolAllowlist(r.ToolAllowlist),
 			r.EffectiveTriggerKind(), runAt,
+			r.EffectiveContextBudget(), r.EffectiveKeepRecentRuns(), r.MemoryFocus,
 		)
 		return err
 	})
@@ -240,7 +327,8 @@ func (s *SQLiteChatStore) Update(ctx context.Context, r ChatRunRecord) error {
 		UPDATE scheduled_chat_runs
 		SET name = ?, prompt_template = ?, cron = ?, timezone = ?,
 		    model = ?, output_sink = ?, enabled = ?, updated_at = ?, tool_allowlist = ?,
-		    trigger_kind = ?, run_at = ?
+		    trigger_kind = ?, run_at = ?,
+		    context_budget_tokens = ?, keep_recent_runs = ?, memory_focus = ?
 		WHERE id = ?
 	`
 	enabledInt := 0
@@ -258,6 +346,7 @@ func (s *SQLiteChatStore) Update(ctx context.Context, r ChatRunRecord) error {
 			r.Model, r.OutputSink, enabledInt, r.UpdatedAt.Unix(),
 			encodeToolAllowlist(r.ToolAllowlist),
 			r.EffectiveTriggerKind(), runAt,
+			r.EffectiveContextBudget(), r.EffectiveKeepRecentRuns(), r.MemoryFocus,
 			r.ID,
 		)
 		if err != nil {
@@ -286,7 +375,8 @@ func (s *SQLiteChatStore) Delete(ctx context.Context, id string) error {
 // Get implements ScheduledChatStore.
 func (s *SQLiteChatStore) Get(ctx context.Context, id string) (ChatRunRecord, error) {
 	const q = `
-		SELECT id, name, prompt_template, cron, timezone, model, output_sink, enabled, created_at, updated_at, created_by, tool_allowlist, trigger_kind, run_at
+		SELECT id, name, prompt_template, cron, timezone, model, output_sink, enabled, created_at, updated_at, created_by, tool_allowlist, trigger_kind, run_at, session_id,
+		       context_budget_tokens, keep_recent_runs, memory_focus
 		FROM scheduled_chat_runs
 		WHERE id = ?
 	`
@@ -297,7 +387,8 @@ func (s *SQLiteChatStore) Get(ctx context.Context, id string) (ChatRunRecord, er
 // List implements ScheduledChatStore.
 func (s *SQLiteChatStore) List(ctx context.Context) ([]ChatRunRecord, error) {
 	const q = `
-		SELECT id, name, prompt_template, cron, timezone, model, output_sink, enabled, created_at, updated_at, created_by, tool_allowlist, trigger_kind, run_at
+		SELECT id, name, prompt_template, cron, timezone, model, output_sink, enabled, created_at, updated_at, created_by, tool_allowlist, trigger_kind, run_at, session_id,
+		       context_budget_tokens, keep_recent_runs, memory_focus
 		FROM scheduled_chat_runs
 		ORDER BY created_at ASC
 	`
@@ -344,17 +435,50 @@ func (s *SQLiteChatStore) SetEnabled(ctx context.Context, id string, enabled boo
 	})
 }
 
+// SetSessionID implements ScheduledChatStore. updated_at is left alone:
+// the conversation link is run bookkeeping, not an edit of the schedule.
+func (s *SQLiteChatStore) SetSessionID(ctx context.Context, id, sessionID string) error {
+	const q = `UPDATE scheduled_chat_runs SET session_id = ? WHERE id = ?`
+	var arg any
+	if sessionID != "" {
+		arg = sessionID
+	}
+	return s.db.WriteTx(ctx, func(tx storage.WriteTx) error {
+		res, err := tx.Exec(ctx, q, arg, id)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return ErrChatRunNotFound
+		}
+		return nil
+	})
+}
+
 // AppendHistory implements ScheduledChatStore.
 func (s *SQLiteChatStore) AppendHistory(ctx context.Context, h ChatRunHistoryRecord) error {
 	const q = `
 		INSERT INTO scheduled_chat_run_history
-			(id, chat_run_id, session_id, status, started_at, ended_at, output_snippet, error, model, cost_usd)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			(id, chat_run_id, session_id, status, started_at, ended_at, output_snippet, error, model, cost_usd,
+			 prompt_message_id, compaction_cost_usd)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`
 	var endedAt *int64
 	if h.EndedAt != nil {
 		v := h.EndedAt.Unix()
 		endedAt = &v
+	}
+	var promptID any
+	if h.PromptMessageID != "" {
+		promptID = h.PromptMessageID
+	}
+	var compactionCost any
+	if h.CompactionCostUSD != nil {
+		compactionCost = *h.CompactionCostUSD
 	}
 	return s.db.WriteTx(ctx, func(tx storage.WriteTx) error {
 		_, err := tx.Exec(ctx, q,
@@ -362,6 +486,7 @@ func (s *SQLiteChatStore) AppendHistory(ctx context.Context, h ChatRunHistoryRec
 			h.StartedAt.Unix(), endedAt,
 			h.OutputSnippet, h.Error,
 			h.Model, h.CostUSD,
+			promptID, compactionCost,
 		)
 		return err
 	})
@@ -370,7 +495,8 @@ func (s *SQLiteChatStore) AppendHistory(ctx context.Context, h ChatRunHistoryRec
 // History implements ScheduledChatStore.
 func (s *SQLiteChatStore) History(ctx context.Context, chatRunID string, limit int) ([]ChatRunHistoryRecord, error) {
 	const q = `
-		SELECT id, chat_run_id, session_id, status, started_at, ended_at, output_snippet, error, model, cost_usd
+		SELECT id, chat_run_id, session_id, status, started_at, ended_at, output_snippet, error, model, cost_usd,
+		       prompt_message_id, compaction_cost_usd
 		FROM scheduled_chat_run_history
 		WHERE chat_run_id = ?
 		ORDER BY started_at DESC
@@ -386,14 +512,19 @@ func (s *SQLiteChatStore) History(ctx context.Context, chatRunID string, limit i
 	for rows.Next() {
 		var h ChatRunHistoryRecord
 		var endedAtRaw *int64
+		var promptIDRaw *string
 		startedAtRaw := int64(0)
 		if err := rows.Scan(
 			&h.ID, &h.ChatRunID, &h.SessionID, &h.Status,
 			&startedAtRaw, &endedAtRaw,
 			&h.OutputSnippet, &h.Error,
 			&h.Model, &h.CostUSD,
+			&promptIDRaw, &h.CompactionCostUSD,
 		); err != nil {
 			return nil, err
+		}
+		if promptIDRaw != nil {
+			h.PromptMessageID = *promptIDRaw
 		}
 		h.StartedAt = time.Unix(startedAtRaw, 0).UTC()
 		if endedAtRaw != nil {
@@ -417,12 +548,15 @@ func scanChatRunRecord(row scanner) (ChatRunRecord, error) {
 	var createdAtRaw, updatedAtRaw int64
 	var toolAllowlistRaw string
 	var runAtRaw *int64
+	var sessionIDRaw *string
+	var keepRecentRuns int
 	if err := row.Scan(
 		&r.ID, &r.Name, &r.PromptTemplate, &r.Cron, &r.Timezone,
 		&r.Model, &r.OutputSink, &enabledInt,
 		&createdAtRaw, &updatedAtRaw,
 		&r.CreatedBy, &toolAllowlistRaw,
-		&r.TriggerKind, &runAtRaw,
+		&r.TriggerKind, &runAtRaw, &sessionIDRaw,
+		&r.ContextBudgetTokens, &keepRecentRuns, &r.MemoryFocus,
 	); err != nil {
 		return ChatRunRecord{}, ErrChatRunNotFound
 	}
@@ -435,6 +569,10 @@ func scanChatRunRecord(row scanner) (ChatRunRecord, error) {
 		t := time.Unix(*runAtRaw, 0).UTC()
 		r.RunAt = &t
 	}
+	if sessionIDRaw != nil {
+		r.SessionID = *sessionIDRaw
+	}
+	r.KeepRecentRuns = &keepRecentRuns
 	return r, nil
 }
 

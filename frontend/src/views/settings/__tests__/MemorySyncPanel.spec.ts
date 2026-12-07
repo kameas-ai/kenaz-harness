@@ -16,13 +16,15 @@ function status(over: Partial<MemorySyncStatus> = {}): MemorySyncStatus {
     scopes: ['global', 'long_term'],
     consentVersion: '',
     optedInAt: '',
-    currentConsentVersion: '2026-10-07',
+    currentConsentVersion: '2026-11-14',
     liveRecords: 0,
     liveBytes: 0,
     maxRecords: 20000,
     maxBytes: 52428800,
     blockedCount: 0,
     pendingCount: 0,
+    olderNotes: 0,
+    unresolvedNotes: 0,
     lane: { status: 'unknown', consecutiveFailures: 0 },
     ...over,
   };
@@ -34,13 +36,17 @@ function mountWith(initial: MemorySyncStatus) {
     status({ enabled: true, scopes, liveRecords: 3 }),
   );
   const memorySyncDisable = vi.fn(async () => status({ enabled: false }));
+  const memorySyncDismissNotice = vi.fn(async (notice: string) =>
+    status({ inheritedErase: notice !== 'inherited_erase' }),
+  );
+  const memorySyncContinueOlderNotes = vi.fn(async () => status({ enabled: true, olderNotes: 0 }));
   const client = createFakeHarnessClient({
-    fleet: { memorySyncStatus, memorySyncEnable, memorySyncDisable } as any,
+    fleet: { memorySyncStatus, memorySyncEnable, memorySyncDisable, memorySyncContinueOlderNotes, memorySyncDismissNotice } as any,
   });
   const wrapper = mount(MemorySyncPanel, {
     global: { provide: { [HarnessClientKey as symbol]: client } },
   });
-  return { wrapper, memorySyncStatus, memorySyncEnable, memorySyncDisable };
+  return { wrapper, memorySyncStatus, memorySyncEnable, memorySyncDisable, memorySyncContinueOlderNotes, memorySyncDismissNotice };
 }
 
 describe('MemorySyncPanel', () => {
@@ -70,8 +76,31 @@ describe('MemorySyncPanel', () => {
     await wrapper.find('[data-testid="memory-sync-consent"]').setValue(true);
     await wrapper.find('[data-testid="memory-sync-enable"]').trigger('click');
     await flushPromises();
-    expect(memorySyncEnable).toHaveBeenCalledWith(['long_term'], '2026-10-07');
+    expect(memorySyncEnable).toHaveBeenCalledWith(['long_term'], '2026-11-14');
     expect(wrapper.find('[data-testid="memory-sync-on"]').exists()).toBe(true);
+  });
+
+  it('discloses accurately who can read synced notes, in order', async () => {
+    const { wrapper } = mountWith(status());
+    await flushPromises();
+    const d = wrapper.find('[data-testid="memory-sync-disclosure"]');
+    const items = d.findAll('li').map((li) => li.text().replace(/\s+/g, ' ').trim());
+    const expected = [
+      'Only you can view your synced notes in Fleet today. Kameas staff have no view of note content in the product.',
+      "They're stored on Kameas servers in a form Kameas can read. They're encrypted in transit and at rest, but not end-to-end, and our systems read them to keep your devices in sync.",
+      "Your organization's admins and team leads can't read them unless your organization turns that on and you first acknowledge a notice. Only notes synced after that point would be readable, and you'd be able to see who read them.",
+      'If your organization enables the Kameas connector and you opt in, apps you connect to it can read and update these notes.',
+      'If you leave or are removed from your organization, your synced notes are deleted from Fleet.',
+    ];
+    expect(items.slice(0, expected.length)).toEqual(expected);
+    // The other bullets are unchanged and follow.
+    expect(items.slice(expected.length)).toHaveLength(3);
+    expect(items[expected.length]).toBe('Session memory never leaves this device. Project memory does not sync yet.');
+    expect(items[expected.length + 1]).toContain('Memory text, titles, pins and file paths are sent');
+    expect(items[expected.length + 2]).toContain("Turning this off keeps Fleet's copy.");
+    // The old, inaccurate claim is gone.
+    expect(d.text()).not.toContain('Private to you');
+    expect(d.text()).not.toContain('no admin, teammate or Kenaz staff view exists');
   });
 
   it('shows usage, the sync_blocked count and lane health when on', async () => {
@@ -112,5 +141,165 @@ describe('MemorySyncPanel', () => {
     await confirm.trigger('click');
     await flushPromises();
     expect(memorySyncDisable).toHaveBeenCalledWith(true, 'forget-all');
+  });
+
+  // Legal D164: the exact line, shown before older notes first upload.
+  it('shows the one-time line about older notes and continues on request', async () => {
+    const { wrapper, memorySyncContinueOlderNotes } = mountWith(
+      status({ enabled: true, olderNotes: 3, olderNotesAccount: 'a@example.test' }),
+    );
+    await flushPromises();
+    const box = wrapper.find('[data-testid="memory-sync-older-notes"]');
+    expect(box.text()).toContain(
+      "3 older notes on this device will sync to a@example.test. If they aren't yours, turn off memory sync before continuing.",
+    );
+    await wrapper.find('[data-testid="memory-sync-older-notes-continue"]').trigger('click');
+    await flushPromises();
+    expect(memorySyncContinueOlderNotes).toHaveBeenCalledOnce();
+    expect(wrapper.find('[data-testid="memory-sync-older-notes"]').exists()).toBe(false);
+  });
+
+  it('hides the line when no older notes are waiting', async () => {
+    const { wrapper } = mountWith(status({ enabled: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-older-notes"]').exists()).toBe(false);
+  });
+
+  // Legal ruling on the D164 guard: shown whether sync is on or off.
+  it.each([true, false])('says signed-out notes stay on this device (enabled=%s)', async (enabled) => {
+    const { wrapper } = mountWith(status({ enabled }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-signed-out-note"]').text()).toBe(
+      "Notes you make while signed out stay on this device and don't sync.",
+    );
+  });
+
+  // Legal: requests an earlier version left unfinished are never dropped silently.
+  it('offers an inherited erase and runs it only after the typed confirmation', async () => {
+    const { wrapper, memorySyncDisable } = mountWith(status({ inheritedErase: true }));
+    await flushPromises();
+    const box = wrapper.find('[data-testid="memory-sync-inherited-erase"]');
+    expect(box.text().replace(/\s+/g, ' ')).toContain(
+      "An earlier request to erase your notes didn't finish. If you still want that, run it again. It erases your notes from Kameas Fleet and this device.",
+    );
+    expect(wrapper.find('[data-testid="memory-sync-erase-warning"]').exists()).toBe(false);
+    const run = wrapper.find('[data-testid="memory-sync-erase-run"]');
+    expect(run.attributes('disabled')).toBeDefined();
+    await wrapper.find('[data-testid="memory-sync-erase-confirm-text"]').setValue('forget-all');
+    await run.trigger('click');
+    await flushPromises();
+    expect(memorySyncDisable).toHaveBeenCalledWith(true, 'forget-all');
+    expect(wrapper.find('[data-testid="memory-sync-inherited-erase"]').exists()).toBe(false);
+  });
+
+  it('warns that the inherited erase stops sync when sync is on', async () => {
+    const { wrapper } = mountWith(status({ enabled: true, inheritedErase: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-erase-warning"]').text()).toBe(
+      'Turning this off stops syncing on all your devices.',
+    );
+  });
+
+  it('keeps each notice until it is dismissed', async () => {
+    const { wrapper, memorySyncDismissNotice } = mountWith(
+      status({ inheritedErase: true, inheritedOptOut: true }),
+    );
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-inherited-opt-out"]').text()).toContain(
+      "Memory sync was turned off by an earlier request that hadn't finished. You can turn it back on here.",
+    );
+    await wrapper.find('[data-testid="memory-sync-inherited-opt-out-dismiss"]').trigger('click');
+    await flushPromises();
+    expect(memorySyncDismissNotice).toHaveBeenCalledWith('inherited_opt_out');
+    await wrapper.find('[data-testid="memory-sync-inherited-erase-dismiss"]').trigger('click');
+    await flushPromises();
+    expect(memorySyncDismissNotice).toHaveBeenCalledWith('inherited_erase');
+  });
+
+  it('shows notes kept on this device', async () => {
+    const { wrapper } = mountWith(status({ unresolvedNotes: 2 }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-unresolved"]').text()).toBe('2 notes stay on this device only.');
+  });
+
+  it('says when notes are erased from Fleet but not yet this device', async () => {
+    const { wrapper } = mountWith(status({ localErasePending: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-local-erase-pending"]').text()).toBe(
+      'Your notes were erased from Kameas Fleet but not yet from this device. It will keep trying.',
+    );
+  });
+});
+
+describe('MemorySyncPanel — corrected disclosure re-acknowledgement', () => {
+  const NOTICE = '[data-testid="memory-sync-disclosure-update"]';
+  const ACK = '[data-testid="memory-sync-disclosure-update-ack"]';
+  const IDS = ['view', 'storage', 'org', 'connector', 'leave'];
+
+  it('shows once when sync is on and the account has not acknowledged it', async () => {
+    const { wrapper } = mountWith(status({ enabled: true, disclosureAcked: false }));
+    await flushPromises();
+    const notice = wrapper.find(NOTICE);
+    expect(notice.exists()).toBe(true);
+    expect(notice.find('h3').text()).toBe('What changed about memory sync');
+    expect(notice.text()).toContain('You can turn sync off at any time below.');
+    for (const id of IDS) {
+      expect(notice.find(`[data-testid="memory-sync-disclosure-update-${id}"]`).exists()).toBe(true);
+    }
+    // The sync controls stay available alongside it.
+    expect(wrapper.find('[data-testid="memory-sync-disable"]').exists()).toBe(true);
+  });
+
+  it('renders the same five points as the off-state disclosure (one source)', async () => {
+    const { MEMORY_SYNC_DISCLOSURE_POINTS } = await import('@/views/settings/memorySyncDisclosure');
+    expect(MEMORY_SYNC_DISCLOSURE_POINTS.map((p) => p.id)).toEqual(IDS);
+    const on = mountWith(status({ enabled: true, disclosureAcked: false }));
+    const off = mountWith(status({ enabled: false }));
+    await flushPromises();
+    for (const p of MEMORY_SYNC_DISCLOSURE_POINTS) {
+      expect(on.wrapper.find(`[data-testid="memory-sync-disclosure-update-${p.id}"]`).text()).toBe(p.text);
+      expect(off.wrapper.find(`[data-testid="memory-sync-disclosure-${p.id}"]`).text()).toBe(p.text);
+    }
+    expect(off.wrapper.find('[data-testid="memory-sync-disclosure"]').text()).toContain(
+      "They're stored on Kameas servers in a form Kameas can read.",
+    );
+  });
+
+  it('has exactly one button, reading "I have read this"', async () => {
+    const { wrapper } = mountWith(status({ enabled: true, disclosureAcked: false }));
+    await flushPromises();
+    const buttons = wrapper.find(NOTICE).findAll('button');
+    expect(buttons).toHaveLength(1);
+    expect(buttons[0].text()).toBe('I have read this');
+    expect(wrapper.find(NOTICE).text()).not.toMatch(/I agree|Accept|Consent/);
+  });
+
+  it('records the ack and hides; sync state is untouched', async () => {
+    const { wrapper, memorySyncDismissNotice, memorySyncEnable, memorySyncDisable } = mountWith(
+      status({ enabled: true, disclosureAcked: false }),
+    );
+    memorySyncDismissNotice.mockImplementationOnce(async () =>
+      status({ enabled: true, disclosureAcked: true }),
+    );
+    await flushPromises();
+    await wrapper.find(ACK).trigger('click');
+    await flushPromises();
+    expect(memorySyncDismissNotice).toHaveBeenCalledWith('disclosure_update');
+    expect(memorySyncEnable).not.toHaveBeenCalled();
+    expect(memorySyncDisable).not.toHaveBeenCalled();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
+    expect(wrapper.find('[data-testid="memory-sync-on"]').exists()).toBe(true);
+  });
+
+  it('is hidden when sync is off', async () => {
+    const { wrapper } = mountWith(status({ enabled: false, disclosureAcked: false }));
+    await flushPromises();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
+  });
+
+  it('is hidden when the account already acknowledged it', async () => {
+    const { wrapper } = mountWith(status({ enabled: true, disclosureAcked: true }));
+    await flushPromises();
+    expect(wrapper.find(NOTICE).exists()).toBe(false);
   });
 });

@@ -104,6 +104,11 @@ const (
 	// TopicMenuRoute asks the frontend to push a Vue Router route.
 	// Payload: MenuRoutePayload.
 	TopicMenuRoute = "menu:route"
+	// TopicMenuNewSession asks the frontend to open the new-session
+	// dialog — the same dialog the rail's "New session" button opens.
+	// It is a dialog, not a route: "/sessions/new" was read as a session
+	// id and showed "Session not found" (HARNESSUI-013).
+	TopicMenuNewSession = "menu:new-session"
 	// TopicMenuAboutOpen asks the frontend to open the About dialog.
 	TopicMenuAboutOpen = "menu:about:open"
 	// TopicMenuCheatSheetToggle asks the frontend to toggle the cheat sheet.
@@ -261,9 +266,9 @@ func (h *Handlers) onUpdateAction(state UpdateMenuState) func(_ *wailsmenu.Callb
 	}
 }
 
-// onNewSession routes the frontend to the new-session screen.
+// onNewSession asks the frontend to open the new-session dialog.
 func (h *Handlers) onNewSession(_ *wailsmenu.CallbackData) {
-	h.publish(TopicMenuRoute, MenuRoutePayload{Path: "/sessions/new"})
+	h.publish(TopicMenuNewSession, nil)
 }
 
 // onOpenRecentSessionFunc returns a Wails callback that navigates to a specific session.
@@ -280,7 +285,7 @@ func (h *Handlers) onAboutDialog(_ *wailsmenu.CallbackData) {
 
 // onDocumentation opens the documentation URL in the system browser.
 func (h *Handlers) onDocumentation(_ *wailsmenu.CallbackData) {
-	runtime.BrowserOpenURL(h.appCtx(), "https://docs.kameas.ai")
+	runtime.BrowserOpenURL(h.appCtx(), "https://kenaz.kameas.ai/docs/")
 }
 
 // onReportIssue opens the issue tracker in the system browser.

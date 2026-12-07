@@ -9,6 +9,11 @@ import TelemetryOnboardingModal from '@/components/onboarding/TelemetryOnboardin
 import AboutDialog from '@/components/about/AboutDialog.vue';
 import AskUserQuestion from '@/components/dialogs/AskUserQuestion/AskUserQuestion.vue';
 import ConfirmToolModal from '@/components/chat/ConfirmToolModal.vue';
+import { requestNewSessionDialog } from '@/lib/newSessionRequest';
+import BashPermissionModal from '@/components/permissions/BashPermissionModal.vue';
+import FilesystemPermissionModal from '@/components/permissions/FilesystemPermissionModal.vue';
+import CredentialPermissionModal from '@/components/permissions/CredentialPermissionModal.vue';
+import ToolPermissionModal from '@/components/permissions/ToolPermissionModal.vue';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import { setConnectionState } from '@/lib/useConnectionState';
 import { restoreLastRoute, installRouteAuditing } from '@/lib/routing';
@@ -106,6 +111,11 @@ useEventStream<ThemePayload>('menu:theme:set', (payload) => {
   if (payload?.mode) {
     theme.set(payload.mode);
   }
+});
+
+// File → New Session (⌘N). A dialog, not a route (HARNESSUI-013).
+useEventStream<null>('menu:new-session', () => {
+  requestNewSessionDialog();
 });
 
 interface RoutePayload { path: string }
@@ -239,7 +249,7 @@ onMounted(async () => {
        question raised by a background session is still answerable from
        wherever the user happens to be — the same reasoning that puts
        ConfirmToolModal outside the chat surface. -->
-  <AskUserQuestion />
+  <AskUserQuestion :active-session-id="activeSessionId" />
   <!-- Confirm-each tool confirmations (workflow-tool-permission-gate hang
        fix). Moved here from SessionsView.vue: ConfirmBus is process-global
        (HasChannel() does not care which view is on screen), so a "Run now"
@@ -250,6 +260,18 @@ onMounted(async () => {
        it never filters which rows render, so this single instance still
        serves both the chat surface and every other route. -->
   <ConfirmToolModal :active-session-id="activeSessionId" />
+  <!-- The four family permission modals (Bash, filesystem, credential,
+       tool), moved here from SessionsView for the same reason as
+       ConfirmToolModal (HARNESSUI-005): the cedar prompt registry parks
+       the gate until someone answers or the deadline passes, and a
+       prompt raised from Workflows "Run now", a scheduled chat or a
+       background session must be answerable from whatever route the
+       user is on. activeSessionId only labels the asker; it never
+       filters. -->
+  <BashPermissionModal :active-session-id="activeSessionId" />
+  <FilesystemPermissionModal :active-session-id="activeSessionId" />
+  <CredentialPermissionModal :active-session-id="activeSessionId" />
+  <ToolPermissionModal :active-session-id="activeSessionId" />
   <!-- About dialog — opened by OS menu bar "About" item (menu:about:open event) -->
   <AboutDialog
     :open="aboutStore.isOpen.value"

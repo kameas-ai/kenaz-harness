@@ -19,7 +19,7 @@ type Info struct {
 	// Channel is "stable" or "prerelease".
 	Channel string `json:"channel"`
 	// Notes is a brief release-notes blurb (or a URL pointing at the
-	// release page on docs.kameas.ai). Manifest-supplied; opaque to
+	// release notes on kenaz.kameas.ai/docs/). Manifest-supplied; opaque to
 	// this package.
 	Notes string `json:"notes,omitempty"`
 	// DownloadURL is the platform-specific binary URL pulled from

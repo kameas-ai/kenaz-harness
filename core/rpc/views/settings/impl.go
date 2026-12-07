@@ -28,6 +28,7 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/compactionpolicy"
 	eventlog "github.com/kameas-ai/kenaz-harness/core/event/log"
 	"github.com/kameas-ai/kenaz-harness/core/fleet"
+	"github.com/kameas-ai/kenaz-harness/core/mlproducer/activity"
 	"github.com/kameas-ai/kenaz-harness/core/modelcalls"
 	"github.com/kameas-ai/kenaz-harness/core/paths"
 	"github.com/kameas-ai/kenaz-harness/core/policy/risk"
@@ -75,17 +76,33 @@ func (s *FileStore) LoadAll() (Settings, error) {
 }
 
 func (s *FileStore) loadLocked() (Settings, error) {
+	got, _, err := s.loadPresentLocked()
+	return got, err
+}
+
+// LoadAllPresent is LoadAll that also says whether the file exists
+// (present = false: the defaults came from a missing file). Only the
+// local activity retention read needs the distinction: a file deleted
+// after a good read must not read as the default window (pruning is
+// irreversible). Every other consumer keeps LoadAll's missing → defaults.
+func (s *FileStore) LoadAllPresent() (Settings, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.loadPresentLocked()
+}
+
+func (s *FileStore) loadPresentLocked() (Settings, bool, error) {
 	def := defaultSettings()
 	data, err := os.ReadFile(s.path)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return def, nil
+			return def, false, nil
 		}
-		return def, fmt.Errorf("settings: read: %w", err)
+		return def, false, fmt.Errorf("settings: read: %w", err)
 	}
 	var got Settings
 	if err := json.Unmarshal(data, &got); err != nil {
-		return def, fmt.Errorf("settings: parse: %w", err)
+		return def, true, fmt.Errorf("settings: parse: %w", err)
 	}
 	// Apply defaults for any zero-valued fields so partial files don't
 	// brick the UI.
@@ -107,11 +124,41 @@ func (s *FileStore) loadLocked() (Settings, error) {
 	if got.WindowSize.Height == 0 {
 		got.WindowSize.Height = def.WindowSize.Height
 	}
-	return got, nil
+	return got, true, nil
 }
 
 // SaveAll persists every field atomically via a temp-file rename.
 func (s *FileStore) SaveAll(in Settings) error {
+	if err := validateFileSave(in); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveLocked(in)
+}
+
+// Update reads, modifies and writes the settings under the store's lock, so
+// no other write (another Update, SaveAll, or a Save* helper) can land
+// between the read and the write and be lost. fn edits the loaded value in
+// place; an error from fn, or a read error, aborts without writing.
+func (s *FileStore) Update(fn func(*Settings) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur, err := s.loadLocked()
+	if err != nil {
+		return err
+	}
+	if err := fn(&cur); err != nil {
+		return err
+	}
+	if err := validateFileSave(cur); err != nil {
+		return err
+	}
+	return s.saveLocked(cur)
+}
+
+// validateFileSave is every check FileStore applies before writing.
+func validateFileSave(in Settings) error {
 	if err := validateCompactionFields(in); err != nil {
 		return err
 	}
@@ -130,15 +177,28 @@ func (s *FileStore) SaveAll(in Settings) error {
 	if err := validateModelCallFields(in); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.saveLocked(in)
+	if err := validateMLLocalActivityFields(in); err != nil {
+		return err
+	}
+	return nil
 }
 
 // ErrInvalidModelCallRetentionDays is returned when the model-call
 // retention window is negative or above modelcalls.MaxRetentionDays. Zero
 // is valid (the 30-day default).
 var ErrInvalidModelCallRetentionDays = fmt.Errorf("settings: invalid modelCallRetentionDays — must be 0 (default) or in [1, %d]", modelcalls.MaxRetentionDays)
+
+// ErrInvalidMLLocalActivityRetentionDays is returned when the local ML
+// activity retention is negative or above activity.MaxRetentionDays. Zero
+// is valid (the 90-day default).
+var ErrInvalidMLLocalActivityRetentionDays = fmt.Errorf("settings: invalid mlLocalActivityRetentionDays — must be 0 (default) or in [1, %d]", activity.MaxRetentionDays)
+
+func validateMLLocalActivityFields(in Settings) error {
+	if in.MLLocalActivityRetentionDays < 0 || in.MLLocalActivityRetentionDays > activity.MaxRetentionDays {
+		return ErrInvalidMLLocalActivityRetentionDays
+	}
+	return nil
+}
 
 func validateModelCallFields(in Settings) error {
 	if in.ModelCallRetentionDays < 0 || in.ModelCallRetentionDays > modelcalls.MaxRetentionDays {
@@ -1472,9 +1532,12 @@ func defaultSettings() Settings {
 // SettingsStore. Get and Set delegate to LoadAll / SaveAll under
 // the store's own concurrency control.
 type API struct {
-	store           SettingsStore
-	auditSettingsMu sync.Mutex
-	auditSettings   AuditSettings
+	store SettingsStore
+	// deviceNamePushes tracks background device-name re-enrolls
+	// (fleet_device_name.go) so tests can wait for them to finish.
+	deviceNamePushes sync.WaitGroup
+	auditSettingsMu  sync.Mutex
+	auditSettings    AuditSettings
 	// fleet holds the optional fleet client and data dir. Populated via
 	// SetFleetClient during chassis boot; nil when fleet is not wired.
 	fleet *fleetState
@@ -1563,6 +1626,38 @@ func (a *API) notifySync(category string) {
 	}
 }
 
+// Updater is a SettingsStore that can read-modify-write atomically.
+// FileStore and the in-memory store implement it.
+type Updater interface {
+	Update(fn func(*Settings) error) error
+}
+
+// fallbackUpdateMu serialises Update for stores that are not Updaters.
+var fallbackUpdateMu sync.Mutex
+
+// Update is the one way to change some settings fields and keep the rest:
+// it reads, lets fn edit, and writes, with no other write able to land in
+// between. Every read-modify-write of the settings record goes through it
+// (settings.API.Set, Sync_ConfirmUploads, Sync_Toggle, the sync appliers,
+// the Settings_Set* bindings). A bare LoadAll then SaveAll can lose a
+// concurrent write, e.g. a whole-settings save reverting the upload
+// confirmation made between its read and its write.
+func Update(store SettingsStore, fn func(*Settings) error) error {
+	if u, ok := store.(Updater); ok {
+		return u.Update(fn)
+	}
+	fallbackUpdateMu.Lock()
+	defer fallbackUpdateMu.Unlock()
+	cur, err := store.LoadAll()
+	if err != nil {
+		return err
+	}
+	if err := fn(&cur); err != nil {
+		return err
+	}
+	return store.SaveAll(cur)
+}
+
 // NewAPI constructs a SettingsAPI backed by the given store. nil
 // store falls back to an in-memory implementation so tests can run
 // without touching the filesystem.
@@ -1583,7 +1678,25 @@ func (a *API) Get(_ context.Context) (Settings, error) {
 	return a.store.LoadAll()
 }
 
-// Set persists every field.
+// keepDedicatedSetterFields copies into next the stored value of every
+// field a dedicated setter owns, so a whole-record save built from a
+// stale snapshot cannot revert them (HARNESSUI-017). Each field listed
+// here has its own setter, and no UI writes it through Set.
+func keepDedicatedSetterFields(next *Settings, cur *Settings) {
+	next.AutoTitleDisabled = cur.AutoTitleDisabled
+	next.ChatCustomInstructions = cur.ChatCustomInstructions
+	next.EmbedderProviderProfileID = cur.EmbedderProviderProfileID
+	next.EmbedderModelOverride = cur.EmbedderModelOverride
+	next.ShowPerMessageTokenMeter = cur.ShowPerMessageTokenMeter
+	next.MultimodalInputDisabled = cur.MultimodalInputDisabled
+	next.AutoCaptureGeneratedImagesDisabled = cur.AutoCaptureGeneratedImagesDisabled
+	next.MaxGeneratedImageBytes = cur.MaxGeneratedImageBytes
+	next.AutoResumeOnKeyRotationDisabled = cur.AutoResumeOnKeyRotationDisabled
+	next.MonthlyCostNotifyUSD = cur.MonthlyCostNotifyUSD
+}
+
+// Set persists every field except the ones listed below, which only
+// their own setters may write.
 func (a *API) Set(ctx context.Context, s Settings) error {
 	// A whole-settings save is also a tool-exposure write: vet the user
 	// layer like SetToolExposure does, but only when it differs from the
@@ -1597,13 +1710,61 @@ func (a *API) Set(ctx context.Context, s Settings) error {
 			}
 		}
 	}
-	if err := a.store.SaveAll(s); err != nil {
+	// Fields that are not Set's to write; it always keeps the stored value:
+	//   - SettingsSyncUploadsConfirmed is the H1 upload consent. Only
+	//     Sync_ConfirmUploads, which the user reaches through the "Start
+	//     syncing" notice, may write it. Keeping it in BOTH directions means
+	//     a whole-settings save can neither clear it (a stale copy) nor set
+	//     it (a payload with settingsSyncUploadsConfirmed:true would
+	//     otherwise grant consent without the notice ever being shown).
+	//   - SettingsSyncEnabledCategories is owned by Sync_Toggle, so a copy
+	//     loaded before a toggle cannot silently revert it.
+	//   - "Share model-call telemetry with Fleet" and its consent evidence
+	//     (text revision, accepted-at) are written only by
+	//     SetModelCallTelemetry (the panel action). A stale copy must not
+	//     turn sharing back on without the user seeing the opt-in text
+	//     (legal D82).
+	//   - The Fleet device-name fields are written only by
+	//     SetFleetDeviceName, so a stale copy cannot turn sharing back on or
+	//     swap the name the org sees.
+	//   - Fields with their own setter, which Settings › General writes
+	//     through that setter and never through this record
+	//     (HARNESSUI-017): auto-title, chat custom instructions, the
+	//     embedder pair, the per-message token meter, multimodal input,
+	//     generated-image capture and size cap, auto-resume on key
+	//     rotation, and the monthly cost notice. The page keeps one
+	//     record snapshot from load time; when another control saved that
+	//     stale snapshot, these fields reverted to their load-time values
+	//     while their toggles still showed the new ones.
+	// The keep happens inside Update, under the store lock, so a
+	// confirmation or toggle landing between the read and the write cannot
+	// be reverted. If the stored settings cannot be read the save is
+	// refused (nothing is written), so consent is never taken from the
+	// caller's copy.
+	if err := Update(a.store, func(cur *Settings) error {
+		s.SettingsSyncUploadsConfirmed = cur.SettingsSyncUploadsConfirmed
+		s.SettingsSyncEnabledCategories = cur.SettingsSyncEnabledCategories
+		s.ShareModelCallTelemetryWithFleet = cur.ShareModelCallTelemetryWithFleet
+		s.ShareModelCallTelemetryTextRevision = cur.ShareModelCallTelemetryTextRevision
+		s.ShareModelCallTelemetryAcceptedAt = cur.ShareModelCallTelemetryAcceptedAt
+		s.FleetDeviceNameHidden = cur.FleetDeviceNameHidden
+		s.FleetDeviceNameUseComputerName = cur.FleetDeviceNameUseComputerName
+		s.FleetDeviceNameCustom = cur.FleetDeviceNameCustom
+		s.FleetDeviceNameNeutral = cur.FleetDeviceNameNeutral
+		// The policy default changes what an agent may do without
+		// asking, so only its own action writes it (L09 R6).
+		s.PolicyDefault = cur.PolicyDefault
+		s.PolicyDefaultNoticeSeen = cur.PolicyDefaultNoticeSeen
+		keepDedicatedSetterFields(&s, cur)
+		if !validMarkdownExtensions(s.MarkdownExtensions) {
+			s.MarkdownExtensions = ""
+		}
+		*cur = s
+		return nil
+	}); err != nil {
 		return err
 	}
-	// A whole-settings save can flip "Share model-call telemetry with
-	// Fleet": apply it to the live pipeline, exactly as
-	// SetModelCallTelemetry does.
-	a.applyModelCallSharing(s.ShareModelCallTelemetryWithFleet)
+	a.applyModelCallSharing(s.modelCallSharingEffective())
 	// Schedule a debounced push of the ui_theme category (the credential-free
 	// surface this full-settings save can affect). The Syncer no-ops when the
 	// category is disabled (harness-fleet-sync-activation-01NSYNC01 gap #1).
@@ -1627,18 +1788,35 @@ func (a *API) GetModelCallTelemetry(_ context.Context) (ModelCallTelemetrySettin
 // telemetry settings (EffectiveRetentionDays is ignored) and applies the
 // Fleet-sharing opt-in to the live pipeline at once.
 func (a *API) SetModelCallTelemetry(_ context.Context, mc ModelCallTelemetrySettings) error {
-	s, err := a.store.LoadAll()
-	if err != nil {
+	var effective bool
+	if err := Update(a.store, func(s *Settings) error {
+		s.ModelCallStatsPullDisabled = !mc.StatsPullEnabled
+		s.ModelCallRetentionDays = mc.RetentionDays
+		// Consent evidence: which wording was agreed to, and when. Stamped
+		// only on a real opt-in, i.e. off (or an outdated revision) → on. A
+		// later panel save while sharing stays on (e.g. a retention change)
+		// keeps the original agreement time.
+		if mc.ShareWithFleet && !s.modelCallSharingEffective() {
+			s.ShareModelCallTelemetryTextRevision = ModelCallOptInTextRevision
+			s.ShareModelCallTelemetryAcceptedAt = time.Now().UTC().Format(time.RFC3339)
+		}
+		s.ShareModelCallTelemetryWithFleet = mc.ShareWithFleet
+		effective = s.modelCallSharingEffective()
+		return nil
+	}); err != nil {
 		return err
 	}
-	s.ModelCallStatsPullDisabled = !mc.StatsPullEnabled
-	s.ModelCallRetentionDays = mc.RetentionDays
-	s.ShareModelCallTelemetryWithFleet = mc.ShareWithFleet
-	if err := a.store.SaveAll(s); err != nil {
-		return err
-	}
-	a.applyModelCallSharing(s.ShareModelCallTelemetryWithFleet)
+	a.applyModelCallSharing(effective)
 	return nil
+}
+
+// modelCallSharingEffective is the opt-in as the pipeline applies it: on
+// only when the user agreed to the CURRENT opt-in text revision.
+func (s Settings) modelCallSharingEffective() bool {
+	// Equality, not >=: after a downgrade to a build with an older text, an
+	// opt-in given under a newer text must not count as agreement to the
+	// text this build shows.
+	return s.ShareModelCallTelemetryWithFleet && s.ShareModelCallTelemetryTextRevision == ModelCallOptInTextRevision
 }
 
 func (s Settings) modelCallTelemetry() ModelCallTelemetrySettings {
@@ -1646,7 +1824,7 @@ func (s Settings) modelCallTelemetry() ModelCallTelemetrySettings {
 		StatsPullEnabled:       !s.ModelCallStatsPullDisabled,
 		RetentionDays:          s.ModelCallRetentionDays,
 		EffectiveRetentionDays: modelcalls.EffectiveRetentionDays(s.ModelCallRetentionDays),
-		ShareWithFleet:         s.ShareModelCallTelemetryWithFleet,
+		ShareWithFleet:         s.modelCallSharingEffective(),
 	}
 }
 
@@ -1662,6 +1840,53 @@ func (a *API) ModelCallStatsPullEnabled() bool {
 		return true
 	}
 	return !s.ModelCallStatsPullDisabled
+}
+
+// MLLocalActivityRetentionDays reads the local ML activity retention
+// fresh (activity.Pruner's closure). Only a SUCCESSFUL read of 0 means the
+// 90-day default: a read or parse error is returned, never folded into 0,
+// because the pruner deletes on this value and a member who chose 3650
+// days must not lose everything past 90 to an unreadable settings file.
+// No settings store at all (a test chassis) is (0, nil): the default.
+func (a *API) MLLocalActivityRetentionDays() (int, error) {
+	if a == nil || a.store == nil {
+		return 0, nil
+	}
+	if ps, ok := a.store.(interface {
+		LoadAllPresent() (Settings, bool, error)
+	}); ok {
+		s, present, err := ps.LoadAllPresent()
+		if err != nil {
+			return 0, err
+		}
+		if !present {
+			return 0, ErrSettingsMissing
+		}
+		return s.MLLocalActivityRetentionDays, nil
+	}
+	s, err := a.store.LoadAll()
+	if err != nil {
+		return 0, err
+	}
+	return s.MLLocalActivityRetentionDays, nil
+}
+
+// ErrSettingsMissing is MLLocalActivityRetentionDays' answer when the
+// settings file does not exist (the value is then 0, the default). The
+// retention reader decides what that means: a first run (nothing read
+// yet) takes the default; a file gone after a good read is a failed read.
+var ErrSettingsMissing = errors.New("settings: settings file missing")
+
+// SetMLLocalActivityRetentionDays validates and persists the local ML
+// activity retention (0 = default). The pruner reads it on its next pass.
+func (a *API) SetMLLocalActivityRetentionDays(_ context.Context, days int) error {
+	// Under the store lock (Update), never a bare LoadAll → SaveAll: a
+	// stale copy written back here would revert a concurrent Update, e.g.
+	// a model-call opt-out (legal D82) or a settings-sync toggle.
+	return Update(a.store, func(s *Settings) error {
+		s.MLLocalActivityRetentionDays = days
+		return validateMLLocalActivityFields(*s)
+	})
 }
 
 // ModelCallRetentionDays reads the stored retention setting fresh (the
@@ -1983,22 +2208,42 @@ func (m *memoryStore) LoadAll() (Settings, error) {
 }
 
 func (m *memoryStore) SaveAll(s Settings) error {
-	if err := validateCompactionFields(s); err != nil {
-		return err
-	}
-	if err := validateUpdateFields(s); err != nil {
-		return err
-	}
-	if err := s.toolExposureSettings().Validate(); err != nil {
+	if err := validateMemorySave(s); err != nil {
 		return err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.saveLocked(s)
+	return nil
+}
+
+// Update is FileStore.Update for the in-memory store.
+func (m *memoryStore) Update(fn func(*Settings) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.data
+	if err := fn(&cur); err != nil {
+		return err
+	}
+	if err := validateMemorySave(cur); err != nil {
+		return err
+	}
+	m.saveLocked(cur)
+	return nil
+}
+
+// validateMemorySave is validateFileSave: the in-memory store applies
+// exactly the checks the real settings.json store does, so a test built on
+// it cannot accept a save production would reject.
+func validateMemorySave(s Settings) error {
+	return validateFileSave(s)
+}
+
+func (m *memoryStore) saveLocked(s Settings) {
 	if s.SchemaVersion == 0 {
 		s.SchemaVersion = 1
 	}
 	m.data = s
-	return nil
 }
 
 func (m *memoryStore) LoadRoute() (string, error) {
@@ -2564,4 +2809,14 @@ func (m *memoryStore) SaveFirstRunOnboardingCompleted(completed bool) error {
 	defer m.mu.Unlock()
 	m.data.FirstRunOnboardingCompleted = completed
 	return nil
+}
+
+// validMarkdownExtensions reports whether v is a renderer dial value the
+// frontend understands ("" means the default, "all").
+func validMarkdownExtensions(v string) bool {
+	switch v {
+	case "", "basic", "math", "diagrams", "all":
+		return true
+	}
+	return false
 }

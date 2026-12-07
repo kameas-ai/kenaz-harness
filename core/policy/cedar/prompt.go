@@ -38,6 +38,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kameas-ai/kenaz-harness/core/runposture"
+	"github.com/kameas-ai/kenaz-harness/core/toolloop"
 )
 
 // Default timing + capacity constants. Spec §4.2 FR-011 + tasks.md WP02.
@@ -125,11 +126,49 @@ const (
 	DecisionDeny PromptDecision = "deny"
 )
 
+// GrantScope qualifies a DecisionAllowAlways: how wide the persisted
+// grant should be. It is advisory to the gate site that owns the
+// resource family — today only the filesystem gate (core/tools/fs)
+// reads it; every other family treats any scope as the exact resource.
+//
+// Before this type existed the filesystem modal's "This directory and
+// below" radio was never transmitted: every Allow-always persisted an
+// exact-path permit regardless of the radio, and the next write in the
+// same directory prompted again (fleet e2e 2026-11-07, E2E-1).
+type GrantScope string
+
+const (
+	// ScopeExact persists a grant for the exact resource. The default
+	// when no scope is sent.
+	ScopeExact GrantScope = "exact"
+	// ScopeDirectory persists a grant for the resource's parent
+	// directory and everything below it, for the prompted op only.
+	ScopeDirectory GrantScope = "directory"
+	// ScopeDirectoryReadWrite is ScopeDirectory plus a read grant for
+	// the same directory when the prompted op was a write. Reading back
+	// what one may overwrite is the common next step; a read prompt
+	// never widens to writes through this scope.
+	ScopeDirectoryReadWrite GrantScope = "directory_rw"
+)
+
+// validScope reports whether s is one of the closed set (or empty).
+func validScope(s GrantScope) bool {
+	switch s {
+	case "", ScopeExact, ScopeDirectory, ScopeDirectoryReadWrite:
+		return true
+	}
+	return false
+}
+
 // Resolution is the resolved-decision payload. Returned by
 // RequestInteractive and accepted by Registry.Resolve.
 type Resolution struct {
 	// Decision is the user's pick.
 	Decision PromptDecision `json:"decision"`
+
+	// Scope qualifies DecisionAllowAlways (see GrantScope). Empty for
+	// every other decision and when the surface sent none.
+	Scope GrantScope `json:"scope,omitempty"`
 
 	// Reason is a redaction-safe diagnostic string. Set by the registry
 	// on timeout / overflow / cancel; user-driven resolutions leave it
@@ -172,13 +211,57 @@ type BashPromptSurface struct {
 	Argv      []string `json:"argv"`               // raw for modal display
 	WorkingDir string  `json:"working_dir,omitempty"`
 	Dangerous bool     `json:"dangerous"`          // §4.3 FR-015 flag
+	// AllowAlwaysUnavailable is true when Pattern cannot be persisted as
+	// a durable grant (see PersistableFamilyID): the modal disables
+	// "Allow always" instead of letting it quietly act as Allow once.
+	AllowAlwaysUnavailable bool `json:"allow_always_unavailable,omitempty"`
+	// Command is the whole command line that will run, as the model sent
+	// it. Argv holds only the first segment (the one the policy is
+	// evaluated on), so for `id; curl … | sh` the modal used to show
+	// "id" while the shell ran all of it. The modal shows Command. Like
+	// Argv it is for display only and is never persisted.
+	Command string `json:"command,omitempty"`
+	// Chained is true when Command runs more than the first segment: it
+	// has further segments (;, |, &&, ||, &, newline) or uses command or
+	// process substitution. A durable grant is keyed on the first
+	// segment's pattern alone, so "Allow always" is unavailable for a
+	// chained command (AllowAlwaysUnavailable is set with it).
+	Chained bool `json:"chained,omitempty"`
 }
 
 // FSPromptSurface — fs:permission-pending payload.
 type FSPromptSurface struct {
-	Op            string `json:"op"` // read | write | delete | move
+	Op            string `json:"op"` // read | write | delete | move | recipe_dir_add
 	CanonicalPath string `json:"canonical_path"`
 	Dangerous     bool   `json:"dangerous"` // FR-019
+	// ParentMissing is true when the target's parent directory does not
+	// exist yet, i.e. a write here CREATES the directory. The modal uses
+	// it to default the Allow-always scope to "this directory and
+	// below": the first write into a new directory is almost never the
+	// last one (E2E-1).
+	ParentMissing bool `json:"parent_missing,omitempty"`
+	// Privileged, when non-empty, is a one-line explanation of why this
+	// path is sensitive beyond the dangerous-tier table: it is (or
+	// contains) the harness's own state directory — session databases,
+	// credential metadata, the Cedar policy directory (E2E-3). The modal
+	// renders it as a banner; the gate still prompts.
+	Privileged string `json:"privileged,omitempty"`
+	// ResolvedPath is where the operation really acts when the prompt was
+	// raised (a read follows every link; a write resolves only the parent
+	// directory). Clients show it ("Points to: …") when it differs from
+	// CanonicalPath, so a prompt for /tmp/x does not hide that /tmp/x is
+	// a link to ~/.ssh/id_ed25519. It also keys the allow-once cache, so
+	// an Allow once does not follow a link that is later retargeted.
+	ResolvedPath string `json:"resolved_path,omitempty"`
+	// CheckedPath and CheckedDir are where the gate judged the operation
+	// and the directory a "this directory" grant names, both resolved
+	// once, when the prompt was raised. Remembered grants and the release
+	// of queued prompts use these snapshots, never a fresh resolution:
+	// a link retargeted while the prompt is open (or between the answer
+	// and the release) cannot move a grant onto a location the person
+	// was never shown. In-process only; not sent to clients.
+	CheckedPath string `json:"-"`
+	CheckedDir  string `json:"-"`
 }
 
 // CredPromptSurface — cred:permission-pending payload.
@@ -229,7 +312,7 @@ func (s PromptSurface) resourceKey() string {
 	case FamilyBash:
 		return "bash::" + s.Bash.Pattern
 	case FamilyFilesystem:
-		return "fs::" + s.FS.Op + "::" + s.FS.CanonicalPath
+		return "fs::" + s.FS.Op + "::" + s.FS.CanonicalPath + "::" + s.FS.ResolvedPath
 	case FamilyCredential:
 		return "cred::" + s.Cred.ProviderID + "::" + s.Cred.Purpose
 	case FamilyTool:
@@ -290,7 +373,10 @@ func (p PendingRequest) Project() Projection {
 	s := p.Surface
 	switch {
 	case s.Bash != nil:
-		if len(s.Bash.Argv) > 0 {
+		if cmd := strings.TrimSpace(s.Bash.Command); cmd != "" {
+			// The whole command line: what the person approves is what runs.
+			out.ResourceDisplay = cmd
+		} else if len(s.Bash.Argv) > 0 {
 			out.ResourceDisplay = strings.Join(s.Bash.Argv, " ")
 		} else {
 			out.ResourceDisplay = s.Bash.Pattern
@@ -492,7 +578,24 @@ const (
 	// surface can render "denied — too many pending approvals" rather
 	// than an unexplained tool failure.
 	SourceOverflow ResolutionSource = "overflow"
+	// SourceCovered is the registry's own allow for a request that was
+	// still queued when the person granted an Allow-always whose scope
+	// covers it (fleet e2e 2026-11-07, E2E-1: three parallel writes into
+	// one new directory produced three prompts even after the first was
+	// answered "this directory and below"). It is the ONE outbound
+	// source that carries an allow, and only ever DecisionAllowOnce: the
+	// covering grant is what persists; the covered request rides it.
+	// Which requests a grant covers is decided by the family's
+	// GrantCoverage (SetGrantCoverage), never by the registry.
+	SourceCovered ResolutionSource = "covered"
 )
+
+// GrantCoverage answers, for an Allow-always decision on granted with
+// scope, which OTHER pending requests of the same family the resulting
+// grant covers. It returns nil when the grant covers nothing beyond
+// itself (exact scope, a grant the gate will refuse to persist, ...).
+// The returned predicate is called under no registry lock.
+type GrantCoverage func(granted PendingRequest, scope GrantScope) func(PendingRequest) bool
 
 // ResolvedEvent is delivered to every registered ResolutionObserver
 // exactly once per approval id, in every interleaving. See
@@ -504,7 +607,9 @@ type ResolvedEvent struct {
 	Request PendingRequest
 	// Decision is the winning decision. Always DecisionDeny for the
 	// timeout / cancelled / overflow sources — absence of consent is
-	// denial, and there is no auto-allow reachable through this path.
+	// denial. The one registry-synthesised allow is SourceCovered, which
+	// is always DecisionAllowOnce and only follows an explicit
+	// Allow-always on a request whose grant covers this one.
 	Decision PromptDecision
 	// Source is the class of surface that produced the decision.
 	Source ResolutionSource
@@ -589,6 +694,79 @@ type Registry struct {
 
 	// timeout is configurable for tests; defaults to PromptTimeout.
 	timeout time.Duration
+
+	// coverage holds the per-family GrantCoverage (SetGrantCoverage).
+	// Guarded by hooksMu.
+	coverage map[Family]GrantCoverage
+}
+
+// SetGrantCoverage installs the GrantCoverage for family f (nil
+// removes it). The filesystem gate (core/tools/fs.Gate) installs one so
+// a directory grant releases every queued request it covers in the
+// same Resolve call that granted it — synchronously, so by the time the
+// Resolve RPC returns the covered rows are already gone from
+// ListPending and the modal's reconcile drops them.
+func (r *Registry) SetGrantCoverage(f Family, c GrantCoverage) {
+	if r == nil {
+		return
+	}
+	r.hooksMu.Lock()
+	defer r.hooksMu.Unlock()
+	if r.coverage == nil {
+		r.coverage = map[Family]GrantCoverage{}
+	}
+	if c == nil {
+		delete(r.coverage, f)
+		return
+	}
+	r.coverage[f] = c
+}
+
+// releaseCovered resolves, as SourceCovered allow-once, every pending
+// request of granted's family that the family's GrantCoverage says the
+// just-granted Allow-always covers. Returns how many it released.
+func (r *Registry) releaseCovered(granted PendingRequest, scope GrantScope) int {
+	r.hooksMu.RLock()
+	cov := r.coverage[granted.Family]
+	r.hooksMu.RUnlock()
+	if cov == nil {
+		return 0
+	}
+	match := cov(granted, scope)
+	if match == nil {
+		return 0
+	}
+	r.mu.RLock()
+	candidates := make([]*pendingEntry, 0, len(r.pending))
+	for _, e := range r.pending {
+		if e.request.Family == granted.Family {
+			candidates = append(candidates, e)
+		}
+	}
+	r.mu.RUnlock()
+
+	released := 0
+	for _, e := range candidates {
+		if !match(e.request) {
+			continue
+		}
+		r.mu.Lock()
+		if _, still := r.pending[e.request.RequestID]; !still {
+			r.mu.Unlock()
+			continue
+		}
+		delete(r.pending, e.request.RequestID)
+		if cnt := r.perTopicCount[e.request.Family]; cnt > 0 {
+			r.perTopicCount[e.request.Family] = cnt - 1
+		}
+		r.mu.Unlock()
+		r.fire(e, Resolution{
+			Decision: DecisionAllowOnce,
+			Reason:   "covered by allow-always grant " + granted.RequestID,
+		}, SourceCovered)
+		released++
+	}
+	return released
 }
 
 // PromptPosture controls how the registry handles interactive prompts
@@ -906,6 +1084,15 @@ func (r *Registry) RequestInteractive(
 	if fam == "" {
 		return Resolution{Decision: DecisionDeny, Reason: "invalid surface"}, ErrInvalidSurface
 	}
+	// Backstop for gate sites that build the surface without a session
+	// id (audit finding HR-1): the dispatch ctx carries the session the
+	// tool call runs in, and the served WS pump only forwards a
+	// permission-pending frame to the socket whose session id matches.
+	// An unanchored prompt there is never seen, so the call hangs until
+	// PromptTimeout. An explicit SessionID on the surface always wins.
+	if surface.SessionID == "" {
+		surface.SessionID = toolloop.SessionIDFromContext(ctx)
+	}
 
 	// model-scheduled-jobs-01PMSJ01 WP05 — the unattended-run posture
 	// (spec.md §2 H-3). An unattended run has nobody on the other end of
@@ -1116,11 +1303,26 @@ func (r *Registry) Resolve(requestID string, decision PromptDecision) error {
 // propagating it — a duplicate decision on an at-least-once event
 // stream is expected traffic, not a fault.
 func (r *Registry) ResolveFrom(requestID string, decision PromptDecision, source ResolutionSource) error {
+	return r.ResolveScoped(requestID, decision, source, "")
+}
+
+// ResolveScoped is ResolveFrom with a GrantScope qualifying an
+// allow_always decision. The scope is validated against the closed set
+// and dropped (never widened) for any decision other than
+// DecisionAllowAlways; it travels on the Resolution to the gate site,
+// which decides what a scope means for its family.
+func (r *Registry) ResolveScoped(requestID string, decision PromptDecision, source ResolutionSource, scope GrantScope) error {
 	if r == nil {
 		return errors.New("cedar/prompt: registry nil")
 	}
 	if decision != DecisionAllowOnce && decision != DecisionAllowAlways && decision != DecisionDeny {
 		return fmt.Errorf("cedar/prompt: invalid decision %q", decision)
+	}
+	if !validScope(scope) {
+		return fmt.Errorf("cedar/prompt: invalid grant scope %q", scope)
+	}
+	if decision != DecisionAllowAlways {
+		scope = ""
 	}
 	switch source {
 	case SourceHost, SourceGuest, SourceRemote:
@@ -1146,8 +1348,11 @@ func (r *Registry) ResolveFrom(requestID string, decision PromptDecision, source
 	}
 	r.mu.Unlock()
 
-	resolution := Resolution{Decision: decision}
+	resolution := Resolution{Decision: decision, Scope: scope}
 	r.fire(entry, resolution, source)
+	if decision == DecisionAllowAlways {
+		r.releaseCovered(entry.request, scope)
+	}
 	return nil
 }
 
@@ -1156,6 +1361,33 @@ func (r *Registry) ResolveFrom(requestID string, decision PromptDecision, source
 // cancellation, prior Resolve). The rpc layer surfaces this so the
 // frontend can reconcile a stale modal.
 var ErrUnknownRequest = errors.New("cedar/prompt: unknown request id")
+
+// Extend restarts a pending request's timeout from now and returns the
+// new deadline. It is the "I need more time" action of WCAG 2.2 SC 2.2.1
+// Timing Adjustable: the prompt still fails closed (deny) when its
+// deadline passes, but a user who is present can push the deadline back
+// with one action, as many times as they need. Returns ErrUnknownRequest
+// when the request has already resolved, including a timeout that fired
+// while this call waited for the lock.
+func (r *Registry) Extend(requestID string) (time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.pending[requestID]
+	if !ok {
+		return time.Time{}, ErrUnknownRequest
+	}
+	if entry.timer != nil && !entry.timer.Stop() {
+		// The timer already fired; timeoutFire is about to remove the
+		// entry. Too late to extend.
+		return time.Time{}, ErrUnknownRequest
+	}
+	deadline := r.timeNow().Add(r.timeout)
+	entry.request.DeadlineAt = deadline
+	entry.timer = time.AfterFunc(r.timeout, func() {
+		r.timeoutFire(requestID)
+	})
+	return deadline, nil
+}
 
 // timeoutFire is the scheduled callback that resolves a stale request
 // as Deny + "timeout". Idempotent against a concurrent Resolve.

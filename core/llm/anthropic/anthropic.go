@@ -128,19 +128,19 @@ func (a *Adapter) ListModels(ctx context.Context, cred []byte) ([]llm.ModelInfo,
 	url := modelsURL(a.endpoint)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("anthropic: build models request: %w", err)
+		return nil, fmt.Errorf("anthropic: build models request: %w", llm.RedactURLError(err))
 	}
 	req.Header.Set("x-api-key", string(cred))
 	req.Header.Set("anthropic-version", a.apiVersion)
 	req.Header.Set("accept", "application/json")
 	resp, err := a.httpc.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("anthropic: list models: %w", err)
+		return nil, fmt.Errorf("anthropic: list models: %w", llm.RedactURLError(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("anthropic: list models: HTTP %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("anthropic: list models: HTTP %d: %s", resp.StatusCode, llm.ProviderErrorMessage(body, llm.RequestSecrets(url, cred)...))
 	}
 	var doc modelsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
@@ -362,7 +362,7 @@ func (a *Adapter) Stream(ctx context.Context, req llm.GenerationRequest, prof ll
 		// resends; the call itself does not fail over it.
 		next, retry := a.cacheGuard.Rejected(Kind, prof.ID, prof.Model, req, level, resp.StatusCode, bodySnippet)
 		if !retry {
-			return nil, classifyStatus(resp.StatusCode, bodySnippet)
+			return nil, classifyStatus(resp.StatusCode, bodySnippet, llm.RequestSecrets(endpoint, cred)...)
 		}
 		level = next
 		if body, err = buildRequestBodyAt(req, prof, level); err != nil {
@@ -412,7 +412,7 @@ func (a *Adapter) post(ctx context.Context, endpoint, apiVersion string, cred, b
 	httpReq, err := http.NewRequestWithContext(streamCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		cancel()
-		return nil, nil, &llm.ErrInvalidRequest{Status: 0, Message: err.Error()}
+		return nil, nil, &llm.ErrInvalidRequest{Status: 0, Message: llm.RedactURLError(err).Error()}
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
@@ -427,7 +427,7 @@ func (a *Adapter) post(ctx context.Context, endpoint, apiVersion string, cred, b
 		cancel()
 		// Network failures are transient; the retry middleware decides
 		// whether to retry within its budget.
-		return nil, nil, &llm.ErrTransient{Status: 0, Message: err.Error(), Cause: err}
+		return nil, nil, llm.NewTransportError("", err)
 	}
 	return resp, cancel, nil
 }
@@ -436,8 +436,8 @@ func (a *Adapter) post(ctx context.Context, endpoint, apiVersion string, cred, b
 // llm.ClassifyStatus (WP01 of provider-implementation-uniformity-01KQ8V4F).
 // Kept as a thin package-local alias so call sites don't need updating;
 // removed entirely in WP10.
-func classifyStatus(status int, body []byte) error {
-	return llm.ClassifyStatus(status, body)
+func classifyStatus(status int, body []byte, secrets ...string) error {
+	return llm.ClassifyStatus(status, body, secrets...)
 }
 
 // buildRequestBody constructs the JSON body for the Messages API.
@@ -515,14 +515,10 @@ func buildRequestBodyAt(req llm.GenerationRequest, prof llm.ProviderProfile, lev
 	// azure/adapter.go and gemini/wire.go wire req.Reasoning without an
 	// inline capability check of their own.
 	if req.Reasoning != nil && req.Reasoning.Enabled && req.Reasoning.BudgetTokens > 0 {
-		budget := req.Reasoning.BudgetTokens
-		if budget >= maxTokens {
-			// Anthropic requires budget_tokens < max_tokens. Clamp rather
-			// than send a request the API will reject outright; the
-			// adjustment keeps at least 1 output token headroom.
-			budget = maxTokens - 1
-		}
+		budget, mt := thinkingBudget(req.Reasoning.BudgetTokens, maxTokens, modelMaxOutput(prof.Model))
 		if budget > 0 {
+			maxTokens = mt
+			out["max_tokens"] = maxTokens
 			out["thinking"] = map[string]any{
 				"type":          "enabled",
 				"budget_tokens": budget,
@@ -1298,3 +1294,56 @@ func (s *stream) handleSSEData(_ string, raw []byte) {
 		s.events <- llm.StreamEvent{Kind: llm.StreamEventKind(env.Type), Raw: trimmed}
 	}
 }
+
+// minThinkingBudget is the smallest budget_tokens the Messages API accepts
+// ("Minimum of 1,024 tokens. The API rejects smaller values.",
+// platform.claude.com/docs/en/build-with-claude/extended-thinking, checked
+// 2026-12-04).
+const minThinkingBudget = 1024
+
+// thinkingBudget returns the budget_tokens and max_tokens to send.
+//
+// Thinking tokens count toward max_tokens, and budget_tokens must be below
+// it. The adapter used to clamp the budget to max_tokens-1, which left the
+// visible answer about one token when the reasoning dial was at or above
+// the graph's max_tokens (HARNESSBE-013). Now max_tokens grows instead, so
+// the answer keeps the room the caller asked for (answer = the incoming
+// max_tokens), up to the model's output cap (modelMax, 0 = unknown). Only
+// when the cap leaves too little room does the budget shrink, never below
+// the API minimum; a cap too small for even that turns thinking off
+// (budget 0) rather than sending a request the API rejects.
+func thinkingBudget(budget, answer, modelMax int) (budgetOut, maxTokensOut int) {
+	if budget < minThinkingBudget {
+		budget = minThinkingBudget
+	}
+	want := budget + answer
+	if modelMax > 0 && want > modelMax {
+		want = modelMax
+	}
+	if budget >= want {
+		budget = want - answer
+	}
+	if budget < minThinkingBudget {
+		return 0, answer
+	}
+	return budget, want
+}
+
+// modelMaxOutput is the catalog's max_output_tokens for an Anthropic model,
+// or 0 when unknown.
+func modelMaxOutput(model string) int {
+	cat := defaultCatalog()
+	if cat == nil {
+		return 0
+	}
+	return cat.MaxOutputTokens(Kind, model)
+}
+
+// defaultCatalog loads the embedded capability catalog once.
+var defaultCatalog = sync.OnceValue(func() *capabilities.Catalog {
+	cat, err := capabilities.LoadDefault()
+	if err != nil {
+		return nil
+	}
+	return cat
+})

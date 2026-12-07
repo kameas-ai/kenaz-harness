@@ -67,6 +67,7 @@ import (
 	eventlog "github.com/kameas-ai/kenaz-harness/core/event/log"
 	"github.com/kameas-ai/kenaz-harness/core/fleet"
 	corefleet "github.com/kameas-ai/kenaz-harness/core/fleet"
+	"github.com/kameas-ai/kenaz-harness/core/harnessmodels"
 	"github.com/kameas-ai/kenaz-harness/core/hooks"
 	"github.com/kameas-ai/kenaz-harness/core/install"
 	"github.com/kameas-ai/kenaz-harness/core/keyring"
@@ -84,6 +85,7 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/mcp/dispatch"
 	"github.com/kameas-ai/kenaz-harness/core/mcp/recipes"
 	"github.com/kameas-ai/kenaz-harness/core/mcp/stdio"
+	mcptransport "github.com/kameas-ai/kenaz-harness/core/mcp/transport"
 	mcphttp "github.com/kameas-ai/kenaz-harness/core/mcp/transport/http"
 	mcpsse "github.com/kameas-ai/kenaz-harness/core/mcp/transport/sse"
 	corememory "github.com/kameas-ai/kenaz-harness/core/memory"
@@ -165,6 +167,7 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/tools/loadtools"
 	coreplanmode "github.com/kameas-ai/kenaz-harness/core/tools/planmode"
 	coreskill "github.com/kameas-ai/kenaz-harness/core/tools/skill"
+	coresubagent "github.com/kameas-ai/kenaz-harness/core/tools/subagentdispatch"
 	coretrust "github.com/kameas-ai/kenaz-harness/core/trust"
 	"github.com/kameas-ai/kenaz-harness/core/units"
 	coreupdate "github.com/kameas-ai/kenaz-harness/core/update"
@@ -201,6 +204,13 @@ type HarnessAPI interface {
 	// provider calls for the read-only "Model calls" view
 	// (llm-call-telemetry-01LLMTEL01 WP02).
 	ModelCallsForSession(ctx context.Context, sessionID string, limit int) ([]modelcalls.CallView, error)
+
+	// MLLocalActivity / SetMLLocalActivityRetention / DeleteMLLocalActivity
+	// are the local ML activity store's Settings surface
+	// (ml-producer-01MLPRD01 WP11, mlproducer_wiring.go).
+	MLLocalActivity(ctx context.Context) (MLLocalActivityView, error)
+	SetMLLocalActivityRetention(ctx context.Context, days int) (MLLocalActivityView, error)
+	DeleteMLLocalActivity(ctx context.Context) (MLLocalActivityView, error)
 
 	// Advice_Respond is laya-advisors-01LAYA001 WP07's chip response RPC:
 	// action is "accept" or "dismiss". Returns the newly created child
@@ -501,6 +511,12 @@ type API struct {
 	// going through the toolloop. Populated at boot from the same
 	// registry the LLM tool catalog reads.
 	builtins *toolloop.BuiltinRegistry
+	// builtinFilter is the EnabledFilter every model-facing tool listing
+	// and builtin dispatch reads (the predicate deciding which registered
+	// builtins are on). Held so wiring tests assert against the production
+	// instance — e.g. served-mode bash following fleet policy — rather than
+	// a reconstructed predicate. nil on the stub path.
+	builtinFilter *toolloop.EnabledFilter
 
 	// Stable view-accessor instances (plan §4.2).
 	llmAPI llm.LLMConnectorAPI
@@ -556,6 +572,9 @@ type API struct {
 	logStore     *logstore.Store
 	logsAPI      logsview.LogsAPI
 	settingsImpl *settings.API
+	// policyDefault is the host policy default (launch spec L09):
+	// starter or legacy on the host, workbench when served.
+	policyDefault *policyDefault
 	settingsAPI  settings.SettingsAPI
 	memoryAPI    memoryview.MemoryAPI
 	hooksAPI     hooksview.HooksAPI
@@ -595,6 +614,11 @@ type API struct {
 	// is disabled at boot (HARNESS_COMPACTION=off or no session store).
 	compactionLLM   *compactionwiring.LLMCaller
 	compactionAudit *compactionwiring.AuditEmitter
+	// scheduledBudget is the per-schedule context budget over the SAME
+	// compaction deps the chat runner's dial uses (newLLMStack ->
+	// buildCompactionWiring), handed to the scheduled-chat dispatcher
+	// (scheduled-chat-context-budget). nil when compaction is disabled.
+	scheduledBudget *chat.ScheduledBudgetCompactor
 	// autotitleLLM is the SAME *autotitlewiring.LLMCaller instance
 	// newLLMStack constructs for the chat runner's automatic post-run
 	// auto-title trigger (chatAutoTitleGen), held here so
@@ -988,6 +1012,10 @@ type API struct {
 	// client + pull-conflict surface). Held for Shutdown teardown.
 	// (unified-context-artifacts-01NCTXU01 / Phase 3)
 	unitSyncer *corefleet.UnitSyncer
+
+	// sharedCtx serves teammates' Fleet context to the model (see
+	// shared_context_wiring.go). Set from the LLM stack; nil-safe.
+	sharedCtx *sharedContextSource
 
 	// unitsMgr is the fleet-free unified Unit store manager. Held so the
 	// fleet view's resolution/enshrine RPCs reach it.
@@ -1516,6 +1544,10 @@ func (a *API) Shutdown() {
 	if a.compactionScheduler != nil {
 		a.compactionScheduler.Stop()
 	}
+	// The chat-cron Stop refuses new fires, cancels in-flight dispatches
+	// and waits (bounded) for their history writes, so no fire touches
+	// storage after the caller closes it. The run a dispatch started is
+	// not stopped by this — the chat runner drain below owns that.
 	if a.chatCronEngine != nil {
 		a.chatCronEngine.Stop()
 	}
@@ -1523,8 +1555,8 @@ func (a *API) Shutdown() {
 	// Cancel + drain in-flight chat runs: their exit paths write session
 	// storage, which the caller closes after Shutdown returns (main.go /
 	// serve.ShutdownServedCore: api.Shutdown THEN core shutdown). AFTER
-	// the workflow + chat-cron schedulers stop (neither Stop waits on a
-	// job), so a firing cannot start a run mid-drain; ChatRunner.Shutdown
+	// the workflow + chat-cron schedulers stop (the workflow Stop does not
+	// wait on a job), so a firing cannot start a run mid-drain; ChatRunner.Shutdown
 	// also refuses any later StartStream (chat.ErrRunnerShutdown). Bounded
 	// so a wedged run cannot hang app exit.
 	if a.chatRunner != nil {
@@ -1685,6 +1717,18 @@ type options struct {
 	// connectors. See WithConnectorTokens.
 	connectorTokens tools.ConnectorTokenSource
 
+	// fleetGatedBash makes kenaz__bash availability a fleet Cedar policy
+	// decision. See WithFleetGatedBash.
+	fleetGatedBash bool
+
+	// hostModelDefaults is the host layer of the model slots. See
+	// WithHostModelDefaults.
+	hostModelDefaults harnessmodels.Overrides
+
+	// worktreeIsolation enables isolation:"worktree" for
+	// kenaz__subagent_dispatch. See WithWorktreeIsolation.
+	worktreeIsolation bool
+
 	// settingsStore overrides the settings store New would otherwise
 	// build via settings.NewFileStoreFromEnv(). See WithSettingsStore.
 	settingsStore settings.SettingsStore
@@ -1728,6 +1772,25 @@ func WithHostProviders(profiles []corellm.ProviderProfile) Option {
 	return func(o *options) { o.hostProviders = profiles }
 }
 
+// WithHostModelDefaults seeds the host layer of the harness model slots
+// (default sub-agent model + per-role models) from the control plane —
+// the served harness passes harnessmodels.ParseHostEnv over
+// KENAZ_HARNESS_SUBAGENT_MODEL / KENAZ_HARNESS_ROLE_MODELS (kenaz-meta.env).
+// Values are validated against the host provider's models at resolve
+// time; an unknown id is ignored. Desktop never passes this option.
+func WithHostModelDefaults(o harnessmodels.Overrides) Option {
+	return func(opts *options) { opts.hostModelDefaults = o }
+}
+
+// WithWorktreeIsolation turns on isolation:"worktree" for
+// kenaz__subagent_dispatch: each such sub-agent gets its own
+// `git worktree` under <workspace>/.worktrees/<agent-id> on branch
+// agent/<agent-id>. Served mode only — the workspace is /workspace there.
+// Without it the option is refused with a clear error.
+func WithWorktreeIsolation() Option {
+	return func(opts *options) { opts.worktreeIsolation = true }
+}
+
 // WithServedConnectors installs the served-mode connector supervisor
 // (spec 091). When set, the persisted-enabled MCP recipe bootstrap is
 // REPLACED by the supervisor's whitelist-driven bootstrap — the profile
@@ -1738,6 +1801,28 @@ func WithHostProviders(profiles []corellm.ProviderProfile) Option {
 // The DESKTOP path never passes this option; host behaviour is unchanged.
 func WithServedConnectors(sup *connectors.Supervisor) Option {
 	return func(o *options) { o.servedConnectors = sup }
+}
+
+// WithFleetGatedBash makes the bash built-in's availability an org fleet
+// policy decision instead of the local Settings.BashEnabled toggle.
+//
+// Served/workbench mode passes this (both served entry points: main.go's
+// runServeMode and cmd/harness-served). There, kenaz__bash is ON BY
+// DEFAULT (decision D-h, 2026-11-10) and a Cedar forbid on `use_tool` /
+// Tool::"kenaz__bash" — the org's fleet rule set, pushed in the signed
+// config bundle as "fleet-team/..." snippets — turns it off: not
+// advertised and not dispatchable, never advertised-but-always-denied.
+// The served UI has no Settings toggle, so Settings.BashEnabled cannot be
+// the gate there. Re-evaluated on every listing/dispatch, so a Fleet
+// change takes effect on the next poll + next turn, no restart.
+//
+// Which commands run is unchanged: Cedar run_bash_command (fleet permit
+// runs, forbid blocks, unmatched prompts the workbench user).
+//
+// The DESKTOP path never passes this option; Settings.BashEnabled stays
+// the source of truth there.
+func WithFleetGatedBash() Option {
+	return func(o *options) { o.fleetGatedBash = true }
 }
 
 // WithConnectorTokens installs the broker-backed token source the tools
@@ -2185,6 +2270,29 @@ func New(c *core.Core, opts ...Option) *API {
 	settingsImpl := settings.NewAPI(settingsStore)
 	a.settingsAPI = settingsImpl
 	a.settingsImpl = settingsImpl
+	// Launch spec L09: decide the host policy default before any tool can
+	// run. Served (workbench) mode — the WithFleetGatedBash entry points —
+	// never applies the starter policy.
+	// Under `go test` the decision is not persisted: the store may be the
+	// developer's real settings file (check-tests-are-hermetic.sh).
+	a.policyDefault = newPolicyDefault(settingsImpl.Store(), opt.fleetGatedBash, flag.Lookup("test.v") == nil)
+	// fleet-workbench-next-plan-2026-11-10 B11: model slots. The session
+	// provider a served workbench derives from is its host profile; the
+	// desktop path has none, so nothing is derived there (its slots keep
+	// their historical per-consumer fallbacks) and only an explicit
+	// setting or the org layer resolves.
+	{
+		var sessionProvider func() *corellm.ProviderProfile
+		if len(opt.hostProviders) > 0 {
+			hp := opt.hostProviders[0]
+			sessionProvider = func() *corellm.ProviderProfile { p := hp; return &p }
+		}
+		settingsImpl.SetModelSlots(harnessmodels.NewResolver(opt.hostModelDefaults, logging.L()), sessionProvider)
+	}
+	// Fleet-delivered provider keys follow the signed-in account: a sign-in
+	// as someone else (or into another org) purges what the previous
+	// account left (provider-credentials-client-01PCCLI01 WP04).
+	settingsImpl.OnFleetSessionReset(settings.ReconcileFleetCredentialsOnSessionReset)
 	// Hand the process-singleton Cedar engine to the fleet config applier
 	// (fleet-enforcement-truth-01PMZ505 WP03, spec §1.1/§5.2). Without
 	// this, compositeConfigApplier.ApplyBundle's cedarEngine read
@@ -2256,6 +2364,8 @@ func New(c *core.Core, opts ...Option) *API {
 	// fleet-session-truth-01DOGF0A FR-9: enroll reports the real build
 	// version (it sent a hard-coded "0.18.0" on every enroll).
 	settingsImpl.SetFleetClientVersion(buildLabel(c))
+	// HARNESSBE-009: MCP servers see the real build in clientInfo.version.
+	mcptransport.SetClientVersion(buildLabel(c))
 	if fleetClient, ferr := fleet.NewClient(fleet.ClientOpts{DataDir: dataDir}); ferr == nil {
 		settingsImpl.SetFleetClient(fleetClient, dataDir)
 	} else {
@@ -2328,6 +2438,12 @@ func New(c *core.Core, opts ...Option) *API {
 		gs.SetGate(&memoryGateAdapter{gate: a.cedarGate()})
 	}
 	a.memClock = openMemoryClock(c, memStore)
+	// Every new note records whose it is (legal D164). A store that can't
+	// carry the stamp can't sync either.
+	if as, ok := memStore.(corememory.AccountStamper); ok && c != nil && c.DataDir() != "" {
+		accountDir := c.DataDir()
+		as.SetAccountSource(func() corememory.AccountView { return corefleet.CurrentAccountView(accountDir) })
+	}
 	a.memForgets = openMemoryForgetOutbox(c, memStore, a.memClock)
 	personalForLLM := newPersonalStore(c)
 	a.personalStore = personalForLLM
@@ -2632,6 +2748,21 @@ func New(c *core.Core, opts ...Option) *API {
 		func(ctx context.Context) { a.publishPendingBlockedRequests(ctx) })
 
 	stack := newLLMStack(c, a.broker, personalForLLM, hooksRunner, attMgr, confirmEachEnabled, artifactSink, artifactSinkConcrete, settingsImpl, a_bashStore, artMgr, a.graphMgr, a.promptRegistry, usageMgr, a.elicitAPI, slashDispatch, a.exposureIdx, a.sessionsAPI, contextsLib, opt.hostProviders, confirmAuditEmitter{impl: a.auditImpl}, &acpAuditBridge{impl: a.auditImpl}, a.cedarEngine, taskReg, opt.mcpHTTPPoolOptions, blockedSink, a.scheduledRunOrigins.Resolve, a.mlProducer)
+	// Served/workbench mode: bash availability follows the org fleet Cedar
+	// policy (WithFleetGatedBash). Set before any turn can list tools.
+	// Launch spec L09: the host starter policy, read live per request.
+	if !opt.fleetGatedBash {
+		if stack.fsGate != nil {
+			stack.fsGate.SetStarterDefaults(a.policyDefault.StarterActive)
+		}
+		if stack.starterNet != nil {
+			stack.starterNet.SetActive(a.policyDefault.StarterActive)
+		}
+	}
+	if opt.fleetGatedBash {
+		stack.bashAvail.useFleetPolicy(a.cedarEngine)
+		logging.L().Info("rpc.builtins.bash_availability", "source", "fleet_policy", "cedar_engine", a.cedarEngine != nil)
+	}
 	// model-harness-toolset-01MHTS001 WP02 (H-1): the scheduled-run tool
 	// allowlist arm. Bound into the SAME session arm every tool call's
 	// permission resolution already goes through (the merged resolver
@@ -2642,6 +2773,8 @@ func New(c *core.Core, opts ...Option) *API {
 	a.scheduledRunContainment = NewScheduledRunContainmentRegistry(blockedSink)
 	stack.sessionArm.SetScheduledRunContainment(a.scheduledRunContainment)
 	a.llmAPI = stack.api
+	a.sharedCtx = stack.sharedCtx
+	a.sharedCtx.setUnits(a.unitsMgr)
 	// llm-call-telemetry-01LLMTEL01 WP02: the local model-call store. The
 	// registry is its source for the OpenRouter stats pull
 	// (*llmregistry.Registry implements FetchProviderStats and keeps the
@@ -2666,6 +2799,7 @@ func New(c *core.Core, opts ...Option) *API {
 	// gives CompactionOverhead() something to read.
 	a.compactionLLM = stack.compactionLLM
 	a.compactionAudit = stack.compactionAudit
+	a.scheduledBudget = stack.scheduledBudget
 	// laya-advisors-01LAYA001 WP07: Advice_Respond (core/rpc/advice_respond.go)
 	// needs both to drive a chip's accept/dismiss click.
 	a.chatAdvisor = stack.chatAdvisor
@@ -2744,6 +2878,7 @@ func New(c *core.Core, opts ...Option) *API {
 	// is belt-and-suspenders.
 	if a.branchSeam != nil && a.llmAPI != nil && a.eventBus != nil {
 		capturedPersonalStoreForSubagent := personalForLLM
+		var subagentDerivationsLogged sync.Map // log each derivation once
 		a.branchSeam.SetRunSpawner(NewSubagentRunSpawner(SubagentRunSpawnerDeps{
 			UsageParent: newFleetUsageObserver(a.settingsImpl).AttributeTo,
 			LLM:         a.llmAPI,
@@ -2776,6 +2911,16 @@ func New(c *core.Core, opts ...Option) *API {
 				}
 				return profs[0].ID
 			},
+			// B11: a served workbench has no personal provider — derive
+			// the sub-agent's model from the host provider instead.
+			DerivedModel: func(declared string) (string, string, bool) {
+				p, m, src, ok := a.settingsImpl.MapSubagentModel(declared)
+				if _, seen := subagentDerivationsLogged.LoadOrStore(declared+"\x00"+p+"\x00"+m, true); ok && !seen {
+					logging.L().Info("rpc.subagent_run_spawner.model_derived",
+						"profile_id", p, "model", m, "source", string(src), "declared", declared)
+				}
+				return p, m, ok
+			},
 			// owner directive 2026-09-09, mission requirement 3: the SAME
 			// registry instance buildChatRunner wired into
 			// chat.Config.SubagentBudgets, obtained through the accessor
@@ -2789,7 +2934,11 @@ func New(c *core.Core, opts ...Option) *API {
 			Containment: a.scheduledRunContainment,
 		}))
 		logging.L().Info("rpc.subagent_run_spawner.armed")
-		registerSubagentDispatchTool(c, stack.builtins, a.branchSeam)
+		var worktrees []coresubagent.WorktreeManager
+		if opt.worktreeIsolation && c != nil && c.WorkspaceDir() != "" {
+			worktrees = append(worktrees, &coresubagent.GitWorktrees{Root: c.WorkspaceDir()})
+		}
+		registerSubagentDispatchTool(c, stack.builtins, a.branchSeam, worktrees...)
 	}
 
 	// confirm-each-enforcement-01PMAG05 WP02: the resolve leg. Bound to
@@ -2811,6 +2960,7 @@ func New(c *core.Core, opts ...Option) *API {
 	// shutdown-race analysis.
 	hookMCPInvoker.setPool(stack.dispatchPool)
 	a.builtins = stack.builtins
+	a.builtinFilter = stack.builtinFilter
 	// Spec 092: document tools + knowledge-site builder. Needs a.unitsMgr
 	// (built above, not passed to newLLMStack) and the fs gate the stack
 	// built — see registerDocumentTools.
@@ -3129,6 +3279,21 @@ func New(c *core.Core, opts ...Option) *API {
 	// tool is registered unconditionally; the EnabledFilter gates
 	// dispatch based on the LoadFSRequestAccessEnabled setting.
 	registerFSRequestTool(a.builtins, a.toolsAPI)
+	// Live fleet MCP allow-list enforcement on running servers
+	// (fleet-policy push-down): a narrowed allow-list stops servers it no
+	// longer permits through the tools view's CloseOne lifecycle.
+	if stopper, ok := a.toolsAPI.(interface {
+		StopDisallowedRecipes(ctx context.Context) []tools.AllowlistStopResult
+	}); ok && settingsImpl != nil {
+		settingsImpl.SetMCPAllowlistEnforcer(func(ctx context.Context) []settings.MCPAllowlistStop {
+			res := stopper.StopDisallowedRecipes(ctx)
+			out := make([]settings.MCPAllowlistStop, 0, len(res))
+			for _, r := range res {
+				out = append(out, settings.MCPAllowlistStop{RecipeID: r.RecipeID, Stopped: r.Stopped, Err: r.Err})
+			}
+			return out
+		})
+	}
 	// Wire the recipe-config trimmer into the permissions view now that
 	// toolsAPI is available. The tools.API implements
 	// permissions.RecipeConfigTrimmer via its TrimAllowedDir method.
@@ -3982,11 +4147,25 @@ func New(c *core.Core, opts ...Option) *API {
 		}
 		if chatStore != nil && a.sessionsAPI != nil && a.llmAPI != nil {
 			capturedPersonalStore := personalForLLM
+			// sessions/0348: a fire whose conversation still has a turn
+			// executing is skipped, not run concurrently — the chat runner
+			// is the one place that knows. A nil runner (no LLM stack)
+			// leaves the interface nil, not a typed-nil pointer.
+			var activeRuns llm.ActiveRunChecker
+			var pausedTurns PausedTurnChecker
+			if a.chatRunner != nil {
+				activeRuns = a.chatRunner
+				pausedTurns = a.chatRunner
+			}
 			live := NewChatRunDispatcher(ChatRunDispatcherDeps{
-				Store:    chatStore,
-				Sessions: a.sessionsAPI,
-				LLM:      a.llmAPI,
-				Bus:      a.eventBus,
+				Store:      chatStore,
+				Sessions:   a.sessionsAPI,
+				ActiveRuns: activeRuns,
+				// A turn paused for key rotation can be redriven in the
+				// conversation at any time: a fire there is skipped too.
+				PausedTurns: pausedTurns,
+				LLM:         a.llmAPI,
+				Bus:         a.eventBus,
 				// Lazy, mirroring wfDeps.DefaultProfileFunc (line ~2046
 				// above): first personal-provider profile wins, re-read
 				// on every dispatch so a profile added after boot is
@@ -4023,6 +4202,11 @@ func New(c *core.Core, opts ...Option) *API {
 				// "banner" output sink onto the same broker every other
 				// frontend-visible push topic in this file uses.
 				Broker: a.broker,
+				// scheduled-chat-context-budget: the schedule's context
+				// budget, over the chat runner's own compaction deps. A
+				// nil compactor (compaction disabled) leaves the
+				// interface nil, not a typed-nil pointer.
+				Compactor: scheduledCompactor(a.scheduledBudget),
 			})
 			chatDispatcher = live
 			if chatCronEngine != nil {
@@ -4043,6 +4227,19 @@ func New(c *core.Core, opts ...Option) *API {
 			DefaultModel: func() scheduledchatview.DefaultModel {
 				id, model := scheduledDefaultModel()
 				return scheduledchatview.DefaultModel{ProfileID: id, Model: model}
+			},
+			// scheduled-chat-context-budget: the ceiling of a schedule's
+			// context budget is its model's window — the same lookup the
+			// dispatcher's budget pass caps with.
+			ContextWindow: func(model string) (int, bool) {
+				id, def := scheduledDefaultModel()
+				if id == "" {
+					return 0, false
+				}
+				if model == "" {
+					model = def
+				}
+				return a.scheduledBudget.ContextWindow(id, model)
 			},
 		})
 	}
@@ -4267,6 +4464,14 @@ func New(c *core.Core, opts ...Option) *API {
 		// The Syncer is a lightweight object; we create it unconditionally but
 		// its Push/Pull methods short-circuit via ErrFleetDisabled when flCl is nil.
 		syncer := corefleet.NewSyncer(flCl)
+		// Persist each category's LWW stamp in the Fleet data dir, loaded
+		// before anything pulls or pushes, so a restart remembers what this
+		// device last agreed with Fleet on. No data dir: in memory only.
+		if flDataDir != "" {
+			if err := syncer.SetStateStore(corefleet.NewFileSyncStateStore(flDataDir)); err != nil {
+				logging.L().Warn("rpc.settings_sync.state_load_failed", "err", err.Error())
+			}
+		}
 		syncPending := &corefleet.SecretPromptQueue{}
 		a.syncAPI = syncview.NewAPI(syncer, syncPending)
 
@@ -4324,6 +4529,17 @@ func New(c *core.Core, opts ...Option) *API {
 		// the concrete setter.
 		if syncAPI, ok := a.syncAPI.(*syncview.API); ok {
 			syncAPI.SetSyncKindRegistry(a.syncKindRegistry)
+			// provider-credentials-client-01PCCLI01 A2 / owner ruling H1:
+			// uploads wait for the one-time confirmation persisted in
+			// Settings.SettingsSyncUploadsConfirmed. Fails closed when
+			// syncStore is nil (no store, no upload).
+			syncAPI.SetUploadConsent(settingsUploadConsent{store: syncStore})
+			// Persist per-category opt-ins and re-apply last launch's
+			// choices now: every category (incl. slash_commands) is
+			// registered and the upload gate is installed, and the first
+			// poll is syncBaseInterval away. RestoreOptIns never uploads,
+			// so the gate above still holds for restored categories.
+			wireSyncOptIns(syncAPI, syncStore)
 		}
 
 		// Connect settings mutations to the Syncer's debounced push so a theme
@@ -4373,10 +4589,26 @@ func New(c *core.Core, opts ...Option) *API {
 			ctxSyncer := corefleet.NewContextGraphSyncer(flCl, flDataDir, caps).
 				WithAuditEmitter(&contextSyncAuditBridge{impl: a.auditImpl})
 			impl.WithSyncer(ctxSyncer)
+			// Teammates' Curated entries become readable by the model
+			// (read_context_file shared=…), framed as data.
+			selfDir := flDataDir
+			a.sharedCtx.setCurated(ctxSyncer.PulledEntries, func() string {
+				if selfDir == "" {
+					return ""
+				}
+				id, err := corefleet.LoadIdentity(selfDir)
+				if err != nil {
+					return ""
+				}
+				return id.UserID
+			})
 			// The enrolled identity supplies the user id (to hide pulled
 			// copies of the user's own entries, review F3) and the team id
 			// a "team"-layer publish lands in.
 			impl.WithSelfIdentityFromDataDir(flDataDir)
+			// Where each entry was last shared, so a re-share starts on its
+			// current team, not the org root (spec 018 H-1 review).
+			impl.WithShareLedgerDir(flDataDir)
 
 			// FR-012: wire the library merger so each successful PullDelta
 			// applies team/org entries to the local context library. The
@@ -4506,6 +4738,17 @@ func New(c *core.Core, opts ...Option) *API {
 			if a.settingsImpl != nil {
 				unitSyncer.SetLanes(a.settingsImpl.FleetSyncLanes())
 			}
+			// Spec 018 H-2: withdrawn tombstones are per stream. The Unit lane
+			// is filtered by ?kind=, so before dropping a unit on one it asks
+			// the Curated lane's stream whether that node is still live.
+			if a.ctxGraphSyncer != nil {
+				unitSyncer.SetServesLive(a.ctxGraphSyncer.ServesLive)
+			}
+			// Audience labels for the model framing of shared units.
+			a.sharedCtx.setUnitLabels(func(ctx context.Context, unitID string) (string, bool, bool) {
+				l, ok := unitSyncer.NodeLabels(ctx, unitID)
+				return l.Audience, l.Governed, ok && l.Audience != ""
+			})
 			// Read-down-auto: pull org/team units into the local clone as read
 			// layers. Self-gates on sign-in + team-graph capability.
 			unitSyncer.StartPoller(context.Background())
@@ -4534,6 +4777,9 @@ func New(c *core.Core, opts ...Option) *API {
 		a.memorySync = buildMemorySync(a, flCl, flDataDir)
 		if a.settingsImpl != nil && a.memorySync != nil {
 			a.settingsImpl.SetMemorySync(a.memorySync)
+			// Sync waits for the enroll that names the account; don't leave
+			// it waiting for the next tick after that.
+			a.settingsImpl.OnFleetEnrolled(a.memorySync.Kick)
 		}
 
 		// fleet-skills-sync-01NDFSEX18 WP02: wire fleet skill dependencies onto
@@ -4674,6 +4920,11 @@ func New(c *core.Core, opts ...Option) *API {
 							a.settingsImpl.FleetNodeRemoved()
 						}
 					},
+					onKeysChanged: func() {
+						if a.settingsImpl != nil {
+							a.settingsImpl.FleetDeviceKeysChanged()
+						}
+					},
 				},
 				// fleet-enforcement-truth-01PMZ505 WP13 (owner ruling
 				// G-7): a.cedarGate() is the SAME process-singleton every
@@ -4742,6 +4993,21 @@ func New(c *core.Core, opts ...Option) *API {
 			cap := p.Current()
 			return cap.Has(corefleet.CapAuditLogImmudb)
 		}
+		// withheldCheck: the plan includes the archive (audit_ledger_read
+		// carries the tier value) but Fleet advertises audit_log_immudb
+		// false for this org (legal D173). The panel must not say
+		// "upgrade" to an org that already has the plan.
+		withheldCheck := func() bool {
+			if a.settingsImpl == nil {
+				return false
+			}
+			p := a.settingsImpl.CapabilityPoller()
+			if p == nil {
+				return false
+			}
+			cap := p.Current()
+			return !cap.Has(corefleet.CapAuditLogImmudb) && cap.Has(corefleet.CapAuditLedgerRead)
+		}
 		// Construct only when we have a fleet client (non-nop) and a
 		// DataDir for cursor persistence. Degrade gracefully when the
 		// user is not enrolled or fleet is disabled.
@@ -4807,7 +5073,7 @@ func New(c *core.Core, opts ...Option) *API {
 			a.auditSweeper = sweeper
 
 			// Replace the stub with the real compliance view.
-			a.complianceAPI = complianceview.NewAPI(archiver, sweeper, capCheck)
+			a.complianceAPI = complianceview.NewAPI(archiver, sweeper, capCheck).WithWithheldCheck(withheldCheck)
 			logging.L().Info("fleet.audit_archiver.wired",
 				"data_dir", dataDir,
 				"fleet_client_nil", flCl == nil,
@@ -4859,7 +5125,20 @@ func New(c *core.Core, opts ...Option) *API {
 	if c != nil && c.DataDir() != "" && a.settingsImpl != nil && a.settingsImpl.Store() != nil {
 		snippetWriter := cedarpolicyview.NewAPIWithDataDir(nil, c.DataDir())
 		store := a.settingsImpl.Store()
+		pd := a.policyDefault
 		c.SetBashMigrationBootstrap(func(ctx context.Context) error {
+			// Launch spec L09: a fresh install on the starter policy asks
+			// for every shell command, so the historical allowlist (which
+			// includes interpreters and build tools) is not seeded. The
+			// migration exists for installs that relied on that list.
+			if pd.StarterActive() {
+				if done, err := store.LoadBashAllowlistMigrated(); err == nil && !done {
+					if err := store.SavePermissionsMigrationToastShown(true); err != nil {
+						return err
+					}
+					return store.SaveBashAllowlistMigrated(true)
+				}
+			}
 			return corebash.MigrateBashAllowlist(ctx, snippetWriter, store)
 		})
 	}
@@ -6034,6 +6313,12 @@ func (f *keychainForgetter) Forget(ctx context.Context, locator string) error {
 // shared secrets backend is what InstallRecipe writes credentials
 // into so the resolver finds them on the next ResolveEnv).
 type llmStack struct {
+	// sharedCtx serves teammates' Fleet context to the model (the
+	// read_context_file "shared" argument and the always-load block);
+	// New() binds its units store and Curated syncer. nil on the
+	// nil-core chassis.
+	sharedCtx *sharedContextSource
+
 	// loadTools is the shared on-demand tool-exposure core; nil on the
 	// nil-core chassis. toolServers is its server directory and
 	// toolsAudit its late-bound audit sink (see New()).
@@ -6054,11 +6339,21 @@ type llmStack struct {
 	// on the stack so the chassis-level wiring path can register and
 	// unregister tools as the user toggles them in Settings.
 	builtins *toolloop.BuiltinRegistry
+	// builtinFilter is the predicate-gated view of builtins the catalog
+	// and dispatch read. See API.builtinFilter.
+	builtinFilter *toolloop.EnabledFilter
+	// bashAvail is where the builtin predicate reads kenaz__bash's on/off
+	// from: Settings on desktop, the fleet Cedar policy once New() calls
+	// useFleetPolicy (rpc.WithFleetGatedBash). nil on the stub path.
+	bashAvail *bashAvailability
 	// fsGate is the Cedar filesystem gate registerFSBuiltinTools built.
 	// Held so tools registered after newLLMStack returns (the spec-092
 	// knowledge-site builder) are bound by the same write policy as
 	// kenaz__write_file instead of constructing a second gate.
 	fsGate *corefs.Gate
+	// starterNet wraps perms with the host starter policy's network leg
+	// (L09); New() wires its SetActive to the policy default.
+	starterNet *toolloop.StarterNetworkResolver
 	// bashStore is the bash tool's per-process output cache. Held so
 	// the agent-graph manager (which constructs its read_bash_output
 	// adapter against the SAME instance) wires both halves of the
@@ -6079,6 +6374,9 @@ type llmStack struct {
 	// layer queries when surfacing recent compaction events to the
 	// frontend. nil when compaction is disabled.
 	compactionAudit *compactionwiring.AuditEmitter
+	// scheduledBudget runs a schedule's context budget through the chat
+	// runner's compaction deps; nil when compaction is disabled.
+	scheduledBudget *chat.ScheduledBudgetCompactor
 	// autotitleLLM is the *autotitlewiring.LLMCaller the chat runner's
 	// automatic post-run auto-title trigger uses (chatAutoTitleGen,
 	// below). Held on the stack, mirroring compactionLLM immediately
@@ -6354,7 +6652,7 @@ func newLLMStack(
 	// one is the LLM registry's own structured-output outcome audit and
 	// has nothing to do with hooks.
 	reg, err := llmregistry.New(llmregistry.Options{
-		Resolver: credref.New(secretsBackend),
+		Resolver: credref.New(secretsBackend).WithFleetPrincipal(corefleet.CredentialPrincipal),
 		Policy:   cedarGuard,
 		Cost:     costReducer,
 		Cache:    llmcap.DefaultCache(db),
@@ -6371,7 +6669,7 @@ func newLLMStack(
 	// Registry interface used by the view impl.
 	var _ corellm.Registry = (*llmregistry.Registry)(nil)
 
-	credResolver := credref.New(secretsBackend)
+	credResolver := credref.New(secretsBackend).WithFleetPrincipal(corefleet.CredentialPrincipal)
 	historyAdapter := newSessionHistoryReader(c)
 	// WP02 — wire the global static resolver against
 	// <DataDir>/mcp_servers.json. A missing file soft-fails to
@@ -6463,7 +6761,12 @@ func newLLMStack(
 	if settingsImpl != nil {
 		sessionArm.SetKillSwitch(onboardingSettingsDialAdapter{store: settingsImpl.Store()})
 	}
+	// Launch spec L09: the host starter policy's network leg. Inert until
+	// New() installs the policy default (stack.starterNet.SetActive), and
+	// never installed in served mode.
 	perms := toolloop.NewMergedResolver(staticPerms, sessionArm)
+	starterNet := toolloop.NewStarterNetworkResolver(perms)
+	perms = starterNet
 	// WP03 — pre/post-tool-use hooks and audit emission. core/hooks
 	// only exposes pre_send / post_send for chat-pipeline events;
 	// there is no pre_tool_use / post_tool_use surface there yet, so
@@ -6601,19 +6904,38 @@ func newLLMStack(
 	// in-process filesystem tools. Gated behind per-family settings dials
 	// (FSReadEnabled / FSWriteEnabled) so the Tools panel toggles take effect
 	// on the next chat turn. Uses the same Cedar engine as the bash tool.
-	fsGate := registerFSBuiltinTools(builtinRegistry, bashCedarEngine, settingsStore, promptRegistry, dataDir, blockedSink, originResolve)
+	var fsWorkspaceDir func() string
+	if c != nil {
+		fsWorkspaceDir = c.WorkspaceDir
+	}
+	fsGate := registerFSBuiltinTools(builtinRegistry, bashCedarEngine, settingsStore, promptRegistry, dataDir, fsWorkspaceDir, blockedSink, originResolve)
 	// unified-context-artifacts-01NCTXU01: register the read_context_file
 	// built-in so the agent can read on-demand files from attached context
 	// modules. Requires both the contexts library AND an attachment manager;
 	// nil-safe: if either is absent the tool is simply not registered.
+	// sharedCtx serves teammates' Fleet context on demand (the tool's
+	// "shared" argument) and the always-load block (attachment resolvers
+	// below). Its sources are bound later in New() (units store, Curated
+	// syncer); sign-in is the settings view's FleetSignedIn.
+	sharedCtx := &sharedContextSource{}
+	if settingsImpl != nil {
+		sharedCtx.signedIn = func(ctx context.Context) bool {
+			ok, err := settingsImpl.FleetSignedIn(ctx)
+			return err == nil && ok
+		}
+	}
 	if attMgr != nil && contextsLib != nil {
 		modSrc := &moduleSourceAdapter{
 			mgr:    attMgr,
 			reader: &sessionProjectReader{mgr: c.SessionManager()},
 		}
-		registerReadContextFileTool(builtinRegistry, contextsLib, modSrc)
+		registerReadContextFileTool(builtinRegistry, contextsLib, modSrc, sharedCtx)
 	}
-	builtinFilter := toolloop.NewEnabledFilter(builtinRegistry, builtinEnabledPredicate(settingsImpl))
+	// bashAvail starts on the desktop source (Settings.BashEnabled); New()
+	// switches it to fleet Cedar policy when rpc.WithFleetGatedBash is set
+	// (the served/workbench entry points).
+	bashAvail := &bashAvailability{}
+	builtinFilter := toolloop.NewEnabledFilter(builtinRegistry, builtinEnabledPredicateFor(settingsImpl, bashAvail))
 	// wrappedPool merges the dispatch pool (all transports) with the
 	// builtin tool registry. The dispatch pool routes Call/Tools across
 	// stdio, http, and sse sub-pools transparently.
@@ -6623,6 +6945,7 @@ func newLLMStack(
 		attResolver = &attachmentsResolverAdapter{
 			mgr:    attMgr,
 			reader: &sessionProjectReader{mgr: c.SessionManager()},
+			shared: sharedCtx,
 		}
 	}
 	// chatAttResolver is the same bridge, shaped for the chat package's
@@ -6635,6 +6958,7 @@ func newLLMStack(
 		chatAttResolver = &chatAttachmentsResolverAdapter{
 			mgr:    attMgr,
 			reader: &sessionProjectReader{mgr: c.SessionManager()},
+			shared: sharedCtx,
 		}
 	}
 	// Tool discovery wiring — the discoverer projects the same MCP
@@ -6759,16 +7083,24 @@ func newLLMStack(
 				return "", "", false
 			}
 			profs, perr := capturedRaterStore.List()
-			if perr != nil || len(profs) == 0 {
+			if perr != nil {
+				profs = nil
+			}
+			// B11: the served host provider is a candidate too — a
+			// workbench's personal store is empty by construction.
+			if settingsImpl != nil {
+				if hp := settingsImpl.SessionProvider(); hp != nil {
+					profs = append(profs, *hp)
+				}
+			}
+			if len(profs) == 0 {
 				return "", "", false
 			}
 			var setting risk.RaterModelSetting
-			if settingsImpl != nil && settingsImpl.Store() != nil {
-				if s, serr := settingsImpl.Store().LoadAll(); serr == nil {
-					setting = risk.RaterModelSetting{
-						ProviderID: s.RiskRaterModel.ProviderID,
-						ModelID:    s.RiskRaterModel.ModelID,
-					}
+			if settingsImpl != nil {
+				// Effective slot: org > settings > host > derived (B11).
+				if e, ok := settingsImpl.ResolveModelSlot(harnessmodels.SlotRiskRater); ok {
+					setting = risk.RaterModelSetting{ProviderID: e.ProviderID, ModelID: e.ModelID}
 				}
 			}
 			profileID, model, _, ok := risk.ResolveRaterModel(setting, profs)
@@ -6830,7 +7162,7 @@ func newLLMStack(
 		var sidecarMgr *mlsidecar.Manager
 		var sidecarProbe advice.SidecarProbe
 		if c != nil {
-			sidecarMgr, sidecarProbe = newSidecarStack(c.DataDir(), c.BuildVersion())
+			sidecarMgr, sidecarProbe = newSidecarStack(c.DataDir(), c.BuildVersion(), sidecarRetentionReader(mlProducer, settingsImpl))
 		}
 		var sidecarBootProbe advice.SidecarProbe
 		if sidecarMgr != nil {
@@ -6838,23 +7170,26 @@ func newLLMStack(
 		}
 		stackSidecarMgr, stackSidecarProbe = sidecarMgr, sidecarProbe
 		loadAdvisorProfiles := func() []corellm.ProviderProfile {
-			if capturedAdvisorStore == nil {
-				return nil
+			var profs []corellm.ProviderProfile
+			if capturedAdvisorStore != nil {
+				if ps, perr := capturedAdvisorStore.List(); perr == nil {
+					profs = ps
+				}
 			}
-			profs, perr := capturedAdvisorStore.List()
-			if perr != nil {
-				return nil
+			// B11: include the served host provider.
+			if settingsImpl != nil {
+				if hp := settingsImpl.SessionProvider(); hp != nil {
+					profs = append(profs, *hp)
+				}
 			}
 			return profs
 		}
 		loadAdvisorSetting := func() advice.AdvisorModelSetting {
 			var setting advice.AdvisorModelSetting
-			if settingsImpl != nil && settingsImpl.Store() != nil {
-				if s, serr := settingsImpl.Store().LoadAll(); serr == nil {
-					setting = advice.AdvisorModelSetting{
-						ProviderID: s.AdvisorModel.ProviderID,
-						ModelID:    s.AdvisorModel.ModelID,
-					}
+			if settingsImpl != nil {
+				// Effective slot: org > settings > host > derived (B11).
+				if e, ok := settingsImpl.ResolveModelSlot(harnessmodels.SlotAdvisor); ok {
+					setting = advice.AdvisorModelSetting{ProviderID: e.ProviderID, ModelID: e.ModelID}
 				}
 			}
 			return setting
@@ -7203,11 +7538,16 @@ func newLLMStack(
 		secrets:             secretsBackend,
 		reg:                 reg,
 		builtins:            builtinRegistry,
+		sharedCtx:           sharedCtx,
+		bashAvail:           bashAvail,
+		builtinFilter:       builtinFilter,
 		fsGate:              fsGate,
+		starterNet:          starterNet,
 		bashStore:           bashStore,
 		compactionScheduler: sweepScheduler,
 		compactionLLM:       compactionLLM,
 		compactionAudit:     compactionAudit,
+		scheduledBudget:     chat.NewScheduledBudgetCompactor(compactionDeps),
 		autotitleLLM:        autotitleLLMCaller,
 		chatRunner:          chatRunner,
 		historyAdapter:      historyAdapter,
@@ -7417,6 +7757,12 @@ func buildCompactionWiring(
 				return compaction.ProviderProfileRef{}, false
 			}
 			if s.CompactionModel.IsZero() {
+				// B11: served workbenches derive the slot (cheapest model of
+				// the host provider) or take it from host/org; desktop
+				// resolves nothing here and keeps the session-model fallback.
+				if e, ok := settingsImpl.ResolveModelSlot(harnessmodels.SlotCompaction); ok {
+					return compaction.ProviderProfileRef{ProviderID: e.ProviderID, ModelID: e.ModelID}, true
+				}
 				return compaction.ProviderProfileRef{}, false
 			}
 			return compaction.ProviderProfileRef{
@@ -8886,10 +9232,11 @@ func (p chatPermsAdapter) Resolve(ctx context.Context, sessionID, server, tool s
 		return chat.PermVerdict{}, err
 	}
 	return chat.PermVerdict{
-		Server: res.Server,
-		Tool:   res.Tool,
-		Policy: string(res.Policy),
-		Reason: res.Reason,
+		Server:           res.Server,
+		Tool:             res.Tool,
+		Policy:           string(res.Policy),
+		Reason:           res.Reason,
+		AskDespitePermit: res.AskDespitePermit,
 	}, nil
 }
 
@@ -8928,6 +9275,9 @@ func (p *thresholdPublisher) Publish(topic string, payload any) {
 type attachmentsResolverAdapter struct {
 	mgr    *coreatt.Manager
 	reader coreatt.SessionProjectReader
+	// shared supplies the framed always-load block of teammates' Fleet
+	// context, prepended as the base system layer. nil = none.
+	shared *sharedContextSource
 }
 
 func (a *attachmentsResolverAdapter) ListResolved(ctx context.Context, sessionID string) ([]llm.ResolvedAttachment, error) {
@@ -8938,7 +9288,10 @@ func (a *attachmentsResolverAdapter) ListResolved(ctx context.Context, sessionID
 	if err != nil {
 		return nil, err
 	}
-	out := make([]llm.ResolvedAttachment, 0, len(rows))
+	out := make([]llm.ResolvedAttachment, 0, len(rows)+1)
+	if block := sharedAlwaysBlock(ctx, a.shared, a.reader, sessionID); block != "" {
+		out = append(out, llm.ResolvedAttachment{Content: block, Kind: "system"})
+	}
 	for _, r := range rows {
 		out = append(out, llm.ResolvedAttachment{
 			Content: r.Content,
@@ -8957,6 +9310,8 @@ func (a *attachmentsResolverAdapter) ListResolved(ctx context.Context, sessionID
 type chatAttachmentsResolverAdapter struct {
 	mgr    *coreatt.Manager
 	reader coreatt.SessionProjectReader
+	// shared: see attachmentsResolverAdapter.shared.
+	shared *sharedContextSource
 }
 
 func (a *chatAttachmentsResolverAdapter) ListResolved(ctx context.Context, sessionID string) ([]chat.ResolvedAttachment, error) {
@@ -8967,7 +9322,10 @@ func (a *chatAttachmentsResolverAdapter) ListResolved(ctx context.Context, sessi
 	if err != nil {
 		return nil, err
 	}
-	out := make([]chat.ResolvedAttachment, 0, len(rows))
+	out := make([]chat.ResolvedAttachment, 0, len(rows)+1)
+	if block := sharedAlwaysBlock(ctx, a.shared, a.reader, sessionID); block != "" {
+		out = append(out, chat.ResolvedAttachment{Content: block, Kind: "system"})
+	}
 	for _, r := range rows {
 		out = append(out, chat.ResolvedAttachment{
 			Content: r.Content,
@@ -9295,9 +9653,18 @@ func buildMemoryPruneScheduler(store corememory.Store) *prune.Scheduler {
 	if store == nil {
 		return nil
 	}
-	pruner := prune.New(store, prune.DefaultRules(), nil)
+	pruner := prune.New(store, prune.DefaultRules(), memoryPruneNow)
 	return prune.NewScheduler(pruner)
 }
+
+// memoryPruneNow is the clock the automatic prune sweep ages chunks
+// against. nil means the wall clock, which is what production always
+// uses. Tests that boot a committed profile fixture pin it: the boot
+// sweep fires on every launch, and a fixture with fixed timestamps
+// otherwise crosses StaleAfter on the calendar and loses chunks (this
+// broke TestMemorySync_UpgradedProfileBoot on main once the v0.91.0
+// gob turned ~60 days old).
+var memoryPruneNow func() time.Time
 
 // newEmbedder picks an eligible OpenAI-API-compatible personal provider
 // and wires its keychain credential as the embedder's key source.
@@ -12114,6 +12481,13 @@ type FlatPermissionRequest struct {
 	Surface         cedar.PromptSurface `json:"surface"`
 	IssuedAt        string              `json:"issued_at"`
 	DeadlineAt      string              `json:"deadline_at"`
+	// RemainingMs is how long the prompt has left, measured on this
+	// process's clock at projection time. Clients count down from it
+	// on their OWN clock and never compare deadline_at with it: in a
+	// workbench the harness runs on the VM's clock and the webview on
+	// the Mac's, and a few seconds of skew must not deny a prompt the
+	// moment it appears. deadline_at stays for display and old clients.
+	RemainingMs int64 `json:"remaining_ms"`
 }
 
 // FlattenPendingRequest projects cedar.PendingRequest into the flat
@@ -12125,6 +12499,12 @@ type FlatPermissionRequest struct {
 //   - cred: provider_id + purpose (e.g. "openai · stream").
 //   - tool: server_name__tool_name (e.g. "filesystem__read_file").
 func FlattenPendingRequest(p cedar.PendingRequest) FlatPermissionRequest {
+	return flattenPendingRequestAt(p, time.Now())
+}
+
+// flattenPendingRequestAt is FlattenPendingRequest with the clock
+// passed in, so tests can pin RemainingMs.
+func flattenPendingRequestAt(p cedar.PendingRequest, now time.Time) FlatPermissionRequest {
 	// Project through cedar.PendingRequest.Project() — the SINGLE
 	// projection function. The :7881 approval bridge
 	// (cmd/harness-vm/approvals.go) calls the same one, so the served
@@ -12138,6 +12518,7 @@ func FlattenPendingRequest(p cedar.PendingRequest) FlatPermissionRequest {
 		Surface:         p.Surface,
 		IssuedAt:        p.IssuedAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 		DeadlineAt:      p.DeadlineAt.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
+		RemainingMs:     remainingMs(p.DeadlineAt, now),
 		ResourceDisplay: proj.ResourceDisplay,
 		ResourceUID:     proj.ResourceUID,
 		Op:              proj.Op,
@@ -12506,4 +12887,27 @@ func (r revocationWorkflowsAdapter) CatalogInstalledWorkflows(ctx context.Contex
 
 func (r revocationWorkflowsAdapter) RemoveRevokedWorkflow(ctx context.Context, workflowID, catalogID string) (bool, error) {
 	return r.wf.RemoveRevokedCatalogDocument(ctx, workflowID, catalogID)
+}
+
+// ModelSlots returns the effective harness model slots and their source
+// (fleet-workbench-next-plan-2026-11-10 B11) — served Settings_ModelSlots.
+func (a *API) ModelSlots(ctx context.Context) (settings.ModelSlotsView, error) {
+	if a == nil || a.settingsImpl == nil {
+		return settings.ModelSlotsView{Slots: []harnessmodels.Effective{}}, nil
+	}
+	return a.settingsImpl.EffectiveModelSlots(ctx)
+}
+
+// remainingMs is the time from now to deadline in whole milliseconds,
+// floored at zero. A zero deadline (not set) reports zero, which
+// clients read as "no server budget" and fall back on their own.
+func remainingMs(deadline, now time.Time) int64 {
+	if deadline.IsZero() {
+		return 0
+	}
+	d := deadline.Sub(now).Milliseconds()
+	if d < 0 {
+		return 0
+	}
+	return d
 }

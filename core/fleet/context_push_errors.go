@@ -8,14 +8,22 @@ package fleet
 //	403 not_team_member            details {node_id} | {edge_id}
 //	403 load_policy_requires_admin node set load_policy "always" without org_admin/org_owner
 //	403 capability_not_in_tier     team_shared needs team_graph_sharing; org_shared needs org_graph_sharing
-//	422 lint_blocked               details {node_id, findings:[{rule,severity,excerpt}]}
+//	403 org_shared_requires_admin  a non-admin pushed an org_shared node or edge (kenaz-fleet #433)
+//	413 payload_too_large, batch_too_large, node_too_large, metadata_too_large  over a server limit (#433)
+//	408 request_timeout            nothing written; retryable (#433)
+//	503 push_timeout               never parsed here: Client.do retries any 5xx, then returns its own error
+//	429 rate_limited               over the push rate or in-flight limit; Retry-After (#433)
+//	422 lint_blocked               details {node_id, findings:[{rule,severity,field}]}
 //	400 invalid_classification     bad edge classification / team_id combination
 //	400 missing_node_reference     edge endpoint not visible in your org
 //	404 node_not_found             promote / merge-request create on a node you can't see
 //
 // A 200 may additionally carry per-item `rejected: [{id,kind,reason}]`
 // (reason "not_permitted": the id exists but belongs to another user or
-// org). Those are permission failures, distinct from version `conflicts`.
+// org; reason "classification_change_requires_admin": a non-admin re-pushed
+// their own node or edge at a different classification than stored, #433;
+// reason "version_out_of_range": a version over 2^30, #433).
+// Those are permission failures, distinct from version `conflicts`.
 //
 // Everything here tolerates the CURRENT server too: no `rejected` field
 // means all-accepted (as before), and a 403 without a recognised code is a
@@ -36,6 +44,14 @@ var (
 	ErrNotTeamMember = errors.New("fleet: you are not a member of that team")
 	// ErrLoadPolicyRequiresAdmin — load_policy "always" needs org admin/owner.
 	ErrLoadPolicyRequiresAdmin = errors.New("fleet: only an org admin or owner can set an entry to always load")
+	// ErrOrgSharedRequiresAdmin — a member tried to publish org-wide.
+	ErrOrgSharedRequiresAdmin = errors.New("fleet: only an org admin or owner can publish org-wide. Share it with your team instead")
+	// ErrContextPushTooLarge — the request body is over the server's cap.
+	ErrContextPushTooLarge = errors.New("fleet: this is too large to share")
+	// ErrContextPushTimeout — Fleet timed out and wrote nothing.
+	ErrContextPushTimeout = errors.New("fleet: this timed out and wasn't shared. Try again")
+	// ErrContextPushRateLimited — too many pushes in a short time.
+	ErrContextPushRateLimited = errors.New("fleet: too many shares in a short time. Try again in a minute")
 	// ErrContextLintBlocked — fleet's secret lint blocked a body.
 	ErrContextLintBlocked = errors.New("fleet: blocked — a body looks like it contains a secret")
 	// ErrInvalidClassification — the classification / team_id combination is invalid.
@@ -48,14 +64,50 @@ var (
 	ErrContextPushForbidden = errors.New("fleet: the server refused the change")
 	// ErrContextPushRejected — a 200 push whose own node was rejected per-item.
 	ErrContextPushRejected = errors.New("fleet: the server rejected this entry")
+	// ErrContextNodeChanged — 409 node_changed: the entry changed on Fleet
+	// since its version was read (promote with expected_version).
+	ErrContextNodeChanged = errors.New("fleet: this entry changed on Fleet since it was last pulled, so it wasn't promoted. Wait for the next sync and try again")
+	// ErrAudienceTeamNeedsTeam — an explicit "team" audience with no team_id
+	// (Fleet would 400 the batch).
+	ErrAudienceTeamNeedsTeam = errors.New("fleet: a team share needs a team")
 )
 
-// LintFinding is one block-severity secret-lint finding (excerpt is
-// server-redacted, ~80 chars).
+// LintFinding is one block-severity secret-lint finding. Field names where
+// it was found: "title" | "body" | "metadata" (context) or "payload" |
+// "frontmatter.<key>" (catalog) — kenaz-fleet #322.
+//
+// Legal: rejected content is never echoed. There is deliberately no
+// excerpt/offset field — an older Fleet that still sends one is ignored at
+// decode, so no value from a finding can reach the UI or a log.
 type LintFinding struct {
 	Rule     string `json:"rule"`
 	Severity string `json:"severity"`
-	Excerpt  string `json:"excerpt"`
+	Field    string `json:"field"`
+}
+
+// lintFieldMaxLen bounds a displayed Field; frontmatter.<key> carries a
+// user-chosen key name, never a value.
+const lintFieldMaxLen = 64
+
+// displayField / displayRule return the value when it is a plain
+// identifier path ([A-Za-z0-9_.-], bounded), else "" so it is not shown.
+// Both are labels (a detector name, a location), so anything that looks
+// like content is dropped.
+func (f LintFinding) displayField() string { return lintLabel(f.Field) }
+func (f LintFinding) displayRule() string  { return lintLabel(f.Rule) }
+
+func lintLabel(v string) string {
+	if v == "" || len(v) > lintFieldMaxLen {
+		return ""
+	}
+	for _, r := range v {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
+		default:
+			return ""
+		}
+	}
+	return v
 }
 
 // ContextPushError is a whole-batch refusal from the context write path.
@@ -77,6 +129,14 @@ func (e *ContextPushError) sentinel() error {
 		return ErrNotTeamMember
 	case "load_policy_requires_admin":
 		return ErrLoadPolicyRequiresAdmin
+	case "org_shared_requires_admin":
+		return ErrOrgSharedRequiresAdmin
+	case "payload_too_large", "batch_too_large", "node_too_large", "metadata_too_large":
+		return ErrContextPushTooLarge
+	case "request_timeout":
+		return ErrContextPushTimeout
+	case "rate_limited":
+		return ErrContextPushRateLimited
 	case "lint_blocked":
 		return ErrContextLintBlocked
 	case "invalid_classification":
@@ -85,6 +145,8 @@ func (e *ContextPushError) sentinel() error {
 		return ErrMissingNodeReference
 	case "node_not_found":
 		return ErrContextNodeNotFound
+	case "node_changed":
+		return ErrContextNodeChanged
 	}
 	if e.Status == 403 {
 		return ErrContextPushForbidden
@@ -113,9 +175,12 @@ func (e *ContextPushError) Error() string {
 	if e.Code == "lint_blocked" && len(e.Findings) > 0 {
 		parts := make([]string, 0, len(e.Findings))
 		for _, f := range e.Findings {
-			p := f.Rule
-			if f.Excerpt != "" {
-				p += `: "` + f.Excerpt + `"`
+			p := f.displayRule()
+			if p == "" {
+				p = "secret"
+			}
+			if field := f.displayField(); field != "" {
+				p += " in " + field
 			}
 			parts = append(parts, p)
 		}
@@ -153,7 +218,8 @@ func parseContextPushError(op string, status int, body []byte) *ContextPushError
 }
 
 // ContextPushRejection is one per-item rejection in a 200 push response
-// (kenaz-fleet PR #173). Reason is "not_permitted" today.
+// (kenaz-fleet PR #173). Reason is "not_permitted",
+// "classification_change_requires_admin" or "version_out_of_range" (#433).
 type ContextPushRejection struct {
 	ID     string `json:"id"`
 	Kind   string `json:"kind"` // "node" | "edge"
@@ -168,6 +234,9 @@ type ContextPushRejectedError struct {
 }
 
 func (e *ContextPushRejectedError) Error() string {
+	if e.Reason == "classification_change_requires_admin" {
+		return "fleet: an org admin has changed who can see this entry, so only an admin or owner can update it"
+	}
 	if e.Reason == "not_permitted" {
 		return "fleet: the server rejected this entry — that id belongs to another user or org (not_permitted)"
 	}
@@ -186,10 +255,8 @@ func describeRejections(rs []ContextPushRejection) string {
 	return "rejected: " + strings.Join(parts, ", ")
 }
 
-// LogValue keeps lint excerpts out of logs: a *ContextPushError logged as a
-// slog value carries only op / status / code / finding count. The excerpt
-// (server-redacted, but still a fragment of the user's body) belongs in the
-// UI error copy only.
+// LogValue keeps lint details out of logs: a *ContextPushError logged as a
+// slog value carries only op / status / code / finding count.
 func (e *ContextPushError) LogValue() slog.Value {
 	return slog.GroupValue(
 		slog.String("op", e.Op),
@@ -200,7 +267,7 @@ func (e *ContextPushError) LogValue() slog.Value {
 }
 
 // LogSafeErr renders err for a log line. A *ContextPushError anywhere in the
-// chain is rendered without its lint excerpts or server message; any other
+// chain is rendered without its lint findings or server message; any other
 // error is err.Error(). Use it wherever a context-push error is logged as a
 // string ("err", err.Error()).
 func LogSafeErr(err error) string {

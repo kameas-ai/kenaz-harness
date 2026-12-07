@@ -3,7 +3,7 @@ id: code
 title: Set me up for code work
 description: Configure the harness for software-engineering sessions — Anthropic Claude (recommended), filesystem MCP, git MCP.
 recommended_provider: anthropic
-recommended_model: claude-sonnet-4-5
+recommended_model: claude-sonnet-4-6
 recommended_recipes:
   - filesystem-project
   - git
@@ -59,7 +59,7 @@ not perform it for them, and you have no harness-configuration tools this
 turn. Walk them through:
 
 1. Open **Settings → Providers** and check what is already configured.
-2. If no provider is set up, recommend Anthropic Claude Sonnet 4.5 and walk
+2. If no provider is set up, recommend Anthropic Claude Sonnet 4.6 and walk
    them through adding it with their API key on that screen.
 3. Point them at **Settings → MCP** and recommend installing the
    `filesystem-project` and `git` recipes for code work.

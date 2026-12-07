@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/kameas-ai/kenaz-harness/core/policy/cedar"
+	"github.com/kameas-ai/kenaz-harness/core/toolloop"
 )
 
 // Compile-time assertion: CedarPrompter implements Prompter.
@@ -47,6 +48,11 @@ func (p *CedarPrompter) Prompt(ctx context.Context, s PromptSurface) (PromptResp
 			Op:            string(s.Op),
 			CanonicalPath: s.CanonicalPath,
 			Dangerous:     s.IsDangerous,
+			ParentMissing: s.ParentMissing,
+			Privileged:    s.Privileged,
+			ResolvedPath:  s.ResolvedPath,
+			CheckedPath:   s.CheckedPath,
+			CheckedDir:    s.CheckedDir,
 		},
 		// E-008: fs.PromptSurface additionally carries DangerCopy and
 		// IsInsideRecipeDir; cedar.FSPromptSurface has no home for
@@ -55,10 +61,16 @@ func (p *CedarPrompter) Prompt(ctx context.Context, s PromptSurface) (PromptResp
 		// is a separate, larger change (it is used across every fs
 		// gate caller, not just this adapter).
 		//
-		// SessionID is intentionally left empty: builtins_wiring.go:502
-		// constructs the gate process-scoped with no session in
-		// context, so every fs grant lands in cedar's "global" transient
-		// bucket rather than being scoped per-session.
+		// SessionID comes from the dispatch ctx (kernelToolAdapter
+		// stamps it via toolloop.WithSessionID before pool.Call). The
+		// served WS pump (core/serve/wsstream.go frameFor) forwards a
+		// non-process-wide frame only to the socket whose session id
+		// matches the payload's, so an empty id here meant the
+		// fs:permission-pending frame was dropped, the modal never
+		// opened, and the tool hung for the full PromptTimeout
+		// (audit finding HR-1). The gate itself stays process-scoped;
+		// only the prompt carries the session.
+		SessionID: toolloop.SessionIDFromContext(ctx),
 	}
 	resolution, err := p.Registry.RequestInteractive(ctx, surface)
 	if err != nil {
@@ -70,11 +82,11 @@ func (p *CedarPrompter) Prompt(ctx context.Context, s PromptSurface) (PromptResp
 	case cedar.DecisionAllowOnce:
 		return PromptAllowOnce, nil
 	case cedar.DecisionAllowAlways:
-		// E-007: fs.PromptResponse has no directory-scope discriminator
-		// and cedar.Resolution carries no scope signal at all. Default
-		// to the narrower grant — a single exact-path persistent
-		// policy, not a whole directory — per the WP's explicit ruling.
-		return PromptAllowExact, nil
+		// The modal's "This exact path" / "This directory and below"
+		// radio travels as resolution.Scope (E2E-1). Before it did, every
+		// Allow-always persisted an exact-path grant whatever the radio
+		// said. An empty or unknown scope stays the narrower exact grant.
+		return responseForScope(resolution.Scope), nil
 	default:
 		return PromptDeny, nil
 	}

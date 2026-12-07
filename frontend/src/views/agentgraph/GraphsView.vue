@@ -9,7 +9,7 @@ import { onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import SettingsShell from '@/views/settings/SettingsShell.vue';
 import { useHarnessClient } from '@/lib/useHarnessAPI';
-import { useServedMode } from '@/lib/useServedMode';
+import { servedUnavailable } from '@/lib/servedCapabilities';
 import NotAvailableInServedMode from '@/components/ui/NotAvailableInServedMode.vue';
 import type { GraphInfo } from '@/lib/types';
 import { SPEC_PROVENANCE_MODEL_AUTHORED } from '@/lib/canvas/graphAdapter';
@@ -19,7 +19,12 @@ import { SPEC_PROVENANCE_MODEL_AUTHORED } from '@/lib/canvas/graphAdapter';
 // entry in core/serve/methods.go, no dispatch case — verified, not a gap
 // pending a port) and routing them in would be new capability work, not a
 // parity fix. This is an honest refusal, not a deferred one.
-const servedMode = useServedMode();
+//
+// Audit findings HR-4/HR-5: the decision now comes from the one served
+// capability map (lib/servedCapabilities.ts) that also marks the nav, and
+// it gates newGraph() too — a NEW GRAPH reachable in served mode would
+// open an editor whose save hits an unrouted Graph_* RPC.
+const graphsUnavailable = servedUnavailable('graphs');
 
 /**
  * UNIT-6: the canvas is the review step. An unreviewed row is one
@@ -69,6 +74,7 @@ function openEditor(g: GraphInfo) {
 }
 
 function newGraph() {
+  if (graphsUnavailable) return;
   void router.push({ name: 'graph-editor', params: { id: '__new__' } });
 }
 
@@ -98,7 +104,7 @@ defineExpose({ refresh });
 
 <template>
   <NotAvailableInServedMode
-    v-if="servedMode"
+    v-if="graphsUnavailable"
     feature="Agent graphs"
     reason="Graph authoring and execution run through Graph_* RPCs that are not routed in served mode — porting them would put graph authoring and execution behind the shared workbench token, which the served build's confinement model does not support yet."
   />
@@ -118,8 +124,9 @@ defineExpose({ refresh });
     <template #head-trailing>
       <button
         type="button"
-        class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-[12px] uppercase tracking-[0.18em] text-accent"
+        class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent"
         data-testid="graphs-new"
+        :disabled="!!graphsUnavailable"
         @click="newGraph"
       >
         New graph
@@ -129,26 +136,26 @@ defineExpose({ refresh });
     <div class="px-6 py-4 max-w-4xl">
       <div
         v-if="error"
-        class="mb-3 rounded-md border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-danger"
+        class="mb-3 rounded-md border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-small text-signal-danger"
         role="alert"
       >
         {{ error }}
       </div>
       <div
         v-if="runError"
-        class="mb-3 rounded-md border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-danger"
+        class="mb-3 rounded-md border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-small text-signal-danger"
         role="alert"
       >
         {{ runError }}
       </div>
 
-      <div v-if="loading" class="font-ui text-[12px] text-ink-muted">
+      <div v-if="loading" class="font-ui text-small text-ink-muted">
         Loading graphs…
       </div>
 
       <div
         v-else-if="graphs.length === 0"
-        class="rounded-md border border-border-muted bg-surface-1 px-4 py-6 font-ui text-[13px] text-ink-muted"
+        class="rounded-md border border-border-muted bg-surface-1 px-4 py-6 font-ui text-ui text-ink-muted"
         data-testid="graphs-empty"
       >
         No graphs available.
@@ -166,19 +173,19 @@ defineExpose({ refresh });
               <div class="flex items-center gap-2">
                 <button
                   type="button"
-                  class="font-ui text-[14px] font-semibold text-ink hover:underline"
+                  class="font-ui text-body font-semibold text-ink hover:underline"
                   @click="openEditor(g)"
                 >
                   {{ g.name || g.id }}
                 </button>
                 <span
-                  class="rounded-sm border border-border-muted px-2 py-0 font-ui text-[10px] uppercase tracking-[0.18em] text-ink-dim"
+                  class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
                 >
                   {{ g.scope }}
                 </span>
                 <span
                   v-if="g.invalid"
-                  class="rounded-sm border border-signal-danger px-2 py-0 font-ui text-[10px] uppercase tracking-[0.18em] text-signal-danger"
+                  class="rounded-sm border border-signal-danger px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-signal-danger"
                   :data-testid="`graph-invalid-${g.id}`"
                   :title="g.invalidReason"
                 >
@@ -186,7 +193,7 @@ defineExpose({ refresh });
                 </span>
                 <span
                   v-if="isUnreviewed(g)"
-                  class="rounded-sm border border-signal-warn px-2 py-0 font-ui text-[10px] uppercase tracking-[0.18em] text-signal-warn"
+                  class="rounded-sm border border-signal-warn px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-signal-warn"
                   :data-testid="`graph-unreviewed-${g.id}`"
                   title="Drafted by the assistant; not yet reviewed"
                 >
@@ -195,20 +202,20 @@ defineExpose({ refresh });
               </div>
               <div
                 v-if="g.description"
-                class="mt-1 font-ui text-[12px] text-ink-muted"
+                class="mt-1 font-ui text-small text-ink-muted"
               >
                 {{ g.description }}
               </div>
               <div
                 v-if="g.invalid"
-                class="mt-1 font-ui text-[11px] text-signal-danger"
+                class="mt-1 font-ui text-caption text-signal-danger"
                 :data-testid="`graph-invalid-reason-${g.id}`"
               >
                 {{ g.invalidReason || 'This graph does not pass validation and cannot run.' }}
               </div>
               <div
                 v-else-if="isUnreviewed(g)"
-                class="mt-1 font-ui text-[11px] text-signal-warn"
+                class="mt-1 font-ui text-caption text-signal-warn"
                 :data-testid="`graph-unreviewed-reason-${g.id}`"
               >
                 Drafted by the assistant — open it and save to mark it reviewed before it can run.
@@ -217,7 +224,7 @@ defineExpose({ refresh });
             <div class="flex shrink-0 items-center gap-2">
               <button
                 type="button"
-                class="rounded-sm border border-accent px-2 py-1 font-ui text-[11px] uppercase tracking-[0.18em] text-accent hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
+                class="rounded-sm border border-accent px-2 py-1 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
                 :data-testid="`graph-run-${g.id}`"
                 :disabled="g.invalid || isUnreviewed(g)"
                 :title="
@@ -234,7 +241,7 @@ defineExpose({ refresh });
               <button
                 v-if="g.scope === 'user'"
                 type="button"
-                class="rounded-sm border border-border-muted px-2 py-1 font-ui text-[11px] uppercase tracking-[0.18em] text-signal-danger hover:bg-surface-2"
+                class="rounded-sm border border-border-muted px-2 py-1 font-ui text-caption uppercase tracking-eyebrow text-signal-danger hover:bg-surface-2"
                 :data-testid="`graph-delete-${g.id}`"
                 @click="remove(g)"
               >

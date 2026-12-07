@@ -144,7 +144,7 @@ func dialChatWS(t *testing.T, baseURL string, sessionID string) *websocket.Conn 
 		t.Fatal("dialChatWS: sessionID is required (Sessions_Stream now refuses an empty params.id)")
 	}
 	wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-	cfg, err := websocket.NewConfig(wsURL, "http://localhost")
+	cfg, err := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 	if err != nil {
 		t.Fatalf("ws config: %v", err)
 	}

@@ -24,6 +24,7 @@
 import { computed, effectScope, ref, type EffectScope } from 'vue';
 import { useEventStream } from './useEventStream';
 import { ORG_PAUSED_REASON } from './orgPausedCopy';
+import { clearSessionCredentials } from './sessionModelStash';
 import type {
   FleetIdentity,
   FleetSessionState,
@@ -68,8 +69,34 @@ let _seeded = false;
 /** Install a snapshot (the event handler; tests seed through it too). */
 export function applyFleetSession(v: FleetSessionView | null): void {
   _seeded = false;
+  dropAccountStateOnChange(v);
   _session.value = v;
 }
+
+/**
+ * The account the last real snapshot named ('' = signed out, null = none
+ * seen yet). Per-account local state (the per-chat key selection,
+ * provider-credentials-client-01PCCLI01 WP04) is cleared whenever a
+ * snapshot names a different account — a sign-out, a node removal, or a
+ * sign-in as someone else — so it never outlives the account it was made
+ * under. The first snapshot of a run also drops selections stored under
+ * any OTHER account (a sign-out or switch that happened while the app was
+ * closed). A re-auth (signing_in with usable tokens) keeps its accountKey
+ * and is not a change.
+ */
+let _lastAccountKey: string | null = null;
+
+function dropAccountStateOnChange(v: FleetSessionView | null): void {
+  if (!v) return;
+  const next = v.accountKey ?? '';
+  if (_lastAccountKey === null) {
+    clearSessionCredentials(next);
+  } else if (next !== _lastAccountKey) {
+    clearSessionCredentials();
+  }
+  _lastAccountKey = next;
+}
+
 
 /**
  * seedFleetSessionFromAppInfo installs the capability map boot AppInfo
@@ -333,11 +360,23 @@ export function describeFleetReason(reason: string | undefined): string {
       return 'Update your sign-in — telemetry export is off';
     case 'node_removed':
       return 'This device was removed by an org admin';
+    case 'node_id_invalid':
+      return "Fleet refused this device's id";
     case ORG_PAUSED_REASON:
       return "Paused by your organization's account status";
     default:
       return reason ? `Fleet: ${reason}` : '';
   }
+}
+
+/**
+ * isKnownNonAdmin is true only when roles are known and none is org admin or
+ * owner. Absent roles (an older enrollment) are "unknown", not "member", so
+ * the control stays available and Fleet decides.
+ */
+export function isKnownNonAdmin(roles: string[] | undefined | null): boolean {
+  if (!roles || roles.length === 0) return false;
+  return !roles.some((r) => r === 'org_admin' || r === 'org_owner');
 }
 
 /**
@@ -382,6 +421,10 @@ export function describeSyncReason(reason: string | undefined): string {
       return "this fleet server doesn't support session sync — events stay local";
     case 'not_authorized':
       return 'not authorized by fleet';
+    // Unit read-down held because the signed-in account isn't confirmed
+    // yet (core/fleet/unit_sync.go ReasonIdentityPending): retried every poll.
+    case IDENTITY_PENDING_REASON:
+      return 'waiting for your account to be confirmed — shared-unit deletions are held';
     case 'server_error':
       return 'fleet returned an error';
     case 'network':
@@ -436,7 +479,12 @@ export const fleetDegradedLanes = computed<DegradedLane[]>(() => {
     // An Off lane is normally deliberate (consent, entitlement) and hidden —
     // except when the backend latched the fleet route as unsupported: sync
     // was asked for and is not happening, so it is shown like a failure.
-    if (lane?.status === 'degraded' || (lane?.status === 'off' && lane.reason === SYNC_UNSUPPORTED_REASON)) {
+    // Same for a lane held for an unconfirmed account (identity_pending):
+    // deletions the server sent are not applied yet, so it is shown.
+    if (
+      lane?.status === 'degraded' ||
+      (lane?.status === 'off' && (lane.reason === SYNC_UNSUPPORTED_REASON || lane.reason === IDENTITY_PENDING_REASON))
+    ) {
       out.push({
         key,
         label,
@@ -455,6 +503,12 @@ export const fleetDegradedLanes = computed<DegradedLane[]>(() => {
 
 /** Lane reason the backend publishes when fleet has no session-sync route. */
 export const SYNC_UNSUPPORTED_REASON = 'fleet_endpoint_unsupported';
+
+/**
+ * Unit-poll lane reason while a pulled page is held because the signed-in
+ * fleet identity is not known yet (core/fleet ReasonIdentityPending).
+ */
+export const IDENTITY_PENDING_REASON = 'identity_pending';
 
 /**
  * fleetSessionSyncUnsupported — true once the backend has latched the fleet

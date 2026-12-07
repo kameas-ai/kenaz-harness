@@ -8,6 +8,7 @@ import (
 	"time"
 
 	coreag "github.com/kameas-ai/kenaz-harness/core/agentgraph"
+	"github.com/kameas-ai/kenaz-harness/core/auditsink"
 	"github.com/kameas-ai/kenaz-harness/core/autonomy"
 	"github.com/kameas-ai/kenaz-harness/core/context/audit"
 	"github.com/kameas-ai/kenaz-harness/core/logging"
@@ -371,7 +372,17 @@ func (a *kernelToolAdapter) Call(ctx context.Context, call coreag.ToolCall) (cor
 // dispatch is Call's body: permission resolution followed by the pool
 // invocation. Returns IsError=true on deny / pool failure so the kernel
 // surfaces the failure to the model without crashing the run.
-func (a *kernelToolAdapter) dispatch(ctx context.Context, call coreag.ToolCall) (coreag.ToolResult, error) {
+func (a *kernelToolAdapter) dispatch(ctx context.Context, call coreag.ToolCall) (res coreag.ToolResult, err error) {
+	// Harness audit line-protocol (audit finding WC-6): task.tool_call now,
+	// task.tool_result on every return path. The record carries the tool
+	// NAME and an exit code only — never arguments or output. No-op unless
+	// a sink is installed and the turn stamped its task id on ctx.
+	auditDone := auditsink.Tool(ctx, call.Name)
+	defer func() { auditDone(err != nil || res.IsError) }()
+	return a.dispatchCall(ctx, call)
+}
+
+func (a *kernelToolAdapter) dispatchCall(ctx context.Context, call coreag.ToolCall) (coreag.ToolResult, error) {
 	if a == nil || a.pool == nil {
 		logging.L().Error("chat.tool_adapter.nil_pool", "tool", call.Name)
 		return coreag.ToolResult{}, errors.New("chat: nil tool pool adapter")
@@ -437,7 +448,11 @@ func (a *kernelToolAdapter) dispatch(ctx context.Context, call coreag.ToolCall) 
 		case string(toolloop.PolicyConfirmEach):
 			// confirm-each-enforcement-01PMAG05 WP01/WP02/WP03/WP05: the
 			// third verdict finally does something.
-			res, proceed, err := a.resolveConfirmEach(ctx, call, server, tool, v.Reason)
+			cctx := ctx
+			if v.AskDespitePermit {
+				cctx = context.WithValue(ctx, askDespitePermitKey{}, true)
+			}
+			res, proceed, err := a.resolveConfirmEach(cctx, call, server, tool, v.Reason)
 			if err != nil {
 				return coreag.ToolResult{}, err
 			}
@@ -510,9 +525,11 @@ func (a *kernelToolAdapter) dispatch(ctx context.Context, call coreag.ToolCall) 
 		}
 		return res, nil
 	}
+	// A tool that ran but reports failure in-band ({"is_error":true,...})
+	// is a failed call, not a successful one (E2E-2).
 	return coreag.ToolResult{
 		Content: string(out),
-		IsError: false,
+		IsError: toolloop.ResultFlagsError(out),
 	}, nil
 }
 
@@ -617,6 +634,15 @@ func promptSkipSet(knobs autonomy.ResolvedKnobs) toolloop.PromptSkipSet {
 // There is no timeout on rung 6: an unanswered confirmation parks the
 // run until the user answers, the batch is cancelled, or ctx is
 // cancelled (owner decision 1). Do not add a deadline here.
+// askDespitePermitKey marks a confirm_each verdict whose Cedar permit must
+// not skip the prompt (PermVerdict.AskDespitePermit).
+type askDespitePermitKey struct{}
+
+func askDespitePermit(ctx context.Context) bool {
+	v, _ := ctx.Value(askDespitePermitKey{}).(bool)
+	return v
+}
+
 func (a *kernelToolAdapter) resolveConfirmEach(
 	ctx context.Context,
 	call coreag.ToolCall,
@@ -657,6 +683,13 @@ func (a *kernelToolAdapter) resolveConfirmEach(
 			}, false, nil
 
 		case cedar.Allow:
+			if askDespitePermit(ctx) {
+				// Host starter policy (L09): the embedded bundle permits
+				// every kenaz tool, so a permit cannot answer a network
+				// call here. Fall through to the grant / prompt rungs;
+				// a forbid above still denies.
+				break
+			}
 			a.auditConfirm(ctx, audit.ToolConfirmDecisionPayload{
 				SessionID: a.sessionID,
 				Server:    server,
@@ -1064,9 +1097,10 @@ func (a *kernelToolAdapter) promptConfirmEach(
 		BatchID:   batchID,
 		Server:    server,
 		Tool:      tool,
-		// Structural description only — never raw argument values.
 		ArgsSummary: toolloop.SummarizeArgs(call.Args),
-		Reason:      reason,
+		// The values being approved, redacted and capped (HARNESSUI-004).
+		Args:   toolloop.DisplayArgs(call.Args),
+		Reason: reason,
 	}
 	if riskDetail != nil {
 		req.HasRiskRating = true

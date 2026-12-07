@@ -9,15 +9,30 @@
 //   - 200 → verify signature → apply each section → ACK → persist
 //   - Signature failure → hard-reject; previous applied bundle is kept
 //   - Backoff on error: 5 / 15 / 60 min ceiling
-//   - Disk cache: <DataDir>/fleet/bundle.json (the response body as
-//     received, re-verified on Start) + bundle_id.txt + bundle_checksum.txt
+//   - Disk cache: <DataDir>/fleet/bundle.json (the last fully-applied
+//     bundle's response body exactly as received, 0600: the v2 signed-bytes
+//     envelope, or a legacy body from an older Fleet) + bundle_id.txt +
+//     bundle_checksum.txt. On Start the cached bundle is re-verified (v2:
+//     the exact signed bytes; legacy: the re-marshal; both against this
+//     build's pinned key set) and re-applied BEFORE the first poll, so a
+//     restart enforces the last fleet policy even when the server answers
+//     304. A cached bundle that no longer verifies is discarded and the
+//     checksum cleared, so the next poll re-fetches.
+//   - v2 transport (signed-bundle-bytes-01SBBYT01): every poll sends
+//     Accept: BundleAcceptV2; a 406 sets UpdateRequired and keeps the last
+//     applied bundle in force.
+//   - Per-org state: bundle_org.txt records the org (token resource-owner
+//     claim) the state belongs to; an org change resets id, checksum, cache
+//     and the applied sections (config_pull_org.go).
+//   - Sign-in wake: a poll that finds no session parks; a token arriving
+//     (NotifyTokensAvailable — sign-in, served-mode token source) wakes it
+//     for an immediate round instead of waiting out the 5-minute tick.
 //
 // (fleet-config-pull-01NDFSEX10 WP02)
 package fleet
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -95,6 +110,18 @@ type ConfigPollStatus struct {
 	// judges a served bundle differently (a verified bundle, a 304, or a
 	// different hard rejection); transient fetch errors preserve it.
 	SigningKeyUnknown bool `json:"signingKeyUnknown"`
+	// LastErrorKind classifies LastError so a UI can say WHY no bundle is in
+	// force without parsing error text: ErrorKindFetch (no bundle body was
+	// received: transport error, a non-200/304 status, a body read error),
+	// ErrorKindRejected (a served or cached bundle was refused: signature,
+	// key, size or parse), ErrorKindApply (a verified bundle applied only
+	// partly), ErrorKindOrgPaused, or "" when LastError is empty.
+	LastErrorKind string `json:"lastErrorKind"`
+	// AwaitingSignIn is true when the last poll found no fleet session on
+	// this device (nothing was fetched; the poller waits for a token).
+	AwaitingSignIn bool `json:"awaitingSignIn"`
+	// Polled is true once at least one poll round has finished since Start.
+	Polled bool `json:"polled"`
 	// UpdateRequired is true when Fleet's last answer was 406
 	// bundle_format_unsupported (Fleet ruling 4): this build asked for a
 	// bundle form Fleet no longer serves. The last applied bundle stays in
@@ -152,6 +179,14 @@ func ensureSemverV(v string) string {
 	return v
 }
 
+// LastErrorKind values (ConfigPollStatus.LastErrorKind).
+const (
+	ErrorKindFetch     = "fetch"
+	ErrorKindRejected  = "rejected"
+	ErrorKindApply     = "apply"
+	ErrorKindOrgPaused = "org-paused"
+)
+
 // ConfigPoller polls the fleet config endpoint, verifies bundles, and drives
 // the apply pipeline. Lifecycle mirrors CapabilityPoller.
 type ConfigPoller struct {
@@ -165,6 +200,8 @@ type ConfigPoller struct {
 	lastAppliedID int64
 	lastAppliedAt time.Time
 	lastError     string
+	errKind       string // classifies lastError (ErrorKind*); "" when lastError is ""
+	polled        bool   // a poll round finished since Start
 	checksum      string // SHA-256 hex of last-seen bundle JSON (for 304)
 	source        string
 	keyUnknown    bool // last rejection was ErrSigningKeyUnknown
@@ -182,6 +219,9 @@ type ConfigPoller struct {
 	// wake asks the loop for an immediate round with a reset backoff
 	// (buffered 1; the OnOrgUnpaused fan-out never blocks).
 	wake chan struct{}
+	// awaitingSignIn: the last poll found no session (ErrNotSignedIn); a
+	// NotifyTokensAvailable then wakes the loop.
+	awaitingSignIn bool
 
 	// buildVersion is this binary's version (SetBuildVersion). With
 	// reapplyID it implements review F1's re-apply rule: when the build
@@ -197,6 +237,12 @@ type ConfigPoller struct {
 	// catalog revocation sweep piggybacks this cadence — no timer of its
 	// own; skill-library-01SKLIB01 WP03). Never affects the poll's backoff.
 	afterPoll func(context.Context)
+
+	// orgID is the org the bundle state (lastAppliedID, checksum, cached
+	// bundle, applied sections) belongs to; "" until known. orgOf returns
+	// the current org (nil = currentTokenOrg). See config_pull_org.go.
+	orgID string
+	orgOf func() string
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -264,9 +310,10 @@ func (p *ConfigPoller) SetAfterPoll(fn func(context.Context)) {
 // round is one poll plus the after-poll hook.
 func (p *ConfigPoller) round(ctx context.Context) error {
 	err := p.poll(ctx)
-	p.mu.RLock()
+	p.mu.Lock()
+	p.polled = true
 	fn := p.afterPoll
-	p.mu.RUnlock()
+	p.mu.Unlock()
 	if fn != nil && ctx.Err() == nil {
 		func() {
 			defer func() {
@@ -288,14 +335,14 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 	// never-started from running instead of blocking forever.
 	p.done = make(chan struct{})
 
-	// Restore state from disk cache. The cached envelope is re-verified
-	// first (signed-bundle-bytes-01SBBYT01 WP02); a cache that fails to
-	// verify is discarded and restores nothing.
-	if id, cs, vb, err := restoreBundleCache(p.dataDir, FleetSigningKeys()); err == nil {
+	// Restore state from disk cache. Only the id/checksum are read here;
+	// the cached bundle itself is re-verified and re-applied on the poller
+	// goroutine (restoreCachedBundle), after syncOrg.
+	if id, cs, err := loadBundleState(p.dataDir); err == nil {
 		p.mu.Lock()
+		p.orgID = loadBundleOrg(p.dataDir)
 		p.lastAppliedID = id
 		p.checksum = cs
-		p.setDecodeReportLocked(vb)
 		if id > 0 {
 			p.source = "cache"
 			meta := loadBundleApplyMeta(p.dataDir)
@@ -313,9 +360,12 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 	p.cancel = cancel
 	p.mu.Unlock()
 
+	registerTokenWaker(p)
+
 	go func() {
 		defer close(p.done)
 		defer cancel()
+		defer unregisterTokenWaker(p)
 		// Recover panics from the polling loop (FR-003). The goroutine logs
 		// the panic and exits cleanly rather than crashing the process.
 		defer func() {
@@ -327,6 +377,12 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 				)
 			}
 		}()
+
+		// A cached bundle from another org is not re-enforced: syncOrg
+		// resets the state first (lastAppliedID 0 → restore is a no-op).
+		p.syncOrg(innerCtx)
+		// Re-enforce the last applied bundle before the first fetch.
+		p.restoreCachedBundle(innerCtx)
 
 		// Immediate first poll.
 		if err := p.round(innerCtx); err != nil {
@@ -409,6 +465,9 @@ func (p *ConfigPoller) Status() ConfigPollStatus {
 		SigningKeyUnknown: p.keyUnknown,
 		UpdateRequired:    p.updateRequired,
 		UnknownFieldCount: len(p.unknownFields),
+		LastErrorKind:     p.errKind,
+		AwaitingSignIn:    p.awaitingSignIn,
+		Polled:            p.polled,
 	}
 	if len(p.unknownFields) > 0 {
 		s.UnknownFields = append([]string(nil), p.unknownFields...)
@@ -429,6 +488,10 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		return ErrFleetDisabled
 	}
 
+	// Bundle state is per org: reset it when the signed-in org changed
+	// since the state was recorded (config_pull_org.go).
+	p.syncOrg(ctx)
+
 	// Build the URL with machine + checksum query params.
 	nodeID, _ := NodeID(p.dataDir)
 	p.mu.RLock()
@@ -436,15 +499,29 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 	p.mu.RUnlock()
 
 	urlPath := fmt.Sprintf("/api/v1/configs?machine=%s&checksum=%s", url.QueryEscape(nodeID), url.QueryEscape(cs))
+	gen := tokenGeneration()
 
 	// We need to inspect the status code before letting the fleet http.Client
 	// discard non-2xx bodies, so we call GetAccept directly. The Accept header
 	// asks for the v2 signed-bytes envelope (Fleet ruling 2); an older Fleet
 	// ignores it and answers with the legacy bundle, which has no "format".
 	resp, err := p.client.GetAccept(ctx, urlPath, BundleAcceptV2)
+	if err == nil || !errors.Is(err, ErrNotSignedIn) {
+		p.mu.Lock()
+		p.awaitingSignIn = false
+		p.mu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, ErrNotSignedIn) {
-			// Not signed in — skip silently; don't backoff.
+			// Not signed in — skip silently; don't backoff. Park for a
+			// NotifyTokensAvailable wake; if a token arrived while this
+			// request was failing, wake ourselves (no lost notification).
+			p.mu.Lock()
+			p.awaitingSignIn = true
+			p.mu.Unlock()
+			if tokenGeneration() != gen {
+				p.wakeNow()
+			}
 			return nil
 		}
 		if IsOrgPaused(err) {
@@ -453,6 +530,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 			// bundle body was judged).
 			p.mu.Lock()
 			p.lastError = ReasonOrgPaused
+			p.errKind = ErrorKindOrgPaused
 			p.orgPaused = true
 			p.mu.Unlock()
 			return err
@@ -481,7 +559,16 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		if p.lastAppliedID > 0 {
 			p.source = "fleet"
 		}
+		current := p.lastAppliedID
 		p.mu.Unlock()
+		if checkinRequested(resp.Header) {
+			// An admin pressed "Request check-in" on Fleet's Hosts page.
+			// A 304 carries nothing to apply, so re-ACK the bundle we are
+			// already running: that is what moves the node's last_report.
+			// With nothing applied there is no bundle to ACK; the GET
+			// itself was the check-in.
+			p.ackCurrentBundle(current)
+		}
 		return nil
 	}
 
@@ -492,6 +579,9 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		e := fmt.Errorf("%w: fleet answered 406", ErrBundleFormatUnsupported)
 		p.mu.Lock()
 		p.lastError = "This version of Kenaz can no longer receive your organization's settings. Update Kenaz to keep them current."
+		// No bundle body was received: a fetch-class failure (ErrorKind docs),
+		// with UpdateRequired saying why.
+		p.errKind = ErrorKindFetch
 		p.orgPaused = false
 		p.keyUnknown = false
 		p.updateRequired = true
@@ -579,6 +669,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		// concurrent Status() never sees one without the other.
 		p.mu.Lock()
 		p.lastError = fmt.Sprintf("bundle verification failed (hard-reject): %v", verr)
+		p.errKind = ErrorKindRejected
 		p.keyUnknown = errors.Is(verr, ErrSigningKeyUnknown)
 		p.updateRequired = false
 		p.mu.Unlock()
@@ -616,11 +707,13 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		hadRefusals = true
 	}
 	buildVersion := p.buildVersion
+	bundleOrg := p.orgID
 	if len(applyErrs) == 0 {
 		p.lastAppliedID = b.BundleID
 		p.lastAppliedAt = time.Now()
 		p.checksum = newChecksum
 		p.lastError = ""
+		p.errKind = ""
 		p.orgPaused = false
 		p.reapplyID = 0
 	} else {
@@ -632,24 +725,30 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 			}
 		}
 		p.lastError = fmt.Sprintf("partial apply failure: %d error(s): %v", len(msgs), msgs)
+		p.errKind = ErrorKindApply
 	}
 	p.source = "fleet"
 	p.mu.Unlock()
 
-	// Persist state to disk only on full success.
+	// Persist state to disk only on full success. bundle.json first, so a
+	// crash between the writes leaves an id/checksum that never names a
+	// bundle newer than the cached one.
 	if len(applyErrs) == 0 {
 		// The cache is the response body exactly as received: the v2
-		// envelope (re-verified on Start), or the legacy body from an older
-		// Fleet (read through the legacy decoder, then replaced by the next
-		// successful v2 pull — spec §6 R3).
-		if saveErr := saveBundleCache(p.dataDir, body); saveErr != nil {
-			log.Printf("fleet: save bundle cache: %v", saveErr)
+		// envelope (re-verified and re-applied on Start), or the legacy body
+		// from an older Fleet (read through the legacy decoder, then
+		// replaced by the next successful v2 pull — spec §6 R3).
+		if saveErr := saveBundleBody(p.dataDir, body); saveErr != nil {
+			log.Printf("fleet: save bundle body: %v", saveErr)
 		}
 		if saveErr := saveBundleState(p.dataDir, b.BundleID, newChecksum); saveErr != nil {
 			log.Printf("fleet: save bundle state: %v", saveErr)
 		}
 		if saveErr := saveBundleApplyMeta(p.dataDir, bundleApplyMeta{BuildVersion: buildVersion, HadRefusals: hadRefusals}); saveErr != nil {
 			log.Printf("fleet: save bundle apply meta: %v", saveErr)
+		}
+		if saveErr := saveBundleOrg(p.dataDir, bundleOrg); saveErr != nil {
+			log.Printf("fleet: save bundle org: %v", saveErr)
 		}
 	}
 
@@ -692,6 +791,37 @@ func (p *ConfigPoller) setDecodeReportLocked(vb *VerifiedBundle) {
 	}
 }
 
+// CheckinRequestedHeader is set by Fleet on a GET /api/v1/configs response
+// (200 or 304) when an org admin asked this node to check in
+// (POST /orgs/{org}/nodes/{node}/checkin; plan WS-A A8). The value is "1".
+// On a 200 the normal apply → ACK path already answers it; on a 304 the
+// poller re-ACKs the bundle it is running (ackCurrentBundle).
+const CheckinRequestedHeader = "X-Fleet-Checkin-Requested"
+
+// checkinRequested reports whether h carries the check-in request flag.
+func checkinRequested(h http.Header) bool {
+	v := strings.TrimSpace(h.Get(CheckinRequestedHeader))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// ackCurrentBundle re-ACKs bundleID as applied with no errors — the bundle
+// is the one this device already applied cleanly (lastAppliedID only
+// advances on a clean apply). bundleID 0 (nothing applied) is a no-op.
+// Best-effort, like every ACK.
+func (p *ConfigPoller) ackCurrentBundle(bundleID int64) {
+	if bundleID <= 0 || p.client == nil || p.client.isNop {
+		return
+	}
+	ackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	machineID, _ := NodeID(p.dataDir)
+	if err := PostConfigACK(ackCtx, p.client, bundleID, nil, ConfigACKReport{MachineID: machineID}); err != nil {
+		log.Printf("fleet: check-in ack: %v", err)
+		return
+	}
+	logging.L().Info("fleet.config_poller.checkin_acked", "bundle_id", bundleID)
+}
+
 // setError records a TRANSIENT failure (fetch, non-200 status, body read).
 // It deliberately leaves keyUnknown alone: a network blip says nothing about
 // which key the served bundle is signed with, so an "unknown-key" state must
@@ -701,6 +831,7 @@ func (p *ConfigPoller) setDecodeReportLocked(vb *VerifiedBundle) {
 func (p *ConfigPoller) setError(msg string) {
 	p.mu.Lock()
 	p.lastError = msg
+	p.errKind = ErrorKindFetch
 	p.orgPaused = false
 	p.mu.Unlock()
 }
@@ -716,8 +847,14 @@ func (p *ConfigPoller) ResumeAfterOrgUnpause() {
 	p.orgPaused = false
 	if was && p.lastError == ReasonOrgPaused {
 		p.lastError = ""
+		p.errKind = ""
 	}
 	p.mu.Unlock()
+	p.wakeNow()
+}
+
+// wakeNow asks the loop for an immediate round (non-blocking; coalesces).
+func (p *ConfigPoller) wakeNow() {
 	select {
 	case p.wake <- struct{}{}:
 	default:
@@ -730,6 +867,7 @@ func (p *ConfigPoller) ResumeAfterOrgUnpause() {
 func (p *ConfigPoller) setRejection(msg string) {
 	p.mu.Lock()
 	p.lastError = msg
+	p.errKind = ErrorKindRejected
 	p.orgPaused = false
 	p.keyUnknown = false
 	p.updateRequired = false
@@ -739,6 +877,7 @@ func (p *ConfigPoller) setRejection(msg string) {
 func (p *ConfigPoller) clearError() {
 	p.mu.Lock()
 	p.lastError = ""
+	p.errKind = ""
 	p.orgPaused = false
 	p.keyUnknown = false
 	p.updateRequired = false
@@ -755,90 +894,6 @@ func bundleIDPath(dataDir string) string {
 // bundleChecksumPath returns the path to the last-seen bundle checksum.
 func bundleChecksumPath(dataDir string) string {
 	return filepath.Join(dataDir, "fleet", "bundle_checksum.txt")
-}
-
-// bundleCachePath returns the path to the cached config response body: the
-// v2 envelope bytes as received (or, from an older Fleet, the legacy body).
-func bundleCachePath(dataDir string) string {
-	return filepath.Join(dataDir, "fleet", "bundle.json")
-}
-
-// saveBundleCache atomically persists the received response body.
-func saveBundleCache(dataDir string, body []byte) error {
-	if dataDir == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Join(dataDir, "fleet"), 0o700); err != nil {
-		return fmt.Errorf("fleet: mkdir bundle cache: %w", err)
-	}
-	return atomicWriteFile(bundleCachePath(dataDir), string(body))
-}
-
-// discardBundleCache removes the cached body and the state derived from it,
-// so a cache that failed verification restores nothing now or next launch.
-func discardBundleCache(dataDir string) {
-	for _, path := range []string{bundleCachePath(dataDir), bundleIDPath(dataDir), bundleChecksumPath(dataDir)} {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			log.Printf("fleet: discard bundle cache: %v", err)
-		}
-	}
-}
-
-// restoreBundleCache recovers (lastAppliedID, checksum) for Start, verifying
-// the cached body before trusting anything derived from it (spec §4.4):
-//
-//   - bundle.json is a v2 envelope → VerifyEnvelope (signature + key_id
-//     cross-check; no monotonic guard — there is nothing to compare with);
-//     id and checksum come from the verified P. vb is returned for the
-//     decode report (WP03).
-//   - bundle.json is a legacy body (an older Fleet answered last) → read
-//     once through the legacy decoder + VerifyWithKeySet (spec §6 R3); it
-//     is replaced by the next successful pull.
-//   - either fails → the cache is discarded (same as a corrupt cache):
-//     (0, "", nil, nil).
-//   - no bundle.json → a pre-v2 install that only ever wrote bundle_id.txt
-//     and bundle_checksum.txt: those are restored as before, once; the next
-//     successful pull writes the envelope.
-func restoreBundleCache(dataDir string, keys []ed25519.PublicKey) (int64, string, *VerifiedBundle, error) {
-	if dataDir == "" {
-		return 0, "", nil, nil
-	}
-	raw, err := os.ReadFile(bundleCachePath(dataDir))
-	if errors.Is(err, os.ErrNotExist) {
-		id, cs, lerr := loadBundleState(dataDir)
-		return id, cs, nil, lerr
-	}
-	discard := func(why error) (int64, string, *VerifiedBundle, error) {
-		logging.L().Warn("fleet.config_poller.cache_discarded", "reason", why.Error())
-		discardBundleCache(dataDir)
-		return 0, "", nil, nil
-	}
-	if err != nil {
-		return discard(err)
-	}
-	format, err := envelopeFormat(raw)
-	if err != nil {
-		return discard(fmt.Errorf("parse cached bundle: %w", err))
-	}
-	switch format {
-	case BundleEnvelopeFormatV2:
-		vb, verr := VerifyEnvelopeBytes(raw, keys)
-		if verr != nil {
-			return discard(verr)
-		}
-		return vb.Bundle.BundleID, vb.Checksum(), vb, nil
-	case "":
-		var b Bundle
-		if err := json.Unmarshal(raw, &b); err != nil {
-			return discard(fmt.Errorf("parse cached legacy bundle: %w", err))
-		}
-		if verr := VerifyWithKeySet(&b, keys, 0); verr != nil {
-			return discard(verr)
-		}
-		return b.BundleID, hexChecksumOf(raw), nil, nil
-	default:
-		return discard(fmt.Errorf("cached bundle has unsupported format %q", format))
-	}
 }
 
 // loadBundleState reads (lastAppliedID, checksum) from disk. Returns (0, "", nil)

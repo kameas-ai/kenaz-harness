@@ -146,6 +146,28 @@ describe('New scheduled chat form — active default model', () => {
   });
 });
 
+describe('Skipped fire', () => {
+  it('renders the skip reason (muted, not as an error) and links the conversation', async () => {
+    const SKIPPED: ScheduledChatRunSummary = {
+      id: 'hist-3',
+      chatRunId: 'run-1',
+      sessionId: 'sess-42',
+      status: 'skipped',
+      startedAt: '2026-10-09T01:30:00Z',
+      error: "skipped: this schedule's previous run is still in progress",
+    };
+    const { wrapper } = mountPanel([{ ...ENTRY, lastRun: SKIPPED }]);
+    await flushPromises();
+    const reason = wrapper.find('[data-testid$="-skipped-hist-3"]');
+    expect(reason.exists()).toBe(true);
+    expect(reason.text()).toContain('previous run is still in progress');
+    expect(reason.classes()).toContain('text-ink-muted');
+    expect(wrapper.find('[data-testid$="-error-hist-3"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid$="-open-hist-3"]').attributes('href')).toBe('/sessions/sess-42');
+    wrapper.unmount();
+  });
+});
+
 describe('Runs tab — chat run history rows', () => {
   it('shows the last run on the collapsed row and model/cost/Open session per history row', async () => {
     const chatClient = createFakeScheduledChatClient({
@@ -173,5 +195,26 @@ describe('Runs tab — chat run history rows', () => {
     expect(wrapper.find('[data-testid="chat-run-hist-open-hist-1"]').exists()).toBe(false);
     expect(wrapper.find('[data-testid="chat-run-hist-error-hist-1"]').text()).toContain('Request too large');
     wrapper.unmount();
+  });
+});
+
+// scheduled-chat-context-budget: a fire that first summarised older runs
+// states that cost on its own line (it is part of the run's cost).
+describe('ChatRunOutcome — context-budget compaction cost', () => {
+  it('names the summarisation cost when the fire compacted, and nothing otherwise', async () => {
+    const { default: ChatRunOutcome } = await import('@/views/workflows/scheduledchat/ChatRunOutcome.vue');
+    const compacted: ScheduledChatRunSummary = { ...COMPLETED_RUN, id: 'hist-c', costUsd: 0.12, compactionCostUsd: 0.02 };
+    const w = mount(ChatRunOutcome, { props: { run: compacted }, global: { stubs: { RouterLink: RouterLinkStub } } });
+    expect(w.find('[data-testid="chat-run-outcome-cost-hist-c"]').text()).toBe('$0.120');
+    expect(w.find('[data-testid="chat-run-outcome-compaction-hist-c"]').text()).toBe('($0.020 of it summarising older runs)');
+
+    const unpriced = mount(ChatRunOutcome, {
+      props: { run: { ...compacted, id: 'hist-u', compactionCostUsd: 0 } },
+      global: { stubs: { RouterLink: RouterLinkStub } },
+    });
+    expect(unpriced.find('[data-testid="chat-run-outcome-compaction-hist-u"]').text()).toContain('cost not reported');
+
+    const plain = mount(ChatRunOutcome, { props: { run: COMPLETED_RUN }, global: { stubs: { RouterLink: RouterLinkStub } } });
+    expect(plain.find('[data-testid="chat-run-outcome-compaction-hist-2"]').exists()).toBe(false);
   });
 });

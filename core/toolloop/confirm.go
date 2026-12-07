@@ -56,6 +56,8 @@ import (
 //	  "server":       "filesystem",     // MCP server (bare name)
 //	  "tool":         "write_file",     // bare tool name
 //	  "args_summary": "2 arguments: content (string), path (string)",
+//	  "args": [{"name":"content","kind":"string","value":"…"},
+//	           {"name":"path","kind":"string","value":"/tmp/x"}],
 //	  "reason":       "confirm each use" // resolver reason, may be absent
 //	}
 //
@@ -66,12 +68,12 @@ import (
 // moment its answer arrives, a denied row returns a tool error, and the
 // remaining rows stay parked.
 //
-// Redaction contract (mirrors core/rpc/views/elicit/api.go and
-// cedar.ToolPromptSurface.ArgsRedacted): args_summary is a **structural**
-// description only — argument count, argument names, and JSON kinds. It
-// MUST NOT carry raw argument values, secret bytes, or env-derived data.
-// SummarizeArgs is the canonical producer; do not hand-roll a summary
-// that interpolates values.
+// Redaction contract: args_summary is a **structural** description only
+// — argument count, argument names, and JSON kinds; SummarizeArgs is its
+// canonical producer. `args` carries the values the user is approving,
+// and only ever as DisplayArgs produced them: through the event-log
+// redaction pipeline (core/event/redact) and capped. Never put a raw
+// argument value on this payload by any other route.
 //
 // The reverse direction (user's answer) is ConfirmBus.Resolve /
 // Cancel / CancelBatch, which WP02 wires to a Wails binding.
@@ -101,8 +103,16 @@ type ConfirmRequest struct {
 	Tool string `json:"tool"`
 
 	// ArgsSummary is a redaction-safe structural description of the
-	// call. NEVER raw argument values. See SummarizeArgs.
+	// call. NEVER raw argument values. See SummarizeArgs. Kept as the
+	// fallback line when Args is empty.
 	ArgsSummary string `json:"args_summary"`
+
+	// Args are the call's argument values as the approval dialog shows
+	// them: redacted by the event-log rule and capped (see ConfirmArg,
+	// DisplayArgs). Without them the user approves a call blind
+	// (HARNESSUI-004). Absent when the call had no arguments or the
+	// redaction pipeline could not be built.
+	Args []ConfirmArg `json:"args,omitempty"`
 
 	// Reason is the permission resolver's reason string for the
 	// confirm_each verdict, when it supplied one.

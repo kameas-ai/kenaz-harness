@@ -25,7 +25,11 @@
 //	               openai, gemini, ...). Unset → auto-detect.
 //	<CredVar>      optional name of the env var holding the API key.
 //	               Defaults to the kind's conventional variable.
-//	<ModelVar>     optional model id override. Unset → DefaultModels[kind].
+//	<ModelVar>     optional model id override. Unset → the first entry of
+//	               <ModelsVar>, else DefaultModels[kind].
+//	<ModelsVar>    optional comma-separated list of model ids the credential
+//	               may use; becomes ProviderProfile.Models (the model picker).
+//	               The default model is always included, first.
 //
 // # Privacy
 //
@@ -38,6 +42,7 @@ package envprovider
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	llm "github.com/kameas-ai/kenaz-harness/core/llm"
 )
@@ -86,10 +91,28 @@ var Detections = []Detection{
 // default-model resolution, so the same typo that shipped in
 // core/agents/bundled/*.yaml was live here too, on a path the bundled-
 // profile audit doesn't reach.
+//
+// Anthropic moved from claude-sonnet-4-5 to claude-sonnet-4-6 (audit finding
+// HR-6, 2026-10-21): the served model picker offered only the older model.
+// claude-sonnet-4-6 is the id the workflow templates and the template
+// editor already use, and the pricing/tier catalogs cover it via their
+// claude-sonnet-4* rows.
+//
+// OpenRouter moved from anthropic/claude-sonnet-4.5 to
+// anthropic/claude-sonnet-4.6 on 2026-12-01: Anthropic retired Sonnet 4.5
+// on 2026-11-30, and the 4.6 id was confirmed on openrouter.ai's model page
+// that day. Both kinds use Sonnet 4.6 rather than 5.5 because the Anthropic
+// adapter still sends budget_tokens, sampling params and forced
+// tool_choice, which 4.6 accepts and 5.5 rejects.
+//
+// OpenAI moved from gpt-4o to gpt-6-luna on 2026-12-05 (HARNESSBE-005):
+// OpenAI's deprecations page lists every gpt-4o snapshot for shutdown on
+// 2027-01-14 with gpt-6-luna as the replacement. Its Chat Completions
+// tool rule is handled in openaiwire.ApplyOpenAIChatCompletionsRules.
 var DefaultModels = map[string]string{
-	"anthropic":  "claude-sonnet-4-5",
-	"openrouter": "anthropic/claude-sonnet-4.5",
-	"openai":     "gpt-4o",
+	"anthropic":  "claude-sonnet-4-6",
+	"openrouter": "anthropic/claude-sonnet-4.6",
+	"openai":     "gpt-6-luna",
 	"gemini":     "gemini-2.5-flash",
 }
 
@@ -129,6 +152,17 @@ type Options struct {
 	CredVar string
 	// ModelVar is the env var naming an explicit model id.
 	ModelVar string
+	// ModelsVar is the env var holding a comma-separated list of model ids
+	// to offer (Resolution.Models). Optional.
+	ModelsVar string
+	// BaseURLVar names the env var carrying the endpoint base URL. Only
+	// consulted when ProviderVar resolves to CustomOpenAIKind; ignored
+	// (and never required) for the conventional kinds.
+	BaseURLVar string
+	// AuthSchemeVar names the env var carrying the custom-openai auth
+	// scheme (none|bearer|api-key-header). Optional: defaults to
+	// "none" when no credential var is granted, "bearer" when one is.
+	AuthSchemeVar string
 	// NoCredentialHint is appended to ErrNoCredential so each caller can
 	// tell ITS user how to fix the problem. The in-VM agent executor points
 	// at KENAZ_AGENT_EXEC=stub; the served harness points at the Kenaz
@@ -152,12 +186,31 @@ type Resolution struct {
 	Kind string
 	// Model is the resolved model id.
 	Model string
+	// Models is the full list of model ids to offer, default first. Empty
+	// when ModelsVar was unset or blank (the profile then offers [Model]).
+	Models []string
 	// CredEnv is the NAME of the env var holding the API key. Never its value.
 	CredEnv string
 	// Explicit is true when Kind came from the caller's ProviderVar override
 	// rather than from auto-detection. Surfaced for logging only.
 	Explicit bool
+	// BaseURL is the OpenAI-compatible endpoint base URL. Set only for
+	// CustomOpenAIKind.
+	BaseURL string
+	// AuthScheme is the custom-openai auth scheme. Set only for
+	// CustomOpenAIKind.
+	AuthScheme string
 }
+
+// CustomOpenAIKind is the provider kind for an OpenAI-compatible endpoint
+// (llama-server, vLLM, LiteLLM, …). It mirrors core/llm/custom.Kind without
+// importing it — envprovider must stay a leaf package.
+//
+// Unlike the conventional kinds it has no credential-detection entry and no
+// default model: the endpoint (BaseURLVar) and the model (ModelVar) MUST be
+// granted explicitly, and a credential is optional (local servers usually
+// run with auth_scheme=none).
+const CustomOpenAIKind = "custom-openai"
 
 // Profile renders the Resolution as a ProviderProfile with an env-backed
 // credential reference. id is the caller's structural profile id.
@@ -166,12 +219,28 @@ type Resolution struct {
 // the registry's credref resolver reads the bytes per-request and zeroizes
 // them afterwards, so key material never lands on this struct or on disk.
 func (r Resolution) Profile(id string) llm.ProviderProfile {
-	return llm.ProviderProfile{
+	p := llm.ProviderProfile{
 		ID:    id,
 		Kind:  r.Kind,
 		Model: r.Model,
-		Cred:  llm.CredentialReference{Kind: "env", Locator: r.CredEnv},
 	}
+	if len(r.Models) > 0 {
+		p.Models = append([]string(nil), r.Models...)
+	}
+	// A credential-less custom endpoint (auth_scheme=none) carries NO
+	// reference at all; the registry skips resolution for an empty
+	// reference rather than failing on an unknown kind.
+	if r.CredEnv != "" {
+		p.Cred = llm.CredentialReference{Kind: "env", Locator: r.CredEnv}
+	}
+	if r.Kind == CustomOpenAIKind {
+		p.Endpoint = r.BaseURL
+		// The custom adapter reads auth_scheme from Defaults first, then
+		// falls back to template glob-matching on the base URL; a granted
+		// endpoint on the vmnet gateway matches no template, so pin it.
+		p.Defaults = map[string]any{"auth_scheme": r.AuthScheme}
+	}
+	return p
 }
 
 // Resolve picks a provider kind, model, and credential env var from the
@@ -201,6 +270,10 @@ func Resolve(get Getenv, opts Options) (Resolution, error) {
 	kind := lookup(opts.ProviderVar)
 	credEnv := lookup(opts.CredVar)
 	explicit := kind != ""
+
+	if explicit && kind == CustomOpenAIKind {
+		return resolveCustom(get, lookup, opts, credEnv)
+	}
 
 	if explicit {
 		if credEnv == "" {
@@ -232,7 +305,11 @@ func Resolve(get Getenv, opts Options) (Resolution, error) {
 		}
 	}
 
+	listed := ParseModelList(lookup(opts.ModelsVar))
 	model := lookup(opts.ModelVar)
+	if model == "" && len(listed) > 0 {
+		model = listed[0]
+	}
 	if model == "" {
 		model = DefaultModelFor(kind)
 	}
@@ -242,7 +319,115 @@ func Resolve(get Getenv, opts Options) (Resolution, error) {
 			kind, orPlaceholder(opts.ModelVar, "an explicit model env var"))
 	}
 
-	return Resolution{Kind: kind, Model: model, CredEnv: credEnv, Explicit: explicit}, nil
+	return Resolution{
+		Kind:     kind,
+		Model:    model,
+		Models:   withDefaultFirst(model, listed),
+		CredEnv:  credEnv,
+		Explicit: explicit,
+	}, nil
+}
+
+// ParseModelList splits a comma-separated model list, trimming blanks and
+// dropping empty and duplicate entries while keeping first-seen order.
+func ParseModelList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		id := strings.TrimSpace(part)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+// withDefaultFirst returns listed with model moved (or added) to the front,
+// matching ProviderProfile.Models' "first entry is the default" contract.
+// A nil listed stays nil so a profile with no list keeps Models empty.
+func withDefaultFirst(model string, listed []string) []string {
+	if len(listed) == 0 {
+		return nil
+	}
+	out := []string{model}
+	for _, id := range listed {
+		if id != model {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// resolveCustom handles ProviderVar=custom-openai: endpoint + model are
+// mandatory grants, the credential is optional, and the auth scheme
+// defaults from whether a credential was granted.
+func resolveCustom(get Getenv, lookup func(string) string, opts Options, credEnv string) (Resolution, error) {
+	baseURL := lookup(opts.BaseURLVar)
+	if baseURL == "" {
+		return Resolution{}, fmt.Errorf(
+			"no_model_endpoint: provider %q needs an endpoint; set %s",
+			CustomOpenAIKind, orPlaceholder(opts.BaseURLVar, "the base-URL env var"))
+	}
+	model := lookup(opts.ModelVar)
+	if model == "" {
+		return Resolution{}, fmt.Errorf(
+			"no_model_default: provider %q has no default model; set %s",
+			CustomOpenAIKind, orPlaceholder(opts.ModelVar, "an explicit model env var"))
+	}
+	if credEnv != "" && get(credEnv) == "" {
+		return Resolution{}, fmt.Errorf(
+			"no_model_credential: %s is empty (provider %q); grant the credential or drop the credential var for auth_scheme=none",
+			credEnv, CustomOpenAIKind)
+	}
+	scheme := lookup(opts.AuthSchemeVar)
+	if scheme == "" {
+		if credEnv == "" {
+			scheme = "none"
+		} else {
+			scheme = "bearer"
+		}
+	}
+	switch scheme {
+	case "none":
+		// A key against a none scheme is an operator mistake; drop the
+		// reference so no credential bytes are ever read for it.
+		credEnv = ""
+	case "custom":
+		// The custom scheme needs an auth_header name, and there is no
+		// grant var for one: the adapter would fail every request with
+		// "custom auth requires auth_header to be set". Refuse it at boot.
+		return Resolution{}, fmt.Errorf(
+			"no_model_endpoint: provider %q: auth scheme \"custom\" needs an auth header name, which a host grant cannot carry (want none|bearer|api-key-header)",
+			CustomOpenAIKind)
+	case "bearer", "api-key-header":
+		// A credential-sending scheme with no credential would load a
+		// profile llm.ValidateProfile rejects (only auth_scheme=none may
+		// carry no reference) and take the whole host-profile load down
+		// with it. Fail here, naming the var, instead.
+		if credEnv == "" {
+			return Resolution{}, fmt.Errorf(
+				"no_model_credential: provider %q auth scheme %q needs a credential; set %s",
+				CustomOpenAIKind, scheme, orPlaceholder(opts.CredVar, "the credential env var"))
+		}
+	default:
+		return Resolution{}, fmt.Errorf(
+			"no_model_endpoint: provider %q: unknown auth scheme %q (want none|bearer|api-key-header)",
+			CustomOpenAIKind, scheme)
+	}
+	return Resolution{
+		Kind:       CustomOpenAIKind,
+		Model:      model,
+		Models:     withDefaultFirst(model, ParseModelList(lookup(opts.ModelsVar))),
+		CredEnv:    credEnv,
+		Explicit:   true,
+		BaseURL:    baseURL,
+		AuthScheme: scheme,
+	}, nil
 }
 
 func orPlaceholder(s, fallback string) string {

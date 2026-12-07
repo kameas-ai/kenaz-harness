@@ -6,7 +6,7 @@ description: >
   that must remain available during OpenAI incidents.
 entries:
   - provider_id: anthropic
-    model: claude-sonnet-4-5
+    model: claude-sonnet-4-6
     triggers:
       - error_5xx
       - error_429

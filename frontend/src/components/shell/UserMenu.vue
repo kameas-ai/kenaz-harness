@@ -20,6 +20,14 @@
  *   signing_in  "Waiting for browser…"
  *   signed_out  Sign in
  *   disabled    render nothing (OSS-first, HARNESS_FLEET_DISABLED=1)
+ *
+ * Served mode + host session (kenaz audit HR-8): inside a Kenaz workbench the
+ * host app owns sign-in, and the workbench chrome posts its display-only
+ * account state (lib/hostSession.ts). When the harness's own fleet snapshot
+ * is not signed in but the host is, the menu shows the HOST identity (name,
+ * org, plan) with "Signed in through Kenaz" instead of reading as signed
+ * out; when the host is signed out it says where to sign in. Display only —
+ * it unlocks nothing.
  */
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -32,6 +40,8 @@ import {
   useFleetSession,
 } from '@/lib/fleetSession';
 import { isServedMode } from '@/lib/useServedMode';
+import FleetDeviceNameNotice from '@/components/fleet/FleetDeviceNameNotice.vue';
+import { hostInitials, useHostSession } from '@/lib/hostSession';
 
 const client = useHarnessClient();
 const router = useRouter();
@@ -44,10 +54,12 @@ const signOutError = ref<string | null>(null);
 
 onMounted(() => {
   document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeydown);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocumentClick);
+  document.removeEventListener('keydown', onDocumentKeydown);
 });
 
 const state = fleet.state;
@@ -68,6 +80,18 @@ const isSigningIn = computed(() => state.value === 'signing_in');
  */
 const served = isServedMode();
 const canSignIn = computed(() => !served && state.value === 'signed_out');
+
+/** Host account state from the Kenaz chrome (served mode only; HR-8). */
+const host = useHostSession();
+/** The harness's own snapshot is not signed in, but the host is. */
+const hostIdentity = computed(() =>
+  served && !fleet.signedIn.value && host.value?.signedIn ? host.value : null,
+);
+/** The host reported signed out and the harness has no session either. */
+const hostSignedOut = computed(
+  () => served && !fleet.signedIn.value && host.value !== null && !host.value.signedIn,
+);
+const hostAvatar = computed(() => hostInitials(hostIdentity.value));
 
 const profile = computed(() => fleet.session.value?.profile ?? null);
 const initials = fleet.initials;
@@ -119,6 +143,18 @@ function onDocumentClick(e: MouseEvent) {
   if (!menuOpen.value) return;
   const root = (e.target as HTMLElement | null)?.closest('[data-user-menu]');
   if (!root) menuOpen.value = false;
+}
+
+/**
+ * Escape closes the open popover (audit finding WC-8). preventDefault so
+ * the key is consumed here: inside the workbench window an unhandled
+ * Escape fell through to the host and exited macOS full screen while the
+ * menu stayed open. A closed menu leaves Escape alone.
+ */
+function onDocumentKeydown(e: KeyboardEvent) {
+  if (!menuOpen.value || e.key !== 'Escape') return;
+  e.preventDefault();
+  close();
 }
 
 function close() {
@@ -178,12 +214,12 @@ async function handleSignOut() {
 
 <template>
   <!-- Fleet disabled: render nothing (OSS-first, spec FR-020) -->
-  <template v-if="!fleetDisabled">
+  <template v-if="!fleetDisabled || hostIdentity">
     <div class="relative" data-user-menu data-testid="user-menu">
       <button
         type="button"
         class="relative flex items-center gap-1.5 rounded-sm px-1.5 py-1 hover:bg-surface-2 transition-fast ease-kenaz"
-        :aria-label="isSignedIn ? `Account (${emailDisplay})` : 'Account'"
+        :aria-label="isSignedIn ? `Account (${emailDisplay})` : hostIdentity ? `Account (${hostIdentity.displayName || hostIdentity.org || 'signed in'})` : 'Account'"
         :aria-expanded="menuOpen"
         aria-haspopup="menu"
         data-testid="user-menu-trigger"
@@ -192,10 +228,16 @@ async function handleSignOut() {
         <!-- Trigger glyph: avatar when signed-in, generic icon otherwise. -->
         <span
           v-if="isSignedIn"
-          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-[10px] font-semibold text-accent"
+          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-eyebrow font-semibold text-accent"
           aria-hidden="true"
           data-testid="user-menu-avatar"
         >{{ initials }}</span>
+        <span
+          v-else-if="hostIdentity"
+          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-eyebrow font-semibold text-accent"
+          aria-hidden="true"
+          data-testid="user-menu-host-avatar"
+        >{{ hostAvatar }}</span>
         <span
           v-else
           class="grid h-5 w-5 place-items-center rounded-full bg-surface-3 text-ink-muted"
@@ -289,6 +331,25 @@ async function handleSignOut() {
           <div class="user-menu-divider" />
         </template>
 
+        <!-- Host identity (served mode, HR-8): signed in through Kenaz. -->
+        <div
+          v-if="hostIdentity"
+          class="user-menu-header"
+          data-testid="user-menu-host-identity"
+        >
+          <div class="user-menu-email">{{ hostIdentity.displayName || hostIdentity.org || 'Signed in' }}</div>
+          <div v-if="hostIdentity.org && hostIdentity.displayName" class="user-menu-sub">{{ hostIdentity.org }}</div>
+          <div v-if="hostIdentity.plan" class="user-menu-sub user-menu-tier">{{ hostIdentity.plan }}</div>
+          <div class="user-menu-sub">Signed in through Kenaz</div>
+        </div>
+        <div
+          v-else-if="hostSignedOut"
+          class="user-menu-header"
+          data-testid="user-menu-host-signed-out"
+        >
+          <div class="user-menu-sub">Not signed in. Sign in from the Kenaz app.</div>
+        </div>
+
         <div
           v-if="isSigningIn"
           class="user-menu-degraded"
@@ -319,6 +380,7 @@ async function handleSignOut() {
         >
           {{ loading ? 'Opening browser…' : 'Sign in' }}
         </button>
+        <FleetDeviceNameNotice v-if="canSignIn" class="user-menu-sub px-3 pb-1" />
         <button
           v-if="isSignedIn"
           type="button"
@@ -343,7 +405,7 @@ async function handleSignOut() {
         <!-- Sign-out failure inline error (FR-003) -->
         <p
           v-if="signOutError"
-          class="px-2 pb-1 font-ui text-[10px] text-signal-danger"
+          class="px-2 pb-1 font-ui text-eyebrow text-signal-danger"
           role="alert"
           data-testid="sign-out-error"
         >
@@ -356,10 +418,10 @@ async function handleSignOut() {
 
 <style scoped>
 .env-badge {
-  font-size: 0.6rem;
+  font-size: var(--type-tag-size);
   font-weight: 700;
-  padding: 0.05rem 0.3rem;
-  border-radius: 0.2rem;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
@@ -386,24 +448,24 @@ async function handleSignOut() {
   border-radius: var(--radius-md);
   box-shadow: 0 6px 18px var(--modal-shadow);
   z-index: 60;
-  padding: 0.25rem;
+  padding: var(--space-4);
 }
 
 .user-menu-header {
-  padding: 0.5rem 0.6rem;
+  padding: var(--space-8) var(--space-10);
 }
 .user-menu-email {
   font-family: var(--font-ui);
-  font-size: 0.75rem;
+  font-size: var(--type-small-size);
   color: var(--ink);
   font-weight: 500;
   word-break: break-all;
 }
 .user-menu-sub {
   font-family: var(--font-ui);
-  font-size: 0.7rem;
+  font-size: var(--type-caption-size);
   color: var(--ink-muted);
-  margin-top: 0.15rem;
+  margin-top: var(--space-2);
 }
 .user-menu-tier {
   color: var(--accent);
@@ -412,18 +474,18 @@ async function handleSignOut() {
 .user-menu-divider {
   height: 1px;
   background: var(--border);
-  margin: 0.25rem 0;
+  margin: var(--space-4) 0;
 }
 .user-menu-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.5rem;
+  gap: var(--space-8);
   width: 100%;
   text-align: left;
-  padding: 0.4rem 0.6rem;
+  padding: var(--space-6) var(--space-10);
   font-family: var(--font-ui);
-  font-size: 0.75rem;
+  font-size: var(--type-small-size);
   color: var(--ink);
   background: transparent;
   border: none;
@@ -442,7 +504,7 @@ async function handleSignOut() {
   left: 18px;
   width: 7px;
   height: 7px;
-  border-radius: 9999px;
+  border-radius: var(--radius-pill);
   background: var(--warn);
   border: 1px solid var(--surface-1);
 }
@@ -450,10 +512,10 @@ async function handleSignOut() {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
-  padding: 0.25rem 0.6rem 0.4rem;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-10) var(--space-6);
   font-family: var(--font-ui);
-  font-size: 0.7rem;
+  font-size: var(--type-caption-size);
   color: var(--warn);
 }
 .user-menu-link {

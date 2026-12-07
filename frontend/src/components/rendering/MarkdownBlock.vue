@@ -40,6 +40,8 @@ import {
 } from 'vue';
 import { marked, type Tokens } from 'marked';
 import { sanitize } from '@/lib/markdown/sanitize';
+import { openSafeLink, openInNewWindow } from '@/lib/markdown/links';
+import { HarnessClientKey } from '@/lib/harnessClientContext';
 import { MD_EXTENSIONS_KEY } from '@/lib/markdown/injectionKeys';
 import type { MarkdownExtensions } from '@/lib/types';
 
@@ -182,6 +184,17 @@ const mountedApps: App[] = [];
 // in flight, a late app.mount() would run against a torn-down document.
 let disposed = false;
 
+/**
+ * True once this instance can no longer touch the DOM: it was unmounted,
+ * or the DOM environment itself is gone (e.g. a test runner tore it down
+ * underneath a still-mounted component). Every async upgrade step
+ * re-checks this after each `await`, immediately before mutating the DOM
+ * or calling createApp/mount.
+ */
+function isTornDown(): boolean {
+  return disposed || typeof window === 'undefined' || typeof document === 'undefined';
+}
+
 function unmountAll() {
   for (const app of mountedApps) {
     try {
@@ -198,6 +211,8 @@ async function upgradeCodeBlocks(root: HTMLElement) {
   if (!nodes.length) return;
 
   for (const node of nodes) {
+    // Re-check per node: the previous iteration awaited an import.
+    if (isTornDown()) return;
     const lang = node.getAttribute('data-lang') ?? '';
     const b64 = node.getAttribute('data-source-b64') ?? '';
     let source = '';
@@ -242,7 +257,7 @@ async function upgradeCodeBlocks(root: HTMLElement) {
       };
     }
 
-    if (disposed) return;
+    if (isTornDown()) return;
     const app = createApp(componentDef, componentProps);
     app.mount(host);
     mountedApps.push(app);
@@ -295,6 +310,7 @@ async function upgradeMathBlocks(root: HTMLElement) {
     import('katex/dist/katex.min.css'),
   ]);
   const katex = katexModule.default;
+  if (isTornDown()) return;
 
   for (const node of blockNodes) {
     try {
@@ -388,6 +404,15 @@ function walkTextNodes(root: HTMLElement, visit: (node: Text) => void) {
   for (const t of queue) visit(t);
 }
 
+/**
+ * Mention spans this walker created. `upgradeMentions` hydrates only these:
+ * a `<span data-md-mention=…>` that arrived in the source text survives
+ * sanitising (data-* is allowed) but is never upgraded, so source text
+ * cannot choose the artifact id or path a chip is built from
+ * (HARNESSUI-002).
+ */
+let createdMentions = new WeakSet<Element>();
+
 function injectMentionPlaceholders(root: HTMLElement) {
   walkTextNodes(root, (textNode) => {
     if (!textNode.nodeValue) return;
@@ -419,6 +444,7 @@ function injectMentionPlaceholders(root: HTMLElement) {
         span.setAttribute('data-md-mention', 'file');
         span.setAttribute('data-path', target);
       }
+      createdMentions.add(span);
       frag.appendChild(span);
       lastIndex = end;
     }
@@ -433,12 +459,12 @@ async function upgradeMentions(root: HTMLElement) {
   // Placeholders were injected synchronously by runUpgrades. This step
   // hydrates them into mounted Vue instances (FilenameChip) and inline
   // artifact-mention buttons.
-  const fileNodes = root.querySelectorAll<HTMLElement>(
-    'span[data-md-mention="file"]',
-  );
-  const artifactNodes = root.querySelectorAll<HTMLElement>(
-    'span[data-md-mention="artifact"]',
-  );
+  const fileNodes = Array.from(
+    root.querySelectorAll<HTMLElement>('span[data-md-mention="file"]'),
+  ).filter((n) => createdMentions.has(n));
+  const artifactNodes = Array.from(
+    root.querySelectorAll<HTMLElement>('span[data-md-mention="artifact"]'),
+  ).filter((n) => createdMentions.has(n));
   if (!fileNodes.length && !artifactNodes.length) return;
 
   if (fileNodes.length) {
@@ -448,7 +474,7 @@ async function upgradeMentions(root: HTMLElement) {
     for (const node of fileNodes) {
       const path = node.getAttribute('data-path') ?? '';
       if (!path) continue;
-      if (disposed) return;
+      if (isTornDown()) return;
       const host = document.createElement('span');
       node.replaceWith(host);
       const app = createApp(FilenameChip, { path });
@@ -458,6 +484,7 @@ async function upgradeMentions(root: HTMLElement) {
   }
 
   if (artifactNodes.length) {
+    if (isTornDown()) return;
     // Inline lightweight artifact chip — opens the artifact modal via
     // a custom event the host MessageBubble already handles.
     for (const node of artifactNodes) {
@@ -468,9 +495,18 @@ async function upgradeMentions(root: HTMLElement) {
       // Render a clickable placeholder that mirrors FilenameChip's pill
       // styling. Click dispatches an `md-open-artifact` CustomEvent so
       // the parent MessageBubble can mount the existing ArtifactPreview.
-      host.innerHTML = `<button type="button" class="md-mention-chip" data-testid="artifact-mention-${id}" title="Open artifact"><span class="md-mention-chip-label">@artifact:${id}</span></button>`;
-      const btn = host.querySelector('button');
-      btn?.addEventListener('click', () => {
+      // Built with DOM APIs, never innerHTML: the id is text, not markup.
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'md-mention-chip';
+      btn.setAttribute('data-testid', `artifact-mention-${id}`);
+      btn.title = 'Open artifact';
+      const label = document.createElement('span');
+      label.className = 'md-mention-chip-label';
+      label.textContent = `@artifact:${id}`;
+      btn.appendChild(label);
+      host.appendChild(btn);
+      btn.addEventListener('click', () => {
         host.dispatchEvent(
           new CustomEvent('md-open-artifact', {
             bubbles: true,
@@ -501,31 +537,55 @@ function upgradeTables(root: HTMLElement) {
 }
 
 async function runUpgrades() {
-  if (disposed) return;
+  if (isTornDown()) return;
   const root = containerRef.value;
   if (!root) return;
   unmountAll();
+  createdMentions = new WeakSet<Element>();
   upgradeTables(root);
   // Inject mention placeholders before any async work so they survive
   // even if a downstream dynamic import resolves slowly (or never, in
   // exotic test environments). The walker only mutates text nodes.
   injectMentionPlaceholders(root);
   await upgradeMathBlocks(root);
+  if (isTornDown()) return;
   await upgradeCodeBlocks(root);
+  if (isTornDown()) return;
   await upgradeMentions(root);
+}
+
+/**
+ * Entry point for the lifecycle hooks. Waits for the v-html commit, then
+ * upgrades. A failure after teardown is expected noise (the DOM is gone)
+ * and is dropped. Any failure while live is rethrown: the hooks return
+ * this promise, so Vue routes it to app.config.errorHandler (harness.log
+ * and Sentry, main.ts) exactly as before.
+ */
+async function scheduleUpgrades(): Promise<void> {
+  try {
+    await nextTick();
+    await runUpgrades();
+  } catch (err) {
+    if (isTornDown()) return;
+    throw err;
+  }
 }
 
 // Run upgrades whenever html changes (which fires on every text update).
 // flush: 'post' ensures the v-html DOM update has committed before we walk.
-watch(html, async () => {
-  await nextTick();
-  await runUpgrades();
-}, { flush: 'post' });
+watch(html, () => scheduleUpgrades(), { flush: 'post' });
 
-onMounted(async () => {
-  await nextTick();
-  await runUpgrades();
-});
+onMounted(() => scheduleUpgrades());
+
+// Links in rendered text open in the user's browser, never in the app's
+// own window (HARNESSUI-003). The client is optional: this renderer is
+// also mounted inside child apps with no provider.
+const linkClient = inject(HarnessClientKey, null);
+function onBodyClick(event: MouseEvent): void {
+  openSafeLink(event, (url) =>
+    linkClient ? linkClient.openExternalURL(url) : openInNewWindow(url),
+  );
+}
 
 onBeforeUnmount(() => {
   disposed = true;
@@ -534,7 +594,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="containerRef" class="md-body" v-html="html"></div>
+  <div ref="containerRef" class="md-body" @click="onBodyClick" v-html="html"></div>
 </template>
 
 <style scoped>
@@ -653,6 +713,14 @@ onBeforeUnmount(() => {
 }
 .md-body :deep(tbody tr:nth-child(even)) {
   background: var(--surface-2);
+}
+
+/* Model-authored images and SVG cannot outgrow their container
+   (review-harness-525 O4). */
+.md-body :deep(img),
+.md-body :deep(svg) {
+  max-width: 100%;
+  height: auto;
 }
 
 /* Math rendering */

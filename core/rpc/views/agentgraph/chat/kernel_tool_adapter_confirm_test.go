@@ -488,8 +488,10 @@ func TestKernelToolAdapter_ConfirmEach_NilBusDenies(t *testing.T) {
 	}
 }
 
-// The published payload carries a structural args summary only — never a
-// raw argument value (redaction contract on TopicToolConfirmPending).
+// The published payload carries the structural args summary plus the
+// argument values the user is approving (HARNESSUI-004), and those values
+// have been through the event-log redaction rule: the path is shown, the
+// api_key is not (redaction contract on TopicToolConfirmPending).
 func TestKernelToolAdapter_ConfirmEach_PayloadRedactsArgValues(t *testing.T) {
 	t.Parallel()
 
@@ -509,6 +511,22 @@ func TestKernelToolAdapter_ConfirmEach_PayloadRedactsArgValues(t *testing.T) {
 	want := "3 arguments: api_key (string), count (number), path (string)"
 	if ev.ArgsSummary != want {
 		t.Fatalf("ArgsSummary = %q, want %q", ev.ArgsSummary, want)
+	}
+	vals := map[string]string{}
+	for _, a := range ev.Args {
+		if strings.Contains(a.Value, secret) {
+			t.Fatalf("arg %s leaked the secret: %q", a.Name, a.Value)
+		}
+		vals[a.Name] = a.Value
+	}
+	if vals["path"] != "/home/alec/.ssh/id_rsa" {
+		t.Fatalf("path not shown to the approver: %+v", ev.Args)
+	}
+	if vals["count"] != "3" {
+		t.Fatalf("count = %q, want 3", vals["count"])
+	}
+	if !strings.HasPrefix(vals["api_key"], "redacted:") {
+		t.Fatalf("api_key = %q, want a redaction placeholder", vals["api_key"])
 	}
 
 	_ = f.bus.Cancel(ev.SessionID, ev.CallID, "teardown")

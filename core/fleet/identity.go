@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,6 +36,11 @@ type Identity struct {
 	TeamName    string    `json:"team_name,omitempty"`
 	Roles       []string  `json:"roles,omitempty"`
 	FetchedAt   time.Time `json:"fetched_at"`
+	// TokenKey is the TokenIdentityKey of the token that enrolled this
+	// identity. This file can outlive the tokens or be written late by an
+	// enroll that was already running, so anything acting on "who is signed
+	// in" must compare it with the token it is about to send (legal D164).
+	TokenKey string `json:"token_key,omitempty"`
 }
 
 // identityFilePath returns the cache file path for the identity.
@@ -75,8 +81,18 @@ func SaveIdentity(dataDir string, id Identity) error {
 	if err != nil {
 		return fmt.Errorf("fleet: marshal identity: %w", err)
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	// A unique temp file: enrolls for two accounts can overlap during a sign-in.
+	tmpFile, err := os.CreateTemp(dir, "identity-*.tmp")
+	if err != nil {
+		return fmt.Errorf("fleet: write identity tmp: %w", err)
+	}
+	tmp := tmpFile.Name()
+	defer os.Remove(tmp) // no-op once renamed
+	_, err = tmpFile.Write(data)
+	if cerr := tmpFile.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return fmt.Errorf("fleet: write identity tmp: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -91,15 +107,56 @@ func clearIdentityFile(dataDir string) error {
 	return os.Remove(identityFilePath(dataDir))
 }
 
+// ErrEnrollTokenChanged: the tokens changed during an enroll, so its answer
+// belongs to a previous session. Not a failure of the current one.
+var ErrEnrollTokenChanged = errors.New("fleet: tokens changed during enroll; try again")
+
 // enrollRequest is the JSON body for POST /api/v1/enroll. The two key
 // fields are optional (fleet contract §10.1): registered in the same
 // transaction as the node upsert; omitted = left untouched.
+//
+// The node-fact fields (contract §16) are all optional and omitted when
+// unknown: an older Fleet ignores the ones it does not declare, and the
+// pre-existing body (node_id, platform, version, keys) is unchanged.
+//
+// Hostname is NOT the OS hostname: it is the member-controlled device
+// display name Fleet shows admins as "Device name" (device_name.go; Fleet
+// ER-43). By default the computer's name is shared (macOS Computer Name,
+// Windows COMPUTERNAME, else the short hostname), or a neutral
+// "<OS> device <4 hex>" when that is empty or generic; the member can
+// choose the neutral label or a custom name instead; omitted when the
+// member turns sharing off, which clears it on Fleet (the enroll upsert
+// rewrites the column).
 type enrollRequest struct {
 	NodeID           string `json:"node_id"`
 	Platform         string `json:"platform"`
 	Version          string `json:"version"`
+	Hostname         string `json:"hostname,omitempty"`
 	HandoffPublicKey string `json:"handoff_public_key,omitempty"`
 	SigningPublicKey string `json:"signing_public_key,omitempty"`
+
+	// Arch: amd64 | arm64 (Fleet's enum; anything else is omitted).
+	Arch string `json:"arch,omitempty"`
+	// OSVersion: short, hostname-free ("macOS 14.5", "NixOS 26.05").
+	OSVersion string `json:"os_version,omitempty"`
+	// ClientKind: always "kenaz-harness" (Fleet's default when omitted, so
+	// existing nodes keep their sticky kind).
+	ClientKind string `json:"client_kind,omitempty"`
+	// InVM / VMID / HostNodeID: set only when the served harness runs inside
+	// a Kenaz workbench VM (KENAZ_WORKBENCH_ID / KENAZ_HOST_NODE_ID at boot).
+	InVM       bool   `json:"in_vm,omitempty"`
+	VMID       string `json:"vm_id,omitempty"`
+	HostNodeID string `json:"host_node_id,omitempty"`
+}
+
+// withNodeFacts copies the current node facts onto the body.
+func (r *enrollRequest) withNodeFacts(f NodeFacts) {
+	r.Arch = f.Arch
+	r.OSVersion = f.OSVersion
+	r.ClientKind = f.ClientKind
+	r.InVM = f.InVM
+	r.VMID = f.VMID
+	r.HostNodeID = f.HostNodeID
 }
 
 // enrollResponse is the JSON shape returned by the fleet enroll endpoint.
@@ -123,6 +180,12 @@ type enrollResponse struct {
 
 	UserID string `json:"user_id,omitempty"`
 	Tier   string `json:"tier,omitempty"`
+
+	// KeysReauthRequired: a key sent with this enroll would have REPLACED
+	// an active key and no fresh sign-in was presented under
+	// FLEET_NODE_KEYS_STEP_UP=enforce. The enroll succeeded and the active
+	// key was kept (fleet contract §10.1, ER-40).
+	KeysReauthRequired bool `json:"keys_reauth_required,omitempty"`
 
 	// UserEmail / UserDisplayName are the keys the fleet enroll response
 	// actually serializes (both omitempty — either may be absent). Before
@@ -160,10 +223,68 @@ func (er enrollResponse) displayName() string {
 //
 // The envelope may also carry a "details" object (e.g. zitadel_user_id
 // on user_not_provisioned); that is real identity data and deliberately
-// not unmarshalled here — enrollIdentity only ever needs Code + Message.
+// not unmarshalled here — enrollIdentity only needs Code + Message, plus
+// details.field, the NAME of the field a 400 invalid_request refused.
 type enrollErrorEnvelope struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Details struct {
+		Field string `json:"field"`
+	} `json:"details"`
+}
+
+// ErrNodeIDInvalid: Fleet refused this device's node_id as invalid, and a
+// freshly minted one too. Shown in Settings › Account.
+var ErrNodeIDInvalid = errors.New("fleet: Fleet refused this device's id, even after this app made a new one. Try again later, or ask your administrator")
+
+// errEnrollNodeIDInvalid: one enroll got 400 invalid_request naming
+// node_id (Fleet enforces 1–128 printable ASCII, no spaces). The stored id
+// is corrupt; enrollRepairingNodeID re-mints it once.
+var errEnrollNodeIDInvalid = errors.New("fleet: enroll: node_id refused as invalid")
+
+// nodeIDRefused reports a 400 invalid_request that names node_id.
+func nodeIDRefused(status int, body []byte) bool {
+	if status != http.StatusBadRequest {
+		return false
+	}
+	var env enrollErrorEnvelope
+	if json.Unmarshal(body, &env) != nil || env.Code != "invalid_request" {
+		return false
+	}
+	return env.Details.Field == "node_id" || strings.HasPrefix(strings.TrimSpace(env.Message), "node_id")
+}
+
+// enrollRepairingNodeID enrolls; when Fleet refuses the stored node_id as
+// invalid it treats that id as corrupt, mints and persists a new one the
+// way first enroll does (NodeID), and retries ONCE. A second refusal is
+// ErrNodeIDInvalid. No other error ever re-mints.
+func (c *Client) enrollRepairingNodeID(ctx context.Context, nodeID, platform, version string) (Identity, error) {
+	id, err := c.enrollIdentity(ctx, nodeID, platform, version)
+	if !errors.Is(err, errEnrollNodeIDInvalid) {
+		return id, err
+	}
+	if c.dataDir == "" {
+		return Identity{}, ErrNodeIDInvalid
+	}
+	logging.L().Warn("fleet.enroll.node_id_invalid_reminting", "old_len", len(nodeID))
+	if cerr := ClearNodeID(c.dataDir); cerr != nil {
+		logging.L().Error("fleet.enroll.node_id_clear_failed", "err", cerr.Error())
+		return Identity{}, fmt.Errorf("%w (%v)", ErrNodeIDInvalid, cerr)
+	}
+	fresh, merr := NodeID(c.dataDir)
+	if merr != nil {
+		logging.L().Error("fleet.enroll.node_id_mint_failed", "err", merr.Error())
+		return Identity{}, fmt.Errorf("%w (%v)", ErrNodeIDInvalid, merr)
+	}
+	id, err = c.enrollIdentity(ctx, fresh, platform, version)
+	if errors.Is(err, errEnrollNodeIDInvalid) {
+		logging.L().Error("fleet.enroll.node_id_invalid_after_remint")
+		return Identity{}, ErrNodeIDInvalid
+	}
+	if err == nil {
+		logging.L().Info("fleet.enroll.node_id_reminted")
+	}
+	return id, err
 }
 
 // orgIDToString converts the fleet org_id (which may be a JSON number or string)
@@ -206,6 +327,8 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 		Platform: platform,
 		Version:  version,
 	}
+	reqBody.withNodeFacts(CurrentNodeFacts())
+	reqBody.Hostname = c.deviceNameFor(nodeID)
 	km, kerr := c.localDeviceKeys(nodeID)
 	if kerr != nil {
 		logging.L().Warn("fleet.enroll.handoff_key_unavailable", "err", kerr.Error())
@@ -219,7 +342,13 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 		return Identity{}, urlErr
 	}
 
-	status, respBody, err := c.postEnroll(ctx, reqURL, &ts, reqBody)
+	// A held step-up token lets this enroll replace an active key (ER-40);
+	// Fleet only evaluates it when the enroll would actually replace one.
+	reqStepUp := ""
+	if !km.body.empty() {
+		reqStepUp = c.heldStepUpToken()
+	}
+	status, respBody, err := c.postEnroll(ctx, reqURL, &ts, reqBody, reqStepUp)
 	if err != nil {
 		return Identity{}, err
 	}
@@ -231,16 +360,20 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 			// cannot receive handoffs.
 			logging.L().Warn("fleet.enroll.keys_rejected_retrying_without_keys",
 				"status", status, "reason", st)
-			c.keyReg.set(KeyRegistration{Status: st, Message: keyRegCopy(st)})
+			c.setKeyReg(KeyRegistration{Status: st, Message: keyRegCopy(st)})
 			keysRejected = true
 			reqBody.HandoffPublicKey, reqBody.SigningPublicKey = "", ""
-			status, respBody, err = c.postEnroll(ctx, reqURL, &ts, reqBody)
+			status, respBody, err = c.postEnroll(ctx, reqURL, &ts, reqBody, "")
 			if err != nil {
 				return Identity{}, err
 			}
 		}
 	}
 
+	if nodeIDRefused(status, respBody) {
+		logging.L().Warn("fleet.enroll.node_id_refused", "status", status)
+		return Identity{}, errEnrollNodeIDInvalid
+	}
 	if status != http.StatusOK {
 		preview := string(respBody)
 		if len(preview) > 800 {
@@ -281,7 +414,7 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 					}
 					return Identity{}, fmt.Errorf("%w (server: %s)", ErrUserNotProvisioned, msg)
 				case "node_removed":
-					c.keyReg.set(KeyRegistration{Message: keyRegNodeGoneCopy})
+					c.setKeyReg(KeyRegistration{Message: keyRegNodeGoneCopy})
 					return Identity{}, ErrNodeRemoved
 				case CodeOrgPaused:
 					// Defensive: fleet keeps enroll open while paused
@@ -297,22 +430,36 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 		return Identity{}, fmt.Errorf("fleet: enroll: status %d: %s", status, respBody)
 	}
 
-	if !keysRejected {
-		switch {
-		case km.body.HandoffPublicKey != "":
-			c.keyReg.set(KeyRegistration{Status: KeyRegRegistered,
-				HandoffFingerprint: km.handoffFingerprint, SigningFingerprint: km.signingFingerprint})
-		default:
-			c.keyReg.set(KeyRegistration{Status: KeyRegUnavailable, Message: keyRegUnavailCopy,
-				SigningFingerprint: km.signingFingerprint})
-		}
-	}
-
 	var er enrollResponse
 	if err := json.Unmarshal(respBody, &er); err != nil {
 		logging.L().Error("fleet.enroll.parse_failed", "err", err.Error(), "body_prefix", string(respBody[:min(len(respBody), 200)]))
 		return Identity{}, fmt.Errorf("fleet: parse enroll response: %w", err)
 	}
+
+	if !keysRejected {
+		switch {
+		case er.KeysReauthRequired:
+			// The replacement was skipped and the previous key kept: a
+			// fresh sign-in is needed (recoverable, shown to the user).
+			// A step-up token that was sent and still refused is useless.
+			if reqStepUp != "" {
+				c.ClearStepUpToken()
+			}
+			c.setReauthRequired(reqStepUp != "")
+			logging.L().Warn("fleet.device_keys.reauth_required", "via", "enroll", "step_up_sent", reqStepUp != "")
+		case km.body.HandoffPublicKey != "":
+			c.setKeyReg(KeyRegistration{Status: KeyRegRegistered,
+				HandoffFingerprint: km.handoffFingerprint, SigningFingerprint: km.signingFingerprint})
+		default:
+			c.setKeyReg(KeyRegistration{Status: KeyRegUnavailable, Message: keyRegUnavailCopy,
+				SigningFingerprint: km.signingFingerprint})
+		}
+	}
+
+	// Fleet accepted this body: record the device name it now holds, so a
+	// caller that joined this enroll can tell whether a setting change made
+	// meanwhile still needs sending (LastEnrolledDeviceName).
+	c.recordEnrolledDeviceName(reqBody.Hostname)
 
 	id := Identity{
 		UserID:      er.UserID,
@@ -324,8 +471,18 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 		DisplayName: er.displayName(),
 		Tier:        er.Tier,
 		FetchedAt:   time.Now(),
+		// ts is the token this response answered: a 401 retry updates it.
+		TokenKey: tokenKeyOf(ts.AccessToken),
 	}
 	id.Roles = mergeRoles(er.Role, er.Roles)
+
+	// A sign-in replaced the tokens while this ran, so the answer is the
+	// previous account's. It must not overwrite the current identity.
+	// A token that can't be read right now proves nothing either way.
+	if cur := TokenIdentityKey(); cur != "" && cur != id.TokenKey {
+		logging.L().Info("fleet.enroll.token_changed_discarding_response")
+		return Identity{}, ErrEnrollTokenChanged
+	}
 
 	// Cache to disk.
 	if c.dataDir != "" {
@@ -338,7 +495,7 @@ func (c *Client) enrollIdentity(ctx context.Context, nodeID, platform, version s
 // owns the transport-error mapping, the SPA-HTML fall-through check and the
 // single 401 → refresh → retry (ts is updated in place on refresh so a
 // second postEnroll reuses the renewed token).
-func (c *Client) postEnroll(ctx context.Context, reqURL string, ts *TokenSet, reqBody enrollRequest) (int, []byte, error) {
+func (c *Client) postEnroll(ctx context.Context, reqURL string, ts *TokenSet, reqBody enrollRequest, stepUp string) (int, []byte, error) {
 	bodyBytes, err := json.Marshal(reqBody)
 	if err != nil {
 		return 0, nil, fmt.Errorf("fleet: marshal enroll request: %w", err)
@@ -348,6 +505,7 @@ func (c *Client) postEnroll(ctx context.Context, reqURL string, ts *TokenSet, re
 		"body_bytes", len(bodyBytes),
 		"access_token_len", len(ts.AccessToken),
 		"with_keys", reqBody.HandoffPublicKey != "" || reqBody.SigningPublicKey != "",
+		"in_vm", reqBody.InVM,
 	)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(bodyBytes))
 	if err != nil {
@@ -356,6 +514,10 @@ func (c *Client) postEnroll(ctx context.Context, reqURL string, ts *TokenSet, re
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+ts.AccessToken)
+	if stepUp != "" {
+		req.Header.Set(StepUpHeader, stepUp)
+	}
+	setUserAgent(req)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -431,6 +593,10 @@ func (c *Client) postEnroll(ctx context.Context, reqURL string, ts *TokenSet, re
 		req2, _ := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(bodyBytes))
 		req2.Header.Set("Content-Type", "application/json")
 		req2.Header.Set("Authorization", "Bearer "+newTS.AccessToken)
+		if stepUp != "" {
+			req2.Header.Set(StepUpHeader, stepUp)
+		}
+		setUserAgent(req2)
 		resp2, err2 := c.httpClient.Do(req2)
 		if err2 != nil {
 			return 0, nil, fmt.Errorf("fleet: enroll retry: %w", err2)

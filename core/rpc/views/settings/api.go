@@ -213,6 +213,22 @@ type Settings struct {
 	// Set to true after the toast is shown so it never shows again.
 	PermissionsMigrationToastShown bool `json:"permissionsMigrationToastShown,omitempty"`
 
+	// PolicyDefault is the host policy default (launch spec L09 D1):
+	// "starter" (reads and in-workspace edits run; shell commands, network
+	// calls and writes outside the workspace ask) or "legacy" (the
+	// behaviour before the starter policy: every file read and write
+	// asks, network calls run without asking). Empty means not decided
+	// yet: the first boot of this build decides it once — a fresh install
+	// gets "starter", an existing install "legacy" until the person
+	// accepts the new default (R6). Ignored in served (workbench) mode,
+	// where the VM is the boundary. Written only by the policy-default
+	// action, never by a whole-settings save.
+	PolicyDefault string `json:"policyDefault,omitempty"`
+
+	// PolicyDefaultNoticeSeen records that the person dismissed or
+	// answered the first-run notice saying which default is active (R7).
+	PolicyDefaultNoticeSeen bool `json:"policyDefaultNoticeSeen,omitempty"`
+
 	// CedarStrictCredentialMode controls NotApplicable handling in the
 	// credstore Cedar gate (mission cedar-credential-policy-01KQ8TDE,
 	// WP05). When false (default / lenient), a NotApplicable Cedar
@@ -363,6 +379,13 @@ type Settings struct {
 	// follow-up mission. v1 always persists as empty string; old clients
 	// ignore the field. (keyboard-shortcuts-settings-01KQ8TDR plan Q1=C)
 	KeyboardShortcutsPreset string `json:"keyboardShortcutsPreset,omitempty"`
+
+	// MarkdownExtensions is the markdown renderer dial Settings › General
+	// writes: "basic", "math", "diagrams" or "all" (frontend
+	// MarkdownExtensions). Empty means "all". The field was missing here,
+	// so every save dropped the choice and it reverted on relaunch
+	// (HARNESSUI-NEW-1). Set clears a value outside that set.
+	MarkdownExtensions string `json:"markdownExtensions,omitempty"`
 
 	// FSRequestAccessDisabled is the inverted persisted bit for the
 	// kenaz__request_filesystem_access built-in. Default ON (zero-value
@@ -819,7 +842,10 @@ type Settings struct {
 	// unsigned bundle), "forbidden" (refuse any signed bundle). Default
 	// is deliberately "optional": flipping the default to "required" at
 	// upgrade would turn off a working feature for every user with an
-	// unsigned local bundle. See EffectiveBundleSigningPolicy.
+	// unsigned local bundle. "optional" applies to local_path only: a
+	// bundle from any other channel (a mirror) must be signed unless the
+	// policy is "forbidden" (HARNESSBE-011; core/rpc/views/bundle
+	// effectiveSigningPolicy). See EffectiveBundleSigningPolicy.
 	BundleSigningPolicy string `json:"bundleSigningPolicy,omitempty"`
 
 	// AdvisorModel is the user's explicit (provider, model) choice for
@@ -932,7 +958,96 @@ type Settings struct {
 	// at pipeline wiring; the consumer is fleet.closableSpanExporter's
 	// model-call filter. Never content.
 	ShareModelCallTelemetryWithFleet bool `json:"shareModelCallTelemetryWithFleet,omitempty"`
+
+	// ShareModelCallTelemetryTextRevision is the revision of the opt-in
+	// text the user saw when they last turned sharing on (consent
+	// evidence; ModelCallOptInTextRevision is the current one), and
+	// ShareModelCallTelemetryAcceptedAt is when (RFC 3339 UTC). Both are
+	// written ONLY by SetModelCallTelemetry. Sharing takes effect only
+	// while the stored revision is the current one
+	// (Settings.modelCallSharingEffective), so a text change requires a new
+	// opt-in.
+	ShareModelCallTelemetryTextRevision int    `json:"shareModelCallTelemetryTextRevision,omitempty"`
+	ShareModelCallTelemetryAcceptedAt   string `json:"shareModelCallTelemetryAcceptedAt,omitempty"`
+
+	// SettingsSyncUploadsConfirmed records the user's one-time confirmation
+	// that the settings categories they enable under Settings › Sync may be
+	// uploaded to Fleet (owner ruling H1, provider-credentials-client-
+	// 01PCCLI01 §7a). Settings sync never reached Fleet before that
+	// mission's wire fix, so categories a user had opted into had never
+	// left the machine; the first upload waits for this. Default false.
+	// Consumer: fleet.Syncer.Push via the upload gate wired in
+	// core/rpc/sync_upload_consent.go. Written true only by
+	// Sync_ConfirmUploads; Set always keeps the stored value, in both
+	// directions: a stale whole-settings save cannot re-arm the prompt, and
+	// a save carrying true cannot grant consent without the notice.
+	//
+	// H1 scope (owner ruling): the confirmation is global and one-time. A
+	// category the user turns on AFTER confirming is itself consent for
+	// that category (no second prompt). "Not now" means not confirming: the
+	// notice stays until the user chooses Start syncing.
+	SettingsSyncUploadsConfirmed bool `json:"settingsSyncUploadsConfirmed,omitempty"`
+
+	// SettingsSyncEnabledCategories is the persisted set of settings-sync
+	// categories the user has turned on under Settings › Sync (sorted,
+	// unique). Before this field the opt-in lived only in fleet.Syncer's
+	// memory, so every launch silently turned every category off again.
+	// Written only by Sync_Toggle (core/rpc/sync_optins.go); Set always
+	// keeps the stored value, so a whole-settings save from an older copy
+	// cannot undo a toggle. Consumer: syncview.API.RestoreOptIns at boot
+	// (rpc.New) re-applies each entry through fleet.Syncer.RestoreEnabled,
+	// which gates Push and Pull. Restoring is NOT upload consent: uploads
+	// still wait for SettingsSyncUploadsConfirmed.
+	SettingsSyncEnabledCategories []string `json:"settingsSyncEnabledCategories,omitempty"`
+
+	// ── Local ML activity (ml-producer-01MLPRD01 WP11, spec §12 A-16) ──
+
+	// MLLocalActivityRetentionDays is how long the local activity store
+	// (<dataDir>/ml/activity.db) keeps agent activity. 0 = the 90-day
+	// default; valid range 1..3650 (activity.EffectiveRetentionDays).
+	// Read on every pass of core/mlproducer/activity.Pruner
+	// (core/rpc/mlproducer_wiring.go). UI: Settings › Sync › Cloud ML ›
+	// "Local activity", written through
+	// Settings_SetMLLocalActivityRetention or a whole-settings Set.
+	MLLocalActivityRetentionDays int `json:"mlLocalActivityRetentionDays,omitempty"`
+
+	// FleetDeviceNameHidden is the inverted "Share this device's name with
+	// your organization" (default on = false here). When true the enroll
+	// body carries no device name (`hostname`), which also clears the name
+	// Fleet stored (the enroll upsert rewrites it). Fleet ER-43.
+	// By default (no choice stored) the name is this computer's own name
+	// (macOS Computer Name, Windows COMPUTERNAME, else the short hostname),
+	// falling back to the neutral "<OS> device <4 hex>" label when that is
+	// empty or generic. FleetDeviceNameUseComputerName records an explicit
+	// choice of the computer's name (same result as the default; an older
+	// harness, whose default was neutral, still honours it).
+	// FleetDeviceNameNeutral records an explicit choice of the neutral
+	// label; false means the member never chose it, which is how "never
+	// chosen" (moves to the computer-name default) is told apart from
+	// "chose neutral" (kept). FleetDeviceNameCustom, when non-empty,
+	// overrides the others.
+	// Read on every enroll by API.fleetDeviceName (wired as the
+	// fleet.Client device-name source in SetFleetClient). Written only by
+	// SetFleetDeviceName: a whole-settings Set keeps the stored values.
+	// UI: Settings › Account › Device name.
+	FleetDeviceNameHidden          bool   `json:"fleetDeviceNameHidden,omitempty"`
+	FleetDeviceNameUseComputerName bool   `json:"fleetDeviceNameUseComputerName,omitempty"`
+	FleetDeviceNameCustom          string `json:"fleetDeviceNameCustom,omitempty"`
+	FleetDeviceNameNeutral         bool   `json:"fleetDeviceNameNeutral,omitempty"`
+
+	// gates:settings-struct-end — keep this marker the LAST line of the
+	// struct and add new fields ABOVE it. scripts/ci/gates_can_fail_test.go
+	// plants a probe field here, so it no longer re-anchors on whichever
+	// field happens to be last.
 }
+
+// ModelCallOptInTextRevision is the revision of the inline text under
+// "Share model-call telemetry with Fleet" (ModelCallTelemetryPanel.vue).
+// Revision 1 is the B4a text, legal D82 (kameas-ai-8f, 2026-10-16; counsel
+// review pending; a counsel change ships as revision 2). Bump it
+// whenever that text changes, so earlier opt-ins stop taking effect until
+// the user agrees to the new wording.
+const ModelCallOptInTextRevision = 1
 
 // ModelCallTelemetrySettings is the wire shape of the three model-call
 // telemetry settings (llm-call-telemetry-01LLMTEL01 WP02).
@@ -947,6 +1062,36 @@ type ModelCallTelemetrySettings struct {
 	// ShareWithFleet is "Share model-call telemetry with Fleet" (default
 	// false).
 	ShareWithFleet bool `json:"shareWithFleet"`
+}
+
+// FleetDeviceNameSettings is the wire shape of Settings › Account › Device
+// name: the device display name sent to Fleet on enroll (Fleet ER-43).
+type FleetDeviceNameSettings struct {
+	// Share is "Share this device's name with your organization" (default
+	// true). Off = no name is sent and Fleet's stored name is cleared.
+	Share bool `json:"share"`
+	// UseComputerName is an explicit choice of this computer's own name.
+	// Neither this nor UseNeutralName set = the default, which is also the
+	// computer's name (the neutral label when it is unavailable).
+	UseComputerName bool `json:"useComputerName"`
+	// UseNeutralName is an explicit choice of the neutral
+	// "<OS> device <4 hex>" label instead of the computer's name. Ignored
+	// when UseComputerName is set.
+	UseNeutralName bool `json:"useNeutralName"`
+	// CustomName, when non-empty, is sent instead (sanitised, at most
+	// MaxLength characters).
+	CustomName string `json:"customName"`
+
+	// Read-only (ignored by SetFleetDeviceName):
+	// ComputerName is this computer's own name as it would be sent.
+	ComputerName string `json:"computerName"`
+	// DefaultName is the neutral "<OS> device <4 hex>" name ("" before
+	// this install has a Fleet node id).
+	DefaultName string `json:"defaultName"`
+	// EffectiveName is what the next enroll sends ("" = nothing).
+	EffectiveName string `json:"effectiveName"`
+	// MaxLength is Fleet's limit on the name, in characters.
+	MaxLength int `json:"maxLength"`
 }
 
 // EffectiveBundleSigningPolicy normalizes BundleSigningPolicy to one of
@@ -1110,6 +1255,12 @@ func (s Settings) EffectiveCodeBlockMinBytes() int {
 	}
 	return s.CodeBlockMinBytes
 }
+
+// Policy default values (Settings.PolicyDefault).
+const (
+	PolicyDefaultStarter = "starter"
+	PolicyDefaultLegacy  = "legacy"
+)
 
 // ConfirmEachEnabled is the user-facing form of the WP05 modal flag.
 // Defaults to true on a fresh install (zero-value ConfirmEachDisabled)
@@ -1766,6 +1917,14 @@ type SettingsAPI interface {
 	// (fleet-session-truth-01DOGF0A FR-5)
 	FleetSignInCancel(ctx context.Context) error
 
+	// FleetDeviceKeysReauth is the "Sign in again" for a device-key update
+	// Fleet refused without a fresh sign-in (kenaz-fleet ER-40, 403
+	// reauth_required / keys_reauth_required). It runs a max_age=0
+	// re-authentication, holds the ID token in memory only, and retries the
+	// key registration ONCE. Cancellable with FleetSignInCancel (returns
+	// context.Canceled; the reauth_required state stays visible).
+	FleetDeviceKeysReauth(ctx context.Context) error
+
 	// FleetSignOut clears persisted tokens and the identity cache.
 	// Returns fleet.ErrFleetDisabled when the kill switch is active.
 	FleetSignOut(ctx context.Context) error
@@ -1776,6 +1935,12 @@ type SettingsAPI interface {
 	// FleetRefreshIdentity re-calls the fleet enroll endpoint and updates
 	// the cached identity. Returns fleet.ErrNotSignedIn if not signed in.
 	FleetRefreshIdentity(ctx context.Context) (FleetIdentity, error)
+	// GetFleetDeviceName returns the device-name setting with the computer,
+	// default and effective names filled (Fleet ER-43).
+	GetFleetDeviceName(ctx context.Context) (FleetDeviceNameSettings, error)
+	// SetFleetDeviceName persists the device-name setting and, when
+	// enrolled, re-enrolls in the background so Fleet sees the change.
+	SetFleetDeviceName(ctx context.Context, dn FleetDeviceNameSettings) error
 
 	// ReconcileTelemetry brings fleet export in line with the current
 	// (identity, effective consent). Idempotent.
@@ -1807,17 +1972,34 @@ type SettingsAPI interface {
 	// FleetMemorySyncEnable opts in with the given scopes (⊆ long_term,
 	// global) and the disclosure version the user accepted.
 	FleetMemorySyncEnable(ctx context.Context, scopes []string, consentVersion string) (MemorySyncStatusView, error)
+	// FleetMemorySyncContinueOlderNotes answers the one-time line about older
+	// notes (legal D164): they may now sync to the signed-in account.
+	FleetMemorySyncContinueOlderNotes(ctx context.Context) (MemorySyncStatusView, error)
+	// FleetMemorySyncDismissNotice clears a notice about a request an earlier
+	// version left unfinished (legal).
+	FleetMemorySyncDismissNotice(ctx context.Context, notice string) (MemorySyncStatusView, error)
 	// FleetMemorySyncDisable opts out (Fleet keeps the data). With
 	// deleteFromFleet it first erases everything on Fleet (forget-all);
 	// confirm must then be exactly "forget-all".
 	FleetMemorySyncDisable(ctx context.Context, deleteFromFleet bool, confirm string) (MemorySyncStatusView, error)
+	// FleetMemberNotices lists the notice texts Fleet serves on the
+	// kenaz-harness surface (memory-access, agent-telemetry) with this
+	// member's read state in their current org (contract-harness-sync §17).
+	// Empty while nothing is registered.
+	FleetMemberNotices(ctx context.Context) (MemberNoticesView, error)
+	// FleetRespondMemberNotice records "I have read this" (action "ack") or a
+	// withdraw for the memory-access text shown (edition + textHash, as
+	// served), then releases the memory push hold.
+	FleetRespondMemberNotice(ctx context.Context, family, edition, textHash, action string) (MemberNoticesView, error)
 	// FleetMLStatus returns the Cloud ML consent panel state: a fresh
 	// GET /me/ml read (ml-producer-01MLPRD01 WP01, spec §5), the rendered
 	// notice, and the producer's shipping status.
 	FleetMLStatus(ctx context.Context) (MLStatusView, error)
-	// FleetMLAckNotice acknowledges the notice version the panel showed. A
+	// FleetMLAckNotice acknowledges the notice version the panel showed,
+	// through the notice button clicked (MLNoticeActionTurnOn or
+	// MLNoticeActionRead), which picks the ack action. A
 	// 409 policy_changed re-reads and returns the state with NoticeChanged.
-	FleetMLAckNotice(ctx context.Context, noticeVersion int) (MLStatusView, error)
+	FleetMLAckNotice(ctx context.Context, noticeVersion int, button string) (MLStatusView, error)
 	// FleetSetWorkflowEventsOptIn writes the member's workflow_events
 	// opt-in (PUT /me/telemetry-opt-ins) and re-reads /me/ml.
 	FleetSetWorkflowEventsOptIn(ctx context.Context, optedIn bool) (MLStatusView, error)
@@ -1879,6 +2061,37 @@ type SettingsAPI interface {
 	// store and refreshes the local cache.
 	// (harness-fleet-sync-activation-01NSYNC01 gap #4)
 	FleetSetTelemetryOptIn(ctx context.Context, class string, optedIn bool) error
+
+	// FleetTeams returns the caller's teams from Fleet's GET /api/v1/me as
+	// a tree (kenaz-fleet spec 018 H-1): parent before children, the
+	// default team first as the org root, each entry carrying the indent
+	// level it is drawn at. Keyed by team id. An older Fleet without the
+	// tree fields yields a flat list. Returns fleet.ErrFleetDisabled when
+	// fleet is not wired.
+	FleetTeams(ctx context.Context) ([]FleetTeamView, error)
+}
+
+// FleetTeamView is one of the caller's teams, placed in the team tree
+// (kenaz-fleet spec 018 FR-2). ID is the key; Name and Slug are labels and
+// are shown as Fleet serves them. A team is never put on telemetry.
+type FleetTeamView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// IsDefault marks the org's default team, the root of the tree.
+	IsDefault bool `json:"is_default"`
+	// Role is the caller's role on the team ("member" | "lead"); empty on
+	// an older Fleet.
+	Role string `json:"role,omitempty"`
+	// ParentTeamID is the team this one is drawn under ("" for the root
+	// and for the top of a list with no root). A stored parent the caller
+	// is not a member of is not in the list, so such a team is drawn
+	// directly under the root.
+	ParentTeamID string `json:"parent_team_id,omitempty"`
+	// TreeDepth is the indent level: 0 for the root, 1 directly under it.
+	TreeDepth int `json:"tree_depth"`
+	// Slug and Membership are announced by spec 018 but not served yet.
+	Slug       string `json:"slug,omitempty"`
+	Membership string `json:"membership,omitempty"`
 }
 
 // CapabilitiesView is the wire-safe projection of fleet.Capabilities.
@@ -1945,6 +2158,18 @@ type FleetConfigPullStatusView struct {
 	// UnenforceableSettings: min_client_versions entries this build is too
 	// old to enforce ("can't enforce <name> until it updates"; spec §6 R1).
 	UnenforceableSettings []FleetUnenforceableSettingView `json:"unenforceableSettings"`
+	// FleetRulesActive is true when at least one fleet-distributed Cedar
+	// rule or a fleet MCP allow-list restriction is currently enforced.
+	FleetRulesActive bool `json:"fleetRulesActive"`
+	// FleetCedarRules lists the team_rule_ids of the fleet Cedar rules in
+	// force (the last applied cedar_delta snapshot).
+	FleetCedarRules []string `json:"fleetCedarRules"`
+	// MCPAllowlistActive is true when a fleet MCP allow-list restriction is
+	// in force (null in the bundle clears it).
+	MCPAllowlistActive bool `json:"mcpAllowlistActive"`
+	// MCPRecipesBlocked lists enabled MCP recipes the allow-list currently
+	// blocks; their running servers were stopped on the last apply.
+	MCPRecipesBlocked []string `json:"mcpRecipesBlocked"`
 }
 
 // FleetUnenforceableSettingView is one setting the organization requires a
@@ -1966,8 +2191,29 @@ type FleetHealthView struct {
 	ConfigSource string `json:"configSource"`
 	// ConfigLastError is the most recent error string from the config poller.
 	ConfigLastError string `json:"configLastError"`
+	// ConfigDenyReason says why no bundle is in force when ConfigSource is
+	// "default-deny" or "default-deny-degraded": "poller-not-running",
+	// "signed-out", "fetch-failed", "bundle-rejected", "checking" or
+	// "none-applied" (the DenyReason* constants). "" for every other source.
+	ConfigDenyReason string `json:"configDenyReason"`
 	// SignedIn is true when the client has a valid (non-expired) session.
 	SignedIn bool `json:"signedIn"`
+	// LastAppliedID / LastAppliedAt mirror FleetConfigPullStatusView: the
+	// bundle in force and when it was (re-)applied (RFC3339, "" if never).
+	LastAppliedID int64  `json:"lastAppliedId"`
+	LastAppliedAt string `json:"lastAppliedAt"`
+	// FleetRulesActive is true when at least one fleet-distributed Cedar
+	// rule or a fleet MCP allow-list restriction is currently enforced.
+	FleetRulesActive bool `json:"fleetRulesActive"`
+	// FleetCedarRules lists the team_rule_ids of the fleet Cedar rules in
+	// force (the last applied cedar_delta snapshot).
+	FleetCedarRules []string `json:"fleetCedarRules"`
+	// MCPAllowlistActive is true when a fleet MCP allow-list restriction is
+	// in force (null in the bundle clears it).
+	MCPAllowlistActive bool `json:"mcpAllowlistActive"`
+	// MCPRecipesBlocked lists enabled MCP recipes the allow-list currently
+	// blocks; their running servers were stopped on the last apply.
+	MCPRecipesBlocked []string `json:"mcpRecipesBlocked"`
 }
 
 // AuditSettings holds the operator-configurable audit log retention policy.

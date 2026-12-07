@@ -128,3 +128,26 @@ func TestUnknownBundleFields_Bounded(t *testing.T) {
 		t.Errorf("reported %d names, want cap %d", n, maxReportedUnknownFields)
 	}
 }
+
+// An org change resets the decode report with the rest of the bundle state:
+// unknown / unenforceable settings named the previous org's bundle.
+func TestConfigPoller_V2_OrgChangeClearsDecodeReport(t *testing.T) {
+	fake := &fakeEnvelopeFleet{envelope: readV2Fixture(t, "h_min_client_versions.json")}
+	p := newV2Poller(t, fake, &fakeApplier{}, t.TempDir())
+	p.SetBuildVersion("v0.95.0")
+	org := &orgStub{org: "org-a"}
+	p.orgOf = org.get
+	if err := p.poll(context.Background()); err != nil {
+		t.Fatalf("poll: %v", err)
+	}
+	if len(p.Status().UnenforceableFields) == 0 {
+		t.Fatal("precondition: fixture (h) should report an unenforceable setting")
+	}
+	org.set("org-b")
+	if !p.syncOrg(context.Background()) {
+		t.Fatal("syncOrg did not see the org change")
+	}
+	if st := p.Status(); len(st.UnenforceableFields) != 0 || st.UnknownFieldCount != 0 {
+		t.Fatalf("decode report survived the org change: %+v", st)
+	}
+}

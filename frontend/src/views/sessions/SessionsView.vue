@@ -14,9 +14,10 @@
  * `wailsjs/*` directly — that's the FR-007 isolation rule.
  */
 
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { isServedMode } from '@/lib/useServedMode';
+import { servedUnavailable } from '@/lib/servedCapabilities';
 import CanvasHead from '@/shell/CanvasHead.vue';
 import NewSessionDialog from '@/shell/NewSessionDialog.vue';
 import MessageList from '@/components/chat/MessageList.vue';
@@ -32,6 +33,7 @@ import ComposerError from '@/components/chat/ComposerError.vue';
 import DeliveryBanner from '@/components/chat/DeliveryBanner.vue';
 import { STOPPED_CODE, offersToolsMenu, type DeliveryFailure } from '@/lib/delivery';
 import { sendableTokens } from '@/lib/toolExposure';
+import { REASONING_OFF_WITH_TOOLS_NOTE, reasoningOffWithTools } from '@/lib/reasoningRules';
 import ReasoningControl from '@/components/chat/ReasoningControl.vue';
 import SlashArgFill from '@/components/chat/SlashArgFill.vue';
 import ResolvedContextPanel from '@/views/sessions/ResolvedContextPanel.vue';
@@ -45,10 +47,6 @@ import AuthFailureToast from '@/components/chat/AuthFailureToast.vue';
 // replaced by useEventToasts (single toast mechanism).
 import { useEventToasts } from '@/composables/useEventToasts';
 import FallbackActivePill from '@/components/chat/FallbackActivePill.vue';
-import BashPermissionModal from '@/components/permissions/BashPermissionModal.vue';
-import FilesystemPermissionModal from '@/components/permissions/FilesystemPermissionModal.vue';
-import CredentialPermissionModal from '@/components/permissions/CredentialPermissionModal.vue';
-import ToolPermissionModal from '@/components/permissions/ToolPermissionModal.vue';
 import MigrationToast from '@/components/permissions/MigrationToast.vue';
 import ArtifactPreview from '@/views/artifacts/ArtifactPreview.vue';
 import CostCell from '@/components/chat/CostCell.vue';
@@ -62,6 +60,8 @@ import AdviceAutoActedBanner from '@/components/chat/AdviceAutoActedBanner.vue';
 import ShareSessionDialog from '@/views/sessions/ShareSessionDialog.vue';
 import HandoffInboxPanel from '@/views/sessions/HandoffInboxPanel.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
+import TextPromptDialog from '@/components/ui/TextPromptDialog.vue';
+import { push as pushToast } from '@/composables/useToastQueue';
 import { useConfirmDialog } from '@/composables/useConfirmDialog';
 import { useArtifacts, useHarnessClient, useSessions } from '@/lib/useHarnessAPI';
 import { useSession, streamTruncatedCopy } from '@/lib/useSession';
@@ -92,6 +92,9 @@ import { flattenChoices, inferFamily } from '@/lib/modelFamily';
 import { parseUnsupportedFeatureError } from '@/lib/errors';
 import { mergeTransientByTime } from '@/lib/mergeTransient';
 import { readSessionModel, writeSessionModel } from '@/lib/sessionModelStash';
+import { resolveBinding } from '@/lib/shortcuts/registry';
+import { matchesEvent } from '@/lib/shortcuts/platform';
+import { useShortcutOverrides } from '@/lib/shortcuts/overrides';
 
 const route = useRoute();
 const router = useRouter();
@@ -314,6 +317,11 @@ const activeReasoningStyle = computed<ReasoningStyle>(() => {
       return 'token_budget';
     }
   }
+  if (reasoningOffWithTools(kind, model)) {
+    // The capability row says effort_string; show the chip so it can say
+    // that the setting has no effect in chat on this model.
+    return 'effort_string';
+  }
   if (kind === 'openai' || kind === 'openrouter') {
     // o1, o3, o4, o1-mini, o3-mini, etc.
     if (/^(openai\/)?o\d/.test(model) || /\/(o\d)/.test(model)) {
@@ -321,6 +329,16 @@ const activeReasoningStyle = computed<ReasoningStyle>(() => {
     }
   }
   return 'none';
+});
+
+// Set when the active model ignores the reasoning setting in chat
+// (lib/reasoningRules.ts). The chip and the /effort reply say so.
+const activeReasoningOffWithToolsNote = computed<string | undefined>(() => {
+  const p = activeProvider.value;
+  if (!p) return undefined;
+  return reasoningOffWithTools(p.kind ?? '', activeModelId.value)
+    ? REASONING_OFF_WITH_TOOLS_NOTE
+    : undefined;
 });
 
 // Same family as the active session — these are click-able. Other
@@ -391,9 +409,16 @@ watch(
 );
 
 const switcherOpen = ref(false);
+const switcherTrigger = ref<HTMLButtonElement | null>(null);
 function toggleSwitcher() {
   switcherOpen.value = !switcherOpen.value;
   if (switcherOpen.value) toolsMenuOpen.value = false;
+}
+/** Escape closes the model list and puts focus back on its button. */
+function closeSwitcher() {
+  if (!switcherOpen.value) return;
+  switcherOpen.value = false;
+  switcherTrigger.value?.focus();
 }
 
 // Composer Tools menu (tool-context-budget-01TCBUD01 WP06, FR-K2). Opened
@@ -440,7 +465,17 @@ const sessionTitle = computed(() => {
 const sessionSubtitle = computed(() => {
   switch (surfaceState.value) {
     case 'no-sessions':
-      return 'Configure a provider, then start your first conversation.';
+      // HR-13: say the same thing the welcome body says. In the workbench
+      // there is no provider screen to configure — the provider comes
+      // from Kenaz on the host.
+      if (servedMode) {
+        return hasAnyProvider.value
+          ? 'This workbench has a model ready. Start your first conversation.'
+          : 'No provider yet. This workbench gets its provider from Kenaz on the host.';
+      }
+      return hasAnyProvider.value
+        ? 'Pick a model and start your first conversation.'
+        : 'Configure a provider, then start your first conversation.';
     case 'no-selection':
       return 'Pick a session from the rail or start a new one.';
     case 'session-not-found':
@@ -958,6 +993,9 @@ async function onSlashCommand(raw: string) {
   if (result.kind === 'error' && /^unknown command/i.test(result.text) && slashToken) {
     result = { ...result, text: unknownSlashMessage(slashToken) };
   }
+  if (result.metadata?.['reasoningKnob'] && activeReasoningOffWithToolsNote.value) {
+    result = { ...result, text: `${result.text}\n${activeReasoningOffWithToolsNote.value}` };
+  }
   appendSlashResult(sid, result.kind, result.text);
 
   // /model — apply provider+model metadata to the local active state
@@ -1203,6 +1241,24 @@ watch(
   { immediate: true },
 );
 
+const welcomeReadyHelp = servedMode
+  ? 'Pick one of the models this workbench was given and start chatting. Sessions persist in the workbench across restarts.'
+  : 'Pick a model and start chatting — sessions live locally and persist across restarts.';
+
+// Session chrome the served build cannot back (audit finding HR-10). One
+// map decides, the same one that marks the left-rail nav.
+const fleetSyncAvailable = servedUnavailable('session.syncToFleet') === null;
+const shareAvailable = servedUnavailable('session.share') === null;
+const purgeRemoteAvailable = servedUnavailable('session.purgeRemote') === null;
+
+/** HR-12: SessionHeader is on screen, so the canvas title would repeat it. */
+const sessionHeaderShown = computed(
+  () =>
+    surfaceState.value === 'loaded' &&
+    activeTab.value === 'chat' &&
+    !!session.session.value,
+);
+
 const noProviderHelp = computed(() =>
   servedMode
     ? 'No provider was delivered to this workbench. Add one in Kenaz → profile → provider, then reopen the workbench.'
@@ -1218,8 +1274,14 @@ async function onResumeMessage(messageId: string) {
   try {
     await client.sessions.resumeMessage(sid, messageId);
   } catch (e) {
-    // resumeMessage opens a stream; errors surface via the stream-closed event
-    console.warn('resume failed', e);
+    // A rejected resume never opened a stream, so no stream event will
+    // report it: say so here rather than leaving the click silent
+    // (HARNESSUI-008).
+    const msg = e instanceof Error ? e.message : String(e);
+    pushToast(`Could not resume the reply: ${msg}. Send your request again.`, {
+      level: 'error',
+      durationMs: 8000,
+    });
   }
 }
 
@@ -1333,6 +1395,75 @@ async function refreshCompactionSettings() {
     autoResumeOnKeyRotation.value = true;
   }
 }
+
+// ── chat-scope keyboard shortcuts (HARNESSUI-012) ─────────────────────
+//
+// Resolved through the registry and the user's rebinds, like Shell.vue's
+// global ones. They act on this view, so they live here.
+const shortcutOverrides = useShortcutOverrides();
+function shortcutMatches(id: string, e: KeyboardEvent): boolean {
+  const b = resolveBinding(id, shortcutOverrides.value);
+  return !!b && matchesEvent(b, e);
+}
+
+async function copyLastAssistantMessage(): Promise<void> {
+  const msgs = session.messages.value;
+  let text = '';
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].role === 'assistant' && msgs[i].content) {
+      text = msgs[i].content;
+      break;
+    }
+  }
+  if (!text) {
+    pushToast('There is no reply to copy yet.', { level: 'info' });
+    return;
+  }
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    // Same fallback as MessageBubble's copy: the Wails webview can
+    // refuse navigator.clipboard, the runtime binding does not.
+    try {
+      const setter = window.runtime?.ClipboardSetText;
+      if (setter) ok = await setter(text);
+    } catch {
+      ok = false;
+    }
+  }
+  pushToast(ok ? 'Copied the last reply.' : 'Could not copy the last reply.', {
+    level: ok ? 'info' : 'warn',
+  });
+}
+
+function onChatShortcut(e: KeyboardEvent) {
+  if (shortcutMatches('nav.focus-composer', e)) {
+    const composer = document.getElementById('chat-input');
+    if (composer) {
+      e.preventDefault();
+      composer.focus();
+    }
+    return;
+  }
+  if (shortcutMatches('chat.copy-last', e)) {
+    e.preventDefault();
+    void copyLastAssistantMessage();
+    return;
+  }
+  if (shortcutMatches('nav.toggle-full-history', e) && hasSession.value) {
+    e.preventDefault();
+    session.showFullHistory.value = !session.showFullHistory.value;
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onChatShortcut);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onChatShortcut);
+});
 
 onMounted(() => {
   void refreshMemoryFlag();
@@ -1478,22 +1609,28 @@ function defaultArtifactTitle(content: string): string {
   return flat.slice(0, 60) || 'pinned message';
 }
 
-async function onSaveArtifactFromMessage(m: Message) {
+// Save-as-artifact asks for a title in an in-app dialog, not
+// window.prompt (HARNESSUI-010), and is not offered where the save cannot
+// work (served mode: no Artifacts_* routes).
+const saveArtifactAvailable = servedUnavailable('session.saveArtifact') === null;
+const saveArtifactTarget = ref<Message | null>(null);
+const saveArtifactSuggested = computed(() =>
+  saveArtifactTarget.value ? defaultArtifactTitle(saveArtifactTarget.value.content) : '',
+);
+
+function onSaveArtifactFromMessage(m: Message) {
   if (!sessionId.value || !m.id) return;
-  const suggested = defaultArtifactTitle(m.content);
-  const title =
-    typeof window !== 'undefined' && typeof window.prompt === 'function'
-      ? window.prompt('Save as artifact — title:', suggested)
-      : suggested;
-  if (title === null) return;
-  const trimmed = title.trim() || suggested;
+  saveArtifactTarget.value = m;
+}
+
+async function confirmSaveArtifact(title: string) {
+  const m = saveArtifactTarget.value;
+  saveArtifactTarget.value = null;
+  if (!m || !sessionId.value || !m.id) return;
+  const trimmed = title.trim() || defaultArtifactTitle(m.content);
   lastArtifactError.value = null;
   try {
-    await sessionArtifacts.saveFromMessage(
-      sessionId.value,
-      m.id,
-      trimmed,
-    );
+    await sessionArtifacts.saveFromMessage(sessionId.value, m.id, trimmed);
   } catch (err) {
     lastArtifactError.value = err instanceof Error ? err.message : String(err);
   }
@@ -1884,7 +2021,12 @@ async function onShared() {
   <div class="grid h-full" style="grid-template-rows: auto 1fr">
     <!-- header -->
     <div>
+      <!-- HR-12: when the chat surface is up, SessionHeader below already
+           shows the session name (with rename / suggest-title), so the big
+           canvas title only repeated it and added a second rule with an
+           empty band between. Other tabs and empty states keep it. -->
       <CanvasHead
+        v-if="!sessionHeaderShown"
         :number="showSessionBreadcrumb ? '01' : undefined"
         :section="showSessionBreadcrumb ? 'SESSIONS' : undefined"
         :title="sessionTitle"
@@ -1900,15 +2042,20 @@ async function onShared() {
       />
       <!-- Fleet sync toolbar (fleet-context-sync-01NDFSEX15 WP07) -->
       <!-- Only rendered when a session is loaded. -->
+      <!-- HR-10: in the workbench (served) build fleet sync, share and
+           purge have no backend (lib/servedCapabilities.ts), so they are
+           withheld rather than shown as controls that silently fail. The
+           toolbar then only appears when it has something to show. -->
       <div
-        v-if="surfaceState === 'loaded'"
+        v-if="surfaceState === 'loaded' && (fleetSyncAvailable || shareAvailable || inboxItems.length > 0)"
         class="flex items-center gap-2 px-4 py-1 border-b border-border-muted bg-surface-1"
         data-testid="session-sync-toolbar"
       >
         <!-- Sync toggle -->
         <button
+          v-if="fleetSyncAvailable"
           type="button"
-          class="flex items-center gap-1.5 rounded px-2 py-0.5 font-ui text-[11px] uppercase tracking-[0.15em] transition-colors"
+          class="flex items-center gap-1.5 rounded px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow transition-colors"
           :class="isSyncEnabled
             ? 'bg-accent/15 text-accent border border-accent/40'
             : 'bg-surface-2 text-ink-muted border border-border-muted hover:bg-surface-3'"
@@ -1926,8 +2073,8 @@ async function onShared() {
         </button>
         <!-- Context-sync failure badge (fleet-session-truth-01DOGF0A FR-6) -->
         <span
-          v-if="syncFailure || syncUnsupported"
-          class="rounded px-2 py-0.5 font-ui text-[11px] text-signal-warn border border-signal-warn/40 bg-surface-2"
+          v-if="fleetSyncAvailable && (syncFailure || syncUnsupported)"
+          class="rounded px-2 py-0.5 font-ui text-caption text-signal-warn border border-signal-warn/40 bg-surface-2"
           role="status"
           :title="syncFailureTitle"
           data-testid="session-sync-degraded"
@@ -1936,8 +2083,9 @@ async function onShared() {
         </span>
         <!-- Share button (only shown when session is loaded) -->
         <button
+          v-if="shareAvailable"
           type="button"
-          class="flex items-center gap-1 rounded px-2 py-0.5 font-ui text-[11px] uppercase tracking-[0.15em] text-ink-muted border border-border-muted bg-surface-2 hover:bg-surface-3 transition-colors"
+          class="flex items-center gap-1 rounded px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow text-ink-muted border border-border-muted bg-surface-2 hover:bg-surface-3 transition-colors"
           data-testid="session-share-btn"
           @click="onOpenShare"
         >
@@ -1948,8 +2096,9 @@ async function onShared() {
              turning sync off leaves already-uploaded events on the server,
              and this is the only in-app control that removes them. -->
         <button
+          v-if="purgeRemoteAvailable"
           type="button"
-          class="flex items-center gap-1 rounded px-2 py-0.5 font-ui text-[11px] uppercase tracking-[0.15em] text-danger border border-danger/40 bg-surface-2 hover:bg-danger/10 transition-colors"
+          class="flex items-center gap-1 rounded px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow text-signal-danger-text border border-signal-danger/40 bg-surface-2 hover:bg-signal-danger/10 transition-colors"
           :disabled="purgingRemote"
           data-testid="session-purge-remote-btn"
           @click="onPurgeRemote"
@@ -1961,7 +2110,7 @@ async function onShared() {
         <div v-if="inboxItems.length > 0" class="relative ml-auto">
           <button
             type="button"
-            class="rounded-full bg-accent px-2 py-0.5 font-ui text-[10px] text-white"
+            class="rounded-full bg-accent px-2 py-0.5 font-ui text-eyebrow text-white"
             data-testid="session-inbox-badge"
             :aria-expanded="inboxOpen"
             @click="inboxOpen = !inboxOpen"
@@ -1984,10 +2133,10 @@ async function onShared() {
     <div class="flex flex-col min-h-0">
       <div
         v-if="providersLoaded && providers.length === 0 && surfaceState === 'loaded'"
-        class="mx-6 my-3 rounded-md border border-signal-warn bg-surface-1 px-4 py-3 font-ui text-[12px]"
+        class="mx-6 my-3 rounded-md border border-signal-warn bg-surface-1 px-4 py-3 font-ui text-small"
         role="status"
       >
-        <div class="text-signal-warn uppercase tracking-[0.18em] text-[11px]">
+        <div class="text-signal-warn uppercase tracking-eyebrow text-caption">
           No provider configured
         </div>
         <p class="mt-1 text-ink">
@@ -1995,7 +2144,7 @@ async function onShared() {
         </p>
         <button
           type="button"
-          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent text-[11px] uppercase tracking-[0.18em] hover:bg-surface-2"
+          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent text-caption uppercase tracking-eyebrow hover:bg-surface-2"
           @click="gotoProviders"
         >
           Configure providers
@@ -2004,10 +2153,10 @@ async function onShared() {
 
       <div
         v-else-if="activeProviderUnsupported && surfaceState === 'loaded'"
-        class="mx-6 my-3 rounded-md border border-signal-warn bg-surface-1 px-4 py-3 font-ui text-[12px]"
+        class="mx-6 my-3 rounded-md border border-signal-warn bg-surface-1 px-4 py-3 font-ui text-small"
         role="status"
       >
-        <div class="text-signal-warn uppercase tracking-[0.18em] text-[11px]">
+        <div class="text-signal-warn uppercase tracking-eyebrow text-caption">
           Provider not yet supported
         </div>
         <p class="mt-1 text-ink">
@@ -2016,7 +2165,7 @@ async function onShared() {
         </p>
         <button
           type="button"
-          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent text-[11px] uppercase tracking-[0.18em] hover:bg-surface-2"
+          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent text-caption uppercase tracking-eyebrow hover:bg-surface-2"
           @click="gotoProviders"
         >
           Configure providers
@@ -2030,18 +2179,18 @@ async function onShared() {
       >
         <div class="max-w-md text-center">
           <div
-            class="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-md border border-accent-hairline bg-surface-1 text-accent text-3xl"
+            class="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-md border border-accent-hairline bg-surface-1 text-accent text-hero"
             aria-hidden="true"
           >
             +
           </div>
-          <h2 class="font-ui text-xl font-semibold text-ink">
+          <h2 class="font-ui text-title font-semibold text-ink">
             Start your first conversation
           </h2>
           <p class="mt-2 font-ui text-sm text-ink-muted">
             {{
               hasAnyProvider
-                ? 'Pick a model and start chatting — sessions live locally and persist across restarts.'
+                ? welcomeReadyHelp
                 : noProviderHelp
             }}
           </p>
@@ -2049,7 +2198,7 @@ async function onShared() {
             <button
               v-if="!hasAnyProvider"
               type="button"
-              class="rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-[0.18em] font-ui hover:bg-surface-2"
+              class="rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               @click="gotoProviders"
             >
               {{ servedMode ? 'Provider status' : 'Configure providers' }}
@@ -2057,7 +2206,7 @@ async function onShared() {
             <button
               v-else
               type="button"
-              class="rounded-md border border-accent bg-surface-1 text-accent px-4 py-2 text-xs uppercase tracking-[0.18em] font-ui hover:bg-surface-2"
+              class="rounded-md border border-accent bg-surface-1 text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               :data-testid="'welcome-new-session'"
               @click="openNewSession"
             >
@@ -2074,12 +2223,12 @@ async function onShared() {
       >
         <div class="max-w-md text-center">
           <div
-            class="font-ui text-[11px] uppercase tracking-[0.18em] text-ink-subtle"
+            class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle"
           >
             {{ sessionList.length }}
             {{ sessionList.length === 1 ? 'session' : 'sessions' }} ready
           </div>
-          <h2 class="mt-2 font-ui text-lg font-semibold text-ink">
+          <h2 class="mt-2 font-ui text-title font-semibold text-ink">
             Pick a session from the rail
           </h2>
           <p class="mt-1 font-ui text-sm text-ink-muted">
@@ -2088,7 +2237,7 @@ async function onShared() {
           </p>
           <button
             type="button"
-            class="mt-5 rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-[0.18em] font-ui hover:bg-surface-2"
+            class="mt-5 rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
             @click="openNewSession"
           >
             New session
@@ -2103,11 +2252,11 @@ async function onShared() {
       >
         <div class="max-w-md text-center">
           <div
-            class="font-ui text-[11px] uppercase tracking-[0.18em] text-signal-warn"
+            class="font-ui text-caption uppercase tracking-eyebrow text-signal-warn"
           >
             Gone
           </div>
-          <h2 class="mt-2 font-ui text-lg font-semibold text-ink">
+          <h2 class="mt-2 font-ui text-title font-semibold text-ink">
             This session doesn't exist
           </h2>
           <p class="mt-1 font-ui text-sm text-ink-muted">
@@ -2118,14 +2267,14 @@ async function onShared() {
             <button
               v-if="sessionList.length > 0"
               type="button"
-              class="rounded-md border border-border-muted text-ink px-4 py-2 text-xs uppercase tracking-[0.18em] font-ui hover:bg-surface-2"
+              class="rounded-md border border-border-muted text-ink px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               @click="router.push('/sessions')"
             >
               Back to sessions
             </button>
             <button
               type="button"
-              class="rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-[0.18em] font-ui hover:bg-surface-2"
+              class="rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               @click="openNewSession"
             >
               New session
@@ -2138,14 +2287,14 @@ async function onShared() {
       <template v-else>
         <div
           v-if="session.streamingTimedOut.value"
-          class="px-4 py-2 border-b border-signal-warn bg-surface-1 font-ui text-[12px] text-signal-warn"
+          class="px-4 py-2 border-b border-signal-warn bg-surface-1 font-ui text-small text-signal-warn"
           role="status"
         >
           waiting for stream… (no chunks received in 30s)
         </div>
         <div
           v-if="lastRememberError"
-          class="mx-4 my-2 rounded-md border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-warn"
+          class="mx-4 my-2 rounded-md border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-small text-signal-warn"
           role="alert"
           data-testid="remember-error-toast"
         >
@@ -2156,7 +2305,7 @@ async function onShared() {
             </p>
             <button
               type="button"
-              class="mt-2 font-ui text-[11px] rounded-sm border border-signal-warn px-2 py-1 hover:bg-surface-2"
+              class="mt-2 font-ui text-caption rounded-sm border border-signal-warn px-2 py-1 hover:bg-surface-2"
               data-testid="remember-error-open-memory-settings"
               @click="router.push('/settings')"
             >
@@ -2173,7 +2322,7 @@ async function onShared() {
         >
           <button
             type="button"
-            class="px-3 py-1 rounded-t-sm font-ui text-[11px] uppercase tracking-[0.18em] border-b-2"
+            class="px-3 py-1 rounded-t-sm font-ui text-caption uppercase tracking-eyebrow border-b-2"
             :class="
               activeTab === 'chat'
                 ? 'text-accent border-accent'
@@ -2186,7 +2335,7 @@ async function onShared() {
           </button>
           <button
             type="button"
-            class="px-3 py-1 rounded-t-sm font-ui text-[11px] uppercase tracking-[0.18em] border-b-2 flex items-center gap-1"
+            class="px-3 py-1 rounded-t-sm font-ui text-caption uppercase tracking-eyebrow border-b-2 flex items-center gap-1"
             :class="
               activeTab === 'artifacts'
                 ? 'text-accent border-accent'
@@ -2196,13 +2345,13 @@ async function onShared() {
             @click="activeTab = 'artifacts'"
           >
             <span>Artifacts</span>
-            <span class="text-ink-dim font-mono text-[10px]">
+            <span class="text-ink-dim font-mono text-eyebrow">
               ({{ sessionArtifacts.list.value.length }})
             </span>
           </button>
           <button
             type="button"
-            class="px-3 py-1 rounded-t-sm font-ui text-[11px] uppercase tracking-[0.18em] border-b-2"
+            class="px-3 py-1 rounded-t-sm font-ui text-caption uppercase tracking-eyebrow border-b-2"
             :class="
               activeTab === 'context'
                 ? 'text-accent border-accent'
@@ -2224,7 +2373,7 @@ async function onShared() {
                means. -->
           <span
             v-if="compactionOverheadVisible"
-            class="ml-auto px-3 py-1 font-ui text-[11px] tracking-[0.05em] text-ink-muted"
+            class="ml-auto px-3 py-1 font-ui text-caption tracking-meta text-ink-muted"
             data-testid="compaction-overhead-line"
             :title="`Running total across this app session; not specific to the conversation you're viewing.${compactionOverheadIndeterminate > 0 ? ` ${compactionOverheadIndeterminate} call(s) had no matching price entry and are excluded from the dollar total.` : ''}`"
           >
@@ -2242,7 +2391,7 @@ async function onShared() {
                auto-title call has run anywhere in this process. -->
           <span
             v-if="autoTitleOverheadVisible"
-            class="ml-auto px-3 py-1 font-ui text-[11px] tracking-[0.05em] text-ink-muted"
+            class="ml-auto px-3 py-1 font-ui text-caption tracking-meta text-ink-muted"
             data-testid="autotitle-overhead-line"
             :title="`Running total across this app session; not specific to the conversation you're viewing.${autoTitleOverheadIndeterminate > 0 ? ` ${autoTitleOverheadIndeterminate} call(s) had no matching price entry and are excluded from the dollar total.` : ''}`"
           >
@@ -2262,7 +2411,7 @@ async function onShared() {
                with no compacted history. -->
           <button
             type="button"
-            class="px-3 py-1 rounded-sm font-ui text-[11px] uppercase tracking-[0.18em] border"
+            class="px-3 py-1 rounded-sm font-ui text-caption uppercase tracking-eyebrow border"
             :class="[
               compactionOverheadVisible || autoTitleOverheadVisible ? '' : 'ml-auto',
               session.showFullHistory.value
@@ -2278,7 +2427,7 @@ async function onShared() {
         </div>
         <div
           v-if="lastArtifactError"
-          class="mx-4 my-2 rounded-md border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-warn"
+          class="mx-4 my-2 rounded-md border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-small text-signal-warn"
           role="alert"
         >
           {{ lastArtifactError }}
@@ -2292,12 +2441,13 @@ async function onShared() {
              knob (provider-implementation-uniformity-01KQ8V4F WP07). -->
         <div
           v-if="session.session.value && activeTab === 'chat' && activeReasoningStyle !== 'none'"
-          class="flex justify-end px-4 py-1 border-b border-hairline"
+          class="flex justify-end px-4 py-1 border-b border-border-muted"
         >
           <ReasoningControl
             :reasoning-style="activeReasoningStyle"
             :config="activeReasoningConfig"
             :session-id="sessionId"
+            :off-with-tools-note="activeReasoningOffWithToolsNote"
             @config-change="(cfg) => { activeReasoningConfig = cfg ?? undefined }"
           />
         </div>
@@ -2337,7 +2487,7 @@ async function onShared() {
                 :error-message="session.error.value"
                 :error-kind="session.errorKind.value"
                 :rememberable="memoryEnabled"
-                :saveable="true"
+                :saveable="saveArtifactAvailable"
                 :project-id="session.session.value?.projectId ?? ''"
                 :artifacts-by-message="artifactsByMessage"
                 :swept-count="session.sweptCount.value"
@@ -2373,7 +2523,7 @@ async function onShared() {
             :error-message="session.error.value"
             :error-kind="session.errorKind.value"
             :rememberable="memoryEnabled"
-            :saveable="true"
+            :saveable="saveArtifactAvailable"
             :project-id="session.session.value?.projectId ?? ''"
             :artifacts-by-message="artifactsByMessage"
             :swept-count="session.sweptCount.value"
@@ -2403,7 +2553,7 @@ async function onShared() {
                click silently do nothing. -->
           <div
             v-if="subagentControlError"
-            class="mx-4 mb-2 rounded-sm border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-danger"
+            class="mx-4 mb-2 rounded-sm border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-small text-signal-danger"
             role="alert"
             data-testid="subagent-control-error"
           >
@@ -2413,7 +2563,7 @@ async function onShared() {
                (FR-003: the error ref was set but never displayed). -->
           <div
             v-if="branchFromTurnError"
-            class="mx-4 mb-2 rounded-sm border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-danger"
+            class="mx-4 mb-2 rounded-sm border border-signal-danger bg-surface-1 px-3 py-2 font-ui text-small text-signal-danger"
             role="alert"
             data-testid="branch-from-turn-error"
           >
@@ -2427,7 +2577,7 @@ async function onShared() {
                session-full banner, which means the turn is over. -->
           <div
             v-if="session.overflowRecovery.value"
-            class="mx-4 mb-2 rounded-sm border border-border-muted bg-surface-1 px-3 py-2 font-ui text-[12px] text-ink-muted"
+            class="mx-4 mb-2 rounded-sm border border-border-muted bg-surface-1 px-3 py-2 font-ui text-small text-ink-muted"
             role="status"
             data-testid="overflow-recovery-notice"
           >
@@ -2443,7 +2593,7 @@ async function onShared() {
                server-side, so reopening the conversation recovers it. -->
           <div
             v-if="session.streamTruncated.value"
-            class="mx-4 mb-2 rounded-sm border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-[12px] text-signal-warn"
+            class="mx-4 mb-2 rounded-sm border border-signal-warn bg-surface-1 px-3 py-2 font-ui text-small text-signal-warn"
             role="status"
             data-testid="stream-truncated-notice"
           >
@@ -2487,7 +2637,7 @@ async function onShared() {
           >
             <thead>
               <tr
-                class="text-[10px] uppercase tracking-[0.18em] text-ink-subtle"
+                class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
               >
                 <th class="px-2 py-1.5 font-medium">Source</th>
                 <th class="px-2 py-1.5 font-medium">Title</th>
@@ -2504,19 +2654,19 @@ async function onShared() {
                 :data-testid="`session-artifacts-row-${a.id}`"
                 @click="openArtifactPreview(a)"
               >
-                <td class="px-2 py-1.5 text-ink-dim font-mono text-[11px]">
+                <td class="px-2 py-1.5 text-ink-dim font-mono text-caption">
                   {{ a.source }}
                 </td>
                 <td class="px-2 py-1.5 text-ink truncate max-w-[40ch]">
                   {{ a.title }}
                 </td>
-                <td class="px-2 py-1.5 text-ink-muted font-mono text-[11px]">
+                <td class="px-2 py-1.5 text-ink-muted font-mono text-caption">
                   {{ a.mimeType }}
                 </td>
-                <td class="px-2 py-1.5 text-ink-muted font-mono text-[11px]">
+                <td class="px-2 py-1.5 text-ink-muted font-mono text-caption">
                   {{ formatSize(a.byteSize) }}
                 </td>
-                <td class="px-2 py-1.5 text-ink-dim font-mono text-[11px]">
+                <td class="px-2 py-1.5 text-ink-dim font-mono text-caption">
                   {{ formatTimestamp(a.createdAt) }}
                 </td>
               </tr>
@@ -2534,16 +2684,23 @@ async function onShared() {
         <!-- footer status bar: muted model picker + context window meter -->
         <div
           v-if="activeProvider && allChoices.length > 0"
-          class="relative flex items-center justify-between gap-3 border-t border-border-muted bg-surface-0 px-4 py-1.5 font-ui text-[11px] text-ink-dim"
+          class="relative flex items-center justify-between gap-3 border-t border-border-muted bg-surface-0 px-4 py-1.5 font-ui text-caption text-ink-dim"
           data-testid="session-status-bar"
         >
+          <!-- A disclosure, not an ARIA menu: the list holds plain buttons
+               and no menu keyboard model (HARNESSUI-028, WAI-ARIA APG
+               disclosure pattern; WCAG 2.2 SC 4.1.2). -->
           <button
+            ref="switcherTrigger"
             type="button"
             class="flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 hover:bg-surface-2 hover:text-ink"
             :data-testid="'session-model-switcher'"
+            :aria-expanded="switcherOpen"
+            aria-controls="session-model-switcher-list"
             @click="toggleSwitcher"
+            @keydown.esc="closeSwitcher"
           >
-            <span class="uppercase tracking-[0.14em] text-ink-subtle">
+            <span class="uppercase tracking-eyebrow text-ink-subtle">
               model
             </span>
             <span class="font-mono text-ink-muted">
@@ -2551,7 +2708,7 @@ async function onShared() {
             </span>
             <span
               v-if="activeModelCachesPrompts"
-              class="rounded-sm border border-border-muted px-1 text-[10px] text-ink-subtle"
+              class="rounded-sm border border-border-muted px-1 text-eyebrow text-ink-subtle"
               title="Requests to this model mark the system prompt and loaded tools for the provider's prompt cache."
               data-testid="session-model-caches-prompts"
             >caches prompts</span>
@@ -2559,11 +2716,15 @@ async function onShared() {
           </button>
           <div
             v-if="switcherOpen"
+            id="session-model-switcher-list"
             class="absolute z-30 bottom-full mb-1 left-3 max-h-72 w-80 overflow-y-auto rounded-sm border border-border-muted bg-surface-1 shadow-lg"
-            role="menu"
+            role="group"
+            aria-label="Choose a model"
+            data-testid="session-model-switcher-list"
+            @keydown.esc="closeSwitcher"
           >
             <div
-              class="px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-ink-subtle border-b border-border-muted"
+              class="px-3 py-1.5 text-eyebrow uppercase tracking-eyebrow text-ink-subtle border-b border-border-muted"
             >
               {{
                 activeFamily ? `Same family (${activeFamily})` : 'Available'
@@ -2580,30 +2741,39 @@ async function onShared() {
                   ? 'text-accent'
                   : 'text-ink'
               "
+              :aria-current="c.providerId === activeProviderId && c.modelId === activeModelId ? 'true' : undefined"
               @click="pickModel(c.providerId, c.modelId)"
             >
               <div class="font-mono text-xs">{{ c.modelId }}</div>
-              <div class="text-[10px] text-ink-dim">
+              <div class="text-eyebrow text-ink-dim">
                 {{ c.providerName }}<template v-if="modelCachesPrompts(c.providerId, c.modelId)"> · caches prompts</template>
               </div>
             </button>
             <div
               v-if="otherFamilyChoices.length > 0"
-              class="px-3 py-1.5 text-[10px] uppercase tracking-[0.18em] text-ink-subtle border-t border-border-muted"
+              class="px-3 py-1.5 text-eyebrow uppercase tracking-eyebrow text-ink-subtle border-t border-border-muted"
             >
               Other families (cross-family blocked)
             </div>
+            <p
+              v-if="otherFamilyChoices.length > 0"
+              class="px-3 pb-1 text-eyebrow text-ink-dim"
+              data-testid="session-model-switcher-blocked-reason"
+            >
+              Switching family mid-conversation would change tokenisers. Start a new session to use one of these.
+            </p>
             <div
               v-for="c in otherFamilyChoices"
               :key="`disabled-${c.providerId}::${c.modelId}`"
               class="block w-full px-3 py-1.5 text-left text-sm font-ui text-ink-dim opacity-60 cursor-not-allowed"
+              aria-disabled="true"
               :title="
                 `Different family (${c.family}) — would swap tokenisers ` +
                 `mid-conversation. Start a new session to use this model.`
               "
             >
               <div class="font-mono text-xs">{{ c.modelId }}</div>
-              <div class="text-[10px]">
+              <div class="text-eyebrow">
                 {{ c.providerName }} · {{ c.family }}
               </div>
             </div>
@@ -2647,7 +2817,7 @@ async function onShared() {
                 : 'Context window size unknown for this model'"
           >
             <span
-              class="uppercase tracking-[0.14em]"
+              class="uppercase tracking-eyebrow"
               :class="hasContextWindow ? 'text-ink-subtle' : 'text-ink-dim'"
             >
               context
@@ -2806,11 +2976,9 @@ async function onShared() {
     <AuthFailureToast :auto-resume-enabled="autoResumeOnKeyRotation" />
     <!-- model-fallback-routing-01NDFSEX04 WP05 — fallback-active indicator pill -->
     <FallbackActivePill />
-    <!-- WP08 — universal permission modals (one per family) -->
-    <BashPermissionModal />
-    <FilesystemPermissionModal />
-    <CredentialPermissionModal />
-    <ToolPermissionModal />
+    <!-- The four family permission modals live in App.vue (HARNESSUI-005):
+         a prompt raised while the user is on another route must still be
+         answerable. -->
     <MigrationToast />
     <ArtifactPreview
       :open="artifactPreviewOpen"
@@ -2829,6 +2997,15 @@ async function onShared() {
       @shared="onShared"
     />
     <!-- Remote purge confirm (fleet-enforcement-truth-01PMZ505 WP13) -->
+    <TextPromptDialog
+      :open="saveArtifactTarget !== null"
+      title="Save as artifact"
+      label="Title"
+      :initial-value="saveArtifactSuggested"
+      confirm-label="Save"
+      @confirm="confirmSaveArtifact"
+      @cancel="saveArtifactTarget = null"
+    />
     <ConfirmDialog
       v-bind="confirmState"
       @confirm="confirmState.resolve(true)"

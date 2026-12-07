@@ -18,9 +18,10 @@ import (
 )
 
 // TestFleetConfigPullStatus_V2DecodeReport drives a REAL fleet.ConfigPoller
-// whose disk cache holds a v2 envelope signed with a pinned key: Start
-// re-verifies it (real file, real signature) and the projection carries the
-// report. No client → nothing is fetched or applied.
+// whose disk cache holds a v2 envelope signed with a pinned key plus the
+// persisted bundle id: Start's restore (restoreCachedBundle, on the poller
+// goroutine) re-verifies it (real file, real signature) and re-applies it,
+// and the projection carries the report. No client → nothing is fetched.
 func TestFleetConfigPullStatus_V2DecodeReport(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -42,16 +43,26 @@ func TestFleetConfigPullStatus_V2DecodeReport(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dataDir, "fleet", "bundle.json"), envelope, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(dataDir, "fleet", "bundle_id.txt"), []byte("7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	state := &fleetState{}
 	poller := fleet.NewConfigPoller(nil, dataDir, &compositeConfigApplier{state: state})
 	poller.SetBuildVersion("v0.95.0")
 	state.configPoller = poller
 	api := &API{fleet: state}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	poller.Start(ctx)
 	defer poller.Stop()
+	// The cache is restored on the poller goroutine before the first round.
+	for deadline := time.Now().Add(2 * time.Second); !poller.Status().Polled; {
+		if time.Now().After(deadline) {
+			t.Fatalf("first round never finished: %+v", poller.Status())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 
 	cs, err := api.FleetConfigPullStatus(context.Background())
 	if err != nil {

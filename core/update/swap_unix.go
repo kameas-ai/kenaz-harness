@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // Swap on macOS/Linux: rename the staged artifact over the running
@@ -42,6 +44,7 @@ func (realSwapper) Restart(ctx context.Context, newBinaryPath string) error {
 	_ = ctx
 	args := os.Args[1:]
 	cmd := exec.Command(newBinaryPath, args...)
+	cmd.Env = childenv.Environ()
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

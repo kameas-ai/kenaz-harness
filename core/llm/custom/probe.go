@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	llm "github.com/kameas-ai/kenaz-harness/core/llm"
 )
 
 // ProbeRequest carries the parameters for a capability probe.
@@ -56,20 +59,46 @@ func NewProber(httpc *http.Client) *Prober {
 }
 
 const probeStepTimeout = 5 * time.Second
-const probeModel = "gpt-3.5-turbo" // fallback when ProbeRequest.Model is empty
+
+// ErrProbeModelRequired means the probe had no model to test with: none was
+// given and the endpoint's /models listed none (HARNESSBE-007). The probe
+// used to fall back to "gpt-3.5-turbo", which OpenAI shut down on
+// 2026-10-23 and most OpenAI-compatible servers never served, so every
+// capability came back false or unknown for a reason that had nothing to
+// do with the endpoint.
+var ErrProbeModelRequired = errors.New("custom-openai probe: no model to probe with; enter a model id (the endpoint's /models listed none)")
+
+// probeModelFor returns req.Model, or the first model the endpoint lists.
+func (p *Prober) probeModelFor(ctx context.Context, req ProbeRequest) (string, error) {
+	if m := strings.TrimSpace(req.Model); m != "" {
+		return m, nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, probeStepTimeout)
+	defer cancel()
+	models, err := (&Adapter{httpc: p.httpc}).ListModelsForEndpoint(lctx, req.BaseURL, req.AuthScheme, req.AuthHeader, req.Cred)
+	var authErr *llm.ErrAuth
+	if errors.As(err, &authErr) {
+		// A rejected credential is the answer, not a missing model.
+		return "", fmt.Errorf("custom-openai probe: auth failed (status=%d)", authErr.Status)
+	}
+	if err != nil || len(models) == 0 {
+		return "", ErrProbeModelRequired
+	}
+	return models[0].ID, nil
+}
 
 // Probe executes the full three-step probe and returns a ProbeResult.
 // The ctx should have a deadline of at most 15s.
 func (p *Prober) Probe(ctx context.Context, req ProbeRequest) ProbeResult {
 	matrix := NewCapabilityMatrix(req.BaseURL)
 
-	model := req.Model
-	if model == "" {
-		model = probeModel
-	}
 	chatURL, err := ChatEndpoint(req.BaseURL)
 	if err != nil {
 		return ProbeResult{Matrix: matrix, Err: fmt.Errorf("custom-openai probe: %w", err)}
+	}
+	model, err := p.probeModelFor(ctx, req)
+	if err != nil {
+		return ProbeResult{Matrix: matrix, Err: err}
 	}
 
 	// Step 1: Auth + streaming check.
@@ -78,8 +107,11 @@ func (p *Prober) Probe(ctx context.Context, req ProbeRequest) ProbeResult {
 
 	streaming, streamingUsage, authErr := p.probeStreaming(step1Ctx, chatURL, model, req)
 	if authErr != nil {
-		// Auth failure → abort; do not save partial matrix.
-		return ProbeResult{Matrix: matrix, Err: authErr}
+		// Auth failure → abort; do not save partial matrix. The verdict
+		// can carry the server's error message, which may echo the
+		// credential (under a user-chosen header name) or the URL's
+		// userinfo/query — scrub the exact secret material out of it.
+		return ProbeResult{Matrix: matrix, Err: scrubError(authErr, llm.RequestSecrets(req.BaseURL, req.Cred))}
 	}
 	matrix.Streaming = streaming
 	matrix.StreamingUsage = streamingUsage
@@ -112,7 +144,7 @@ func (p *Prober) probeStreaming(ctx context.Context, chatURL, model string, req 
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, chatURL, bytes.NewReader(data))
 	if err != nil {
-		return CapabilityValueUnknown, CapabilityValueUnknown, err
+		return CapabilityValueUnknown, CapabilityValueUnknown, llm.RedactURLError(err)
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
@@ -124,15 +156,19 @@ func (p *Prober) probeStreaming(ctx context.Context, chatURL, model string, req 
 
 	resp, err := p.httpc.Do(httpReq)
 	if err != nil {
-		return CapabilityValueUnknown, CapabilityValueUnknown, fmt.Errorf("custom-openai probe step1: %w", err)
+		return CapabilityValueUnknown, CapabilityValueUnknown, fmt.Errorf("custom-openai probe step1: %w", llm.RedactURLError(err))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == 401 || resp.StatusCode == 403 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		msg := extractErrorMessage(body)
+		if msg == "" {
+			return CapabilityValueUnknown, CapabilityValueUnknown,
+				fmt.Errorf("custom-openai probe: auth failed (status=%d)", resp.StatusCode)
+		}
 		return CapabilityValueUnknown, CapabilityValueUnknown,
-			fmt.Errorf("custom-openai probe: auth failed (status=%d): %s", resp.StatusCode, msg)
+			&ProbeAuthError{Status: resp.StatusCode, Message: msg}
 	}
 	if resp.StatusCode != 200 {
 		return CapabilityValueFalse, CapabilityValueUnknown, nil
@@ -210,7 +246,7 @@ func (p *Prober) probeToolCalling(ctx context.Context, chatURL, model string, re
 
 	resp, err := p.httpc.Do(httpReq)
 	if err != nil {
-		return CapabilityValueUnknown, err
+		return CapabilityValueUnknown, llm.RedactURLError(err)
 	}
 	defer resp.Body.Close()
 
@@ -232,3 +268,33 @@ func (p *Prober) probeToolCalling(ctx context.Context, chatURL, model string, re
 	}
 }
 
+// scrubbedError replaces err's text with a secret-scrubbed copy while
+// keeping err in the chain, so errors.As / errors.Is see the original
+// typed error.
+type scrubbedError struct {
+	msg string
+	err error
+}
+
+func (e *scrubbedError) Error() string { return e.msg }
+func (e *scrubbedError) Unwrap() error { return e.err }
+
+func scrubError(err error, secrets []string) error {
+	if err == nil {
+		return nil
+	}
+	return &scrubbedError{msg: llm.ScrubSecrets(err.Error(), secrets...), err: err}
+}
+
+// ProbeAuthError is the probe's step-1 401/403 verdict. Error() keeps the
+// pre-existing text (the desktop Probe button shows it); Status lets a
+// caller that must not echo the server's body — the served boot log —
+// classify the failure without reading Message.
+type ProbeAuthError struct {
+	Status  int
+	Message string
+}
+
+func (e *ProbeAuthError) Error() string {
+	return fmt.Sprintf("custom-openai probe: auth failed (status=%d): %s", e.Status, e.Message)
+}
