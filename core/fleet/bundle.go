@@ -294,6 +294,20 @@ type BundleModelPrefs struct {
 	// ProviderAllowlist is the set of provider names the fleet admin permits.
 	// nil means "no fleet restriction".
 	ProviderAllowlist []string `json:"provider_allowlist,omitempty"`
+	// AllowUserCredentials and CredentialRefs are signed by Fleet
+	// (kenaz-fleet service/config_bundle.go BundleModelPrefs). They must be
+	// mirrored here, in Fleet's order, even before the harness acts on them:
+	// Verify re-marshals this struct, so a signed field missing here drops
+	// the whole bundle with ErrInvalidSignature. Both are omitempty, so
+	// bundles that don't set them sign exactly the bytes they did before.
+	//
+	// AllowUserCredentials lets members use their own provider credentials
+	// (provider-credentials-01NPCRED01 §1a). nil = unset. Not enforced yet.
+	AllowUserCredentials *bool `json:"allow_user_credentials,omitempty"`
+	// CredentialRefs maps provider → credential_id (UUID), the org/team
+	// default credential per provider. References only, never secrets. Not
+	// consumed yet.
+	CredentialRefs map[string]string `json:"credential_refs,omitempty"`
 }
 
 // bundleSigningPayload is the shape marshalled to produce the signature input.
