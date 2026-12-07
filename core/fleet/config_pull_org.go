@@ -123,6 +123,9 @@ func (p *ConfigPoller) syncOrg(ctx context.Context) bool {
 	p.errKind = ""
 	p.keyUnknown = false
 	p.orgPaused = false
+	// The decode report (unknown / unenforceable settings) described the
+	// previous org's bundle.
+	p.setDecodeReportLocked(nil)
 	applier := p.applier
 	p.mu.Unlock()
 

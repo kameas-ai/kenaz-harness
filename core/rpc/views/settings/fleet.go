@@ -1868,18 +1868,25 @@ func (a *API) FleetConfigPullStatus(_ context.Context) (FleetConfigPullStatusVie
 		}, nil
 	}
 	st := p.Status()
-	return FleetConfigPullStatusView{
+	view := FleetConfigPullStatusView{
 		LastAppliedID:             st.LastAppliedID,
 		LastAppliedAt:             st.LastAppliedAt,
 		LastError:                 st.LastError,
 		Source:                    st.Source,
 		BundleChecksum:            st.BundleChecksum,
 		ConfigDistributionEnabled: enabled,
+		UpdateRequired:            st.UpdateRequired,
+		UnknownSettingsCount:      st.UnknownFieldCount,
+		UnknownSettings:           st.UnknownFields,
 		FleetRulesActive:          len(rules) > 0 || mcpActive,
 		FleetCedarRules:           rules,
 		MCPAllowlistActive:        mcpActive,
 		MCPRecipesBlocked:         a.blockedMCPRecipes(),
-	}, nil
+	}
+	for _, u := range st.UnenforceableFields {
+		view.UnenforceableSettings = append(view.UnenforceableSettings, FleetUnenforceableSettingView{Name: u.Name, MinVersion: u.MinVersion})
+	}
+	return view, nil
 }
 
 // activeFleetRules reports the fleet Cedar rules in force (team_rule_ids,
