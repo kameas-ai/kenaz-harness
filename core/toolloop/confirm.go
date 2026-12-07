@@ -318,6 +318,7 @@ func (b *ConfirmBus) Resolve(sessionID, callID string, d ConfirmDecision) error 
 	if !ok {
 		return ErrUnknownConfirmation
 	}
+	d = reviewableDecision(entry.req, d)
 	// Buffered send: the awaiting goroutine may already have left via
 	// context cancellation, in which case the decision is discarded.
 	select {
@@ -325,6 +326,26 @@ func (b *ConfirmBus) Resolve(sessionID, callID string, d ConfirmDecision) error 
 	default:
 	}
 	return nil
+}
+
+// ArgsIncompleteDenyReason is the denial a call gets when it was
+// approved although its dialog couldn't show all of its arguments.
+const ArgsIncompleteDenyReason = "denied: too many arguments to show for review"
+
+// reviewableDecision refuses to approve a call whose dialog couldn't show
+// every argument (DisplayArgs appended an "N more not shown" marker):
+// approving it would run input nobody saw. The check is here, where every
+// client's answer arrives (the desktop dialog, served mode, a mobile
+// app, approve-all), not only in one UI. The approval becomes a denial,
+// and with it any "remember" choice is ignored (see ConfirmDecision).
+func reviewableDecision(req ConfirmRequest, d ConfirmDecision) ConfirmDecision {
+	if d.Approved && ArgsIncomplete(req.Args) {
+		logging.L().Warn("toolloop.confirm.approval_refused_args_incomplete",
+			"session_id", req.SessionID, "call_id", req.CallID,
+			"server", req.Server, "tool", req.Tool)
+		return ConfirmDecision{Approved: false, Reason: ArgsIncompleteDenyReason}
+	}
+	return d
 }
 
 // Cancel resolves one parked call as a denial. This is the path for
@@ -371,7 +392,7 @@ func (b *ConfirmBus) ResolveBatch(batchID string, d ConfirmDecision) int {
 
 	for _, entry := range victims {
 		select {
-		case entry.ch <- d:
+		case entry.ch <- reviewableDecision(entry.req, d):
 		default:
 		}
 	}

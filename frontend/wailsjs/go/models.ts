@@ -9845,6 +9845,7 @@ export namespace toolloop {
 	    value: string;
 	    truncated?: boolean;
 	    redacted?: boolean;
+	    omitted?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConfirmArg(source);
@@ -9857,6 +9858,7 @@ export namespace toolloop {
 	        this.value = source["value"];
 	        this.truncated = source["truncated"];
 	        this.redacted = source["redacted"];
+	        this.omitted = source["omitted"];
 	    }
 	}
 	export class ConfirmRequest {
