@@ -65,10 +65,14 @@ func TestDisplayArgs_InvisibleCharactersEscaped(t *testing.T) {
 	if l := byName["list"]; !strings.Contains(l.Value, `a\u{2066}b`) {
 		t.Fatalf("isolate inside a JSON value not escaped: %q", l.Value)
 	}
-	// Plain text, including non-ASCII letters and emoji without joiners,
-	// is untouched.
-	plain := DisplayArgs(map[string]any{"name": "Zoë 🚀 日本"})
-	if plain[0].Value != "Zoë 🚀 日本" {
+	// Default-ignorable fillers that aren't Cf are escaped too.
+	if got := escapeInvisible("a\u3164b\u034Fc"); got != `a\u{3164}b\u{34F}c` {
+		t.Fatalf("Hangul filler / CGJ not escaped: %q", got)
+	}
+	// Plain text, including non-ASCII letters, emoji without joiners and an
+	// emoji variation selector, is untouched.
+	plain := DisplayArgs(map[string]any{"name": "Zoë 🚀 日本 ❤\uFE0F"})
+	if plain[0].Value != "Zoë 🚀 日本 ❤\uFE0F" {
 		t.Fatalf("plain text changed: %q", plain[0].Value)
 	}
 }

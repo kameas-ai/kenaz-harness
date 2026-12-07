@@ -141,7 +141,7 @@ func DisplayArgs(args map[string]any) []ConfirmArg {
 		if !ok {
 			// A value the pipeline could not process is withheld,
 			// never shown raw.
-			out = append(out, ConfirmArg{Name: name, Kind: jsonKind(args[name]), Value: "(value withheld: could not be redacted)", Redacted: true})
+			out = append(out, ConfirmArg{Name: escapeInvisible(name), Kind: jsonKind(args[name]), Value: "(value withheld: could not be redacted)", Redacted: true})
 			continue
 		}
 		out = append(out, arg)
@@ -175,10 +175,22 @@ func ArgsIncomplete(args []ConfirmArg) bool {
 // characters) visible as \u{XXXX}. Unescaped, they let an argument read
 // differently from what it is: an RLO can make "exe.txt" display as
 // "txt.exe", and a zero-width space makes two names look identical.
+//
+// Also escaped: the other default-ignorable code points (Hangul fillers,
+// the combining grapheme joiner, U+17B4/5), which render as nothing too.
+// Variation selectors are left alone: they're default-ignorable but only
+// pick a glyph style (the emoji form of ❤), so they can't hide text.
+func invisible(r rune) bool {
+	if unicode.Is(unicode.Cf, r) {
+		return true
+	}
+	return unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) && !unicode.Is(unicode.Variation_Selector, r)
+}
+
 func escapeInvisible(s string) string {
 	clean := true
 	for _, r := range s {
-		if unicode.Is(unicode.Cf, r) {
+		if invisible(r) {
 			clean = false
 			break
 		}
@@ -189,7 +201,7 @@ func escapeInvisible(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 16)
 	for _, r := range s {
-		if unicode.Is(unicode.Cf, r) {
+		if invisible(r) {
 			b.WriteString(`\u{`)
 			b.WriteString(strings.ToUpper(strconv.FormatInt(int64(r), 16)))
 			b.WriteByte('}')
