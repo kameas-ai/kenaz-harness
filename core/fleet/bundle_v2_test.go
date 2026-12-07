@@ -359,3 +359,90 @@ func TestConfigPoller_V2_406UpdateRequired(t *testing.T) {
 		t.Error("UpdateRequired survived a verified bundle")
 	}
 }
+
+// legacyFormOf returns the legacy v1 body of the bundle inside envelope:
+// the same bundle, signed the v1 way with the fixture key.
+func legacyFormOf(t *testing.T, envelope []byte) []byte {
+	t.Helper()
+	pub, priv := bundleV2FixtureKey()
+	vb, err := VerifyEnvelopeBytes(envelope, []ed25519.PublicKey{pub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lb := *vb.Bundle
+	lb.Signature = ""
+	if err := SignBundleForTesting(&lb, priv); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(&lb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// The v1→v2 transition: a device holding legacy bundle N sends the legacy
+// checksum, which never matches hex(SHA-256(P)), so a v2 Fleet re-delivers
+// bundle N as an envelope. That one re-delivery is applied (and ACKed and
+// cached as the envelope), not rejected as a replay. Afterwards bundle N is
+// in force as v2, and a second delivery of N is a replay again.
+func TestConfigPoller_V2_TransitionFromLegacySameID(t *testing.T) {
+	env := readV2Fixture(t, "a_valid.json") // id 10
+	fake := &fakeEnvelopeFleet{legacy: legacyFormOf(t, env), oldFleet: true}
+	applier := &fakeApplier{}
+	dataDir := t.TempDir()
+	p := newV2Poller(t, fake, applier, dataDir)
+	if err := p.poll(context.Background()); err != nil {
+		t.Fatalf("legacy poll: %v", err)
+	}
+	if st := p.Status(); st.LastAppliedID != 10 {
+		t.Fatalf("legacy bundle not applied: %+v", st)
+	}
+
+	// Fleet deploys v2 and serves the same bundle as an envelope.
+	fake.set(func(f *fakeEnvelopeFleet) { f.oldFleet, f.envelope = false, env })
+	if err := p.poll(context.Background()); err != nil {
+		t.Fatalf("the transition re-delivery was rejected: %v", err)
+	}
+	st := p.Status()
+	if st.LastAppliedID != 10 || st.LastError != "" || st.LastErrorKind != "" {
+		t.Fatalf("after the transition: %+v", st)
+	}
+	vb, err := VerifyEnvelopeBytes(env, FleetSigningKeys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.BundleChecksum != vb.Checksum() {
+		t.Fatalf("checksum = %s, want the v2 checksum", st.BundleChecksum)
+	}
+	if raw, err := os.ReadFile(bundleBodyPath(dataDir)); err != nil || string(raw) != string(env) {
+		t.Fatalf("the cache wasn't upgraded to the envelope (err %v)", err)
+	}
+	if _, acks := fake.snapshot(); len(acks) < 2 || acks[len(acks)-1] != 10 {
+		t.Fatalf("acks = %v, want the transition re-delivery ACKed", acks)
+	}
+
+	// Once v2 is in force, the same id is a replay again.
+	p.mu.Lock()
+	p.checksum = "" // force a 200 instead of a 304
+	p.mu.Unlock()
+	if err := p.poll(context.Background()); !errors.Is(err, ErrBundleIDNonMonotonic) {
+		t.Fatalf("second v2 delivery of the same id: err = %v, want ErrBundleIDNonMonotonic", err)
+	}
+}
+
+// A device whose bundle N came as v2 doesn't accept N again (no transition).
+func TestConfigPoller_V2_SameIDNotAcceptedWhenV2InForce(t *testing.T) {
+	env := readV2Fixture(t, "a_valid.json")
+	fake := &fakeEnvelopeFleet{envelope: env}
+	p := newV2Poller(t, fake, &fakeApplier{}, t.TempDir())
+	if err := p.poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	p.mu.Lock()
+	p.checksum = ""
+	p.mu.Unlock()
+	if err := p.poll(context.Background()); !errors.Is(err, ErrBundleIDNonMonotonic) {
+		t.Fatalf("err = %v, want ErrBundleIDNonMonotonic", err)
+	}
+}

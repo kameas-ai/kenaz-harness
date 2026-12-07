@@ -83,7 +83,7 @@ func TestUnenforceableFields(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
-	for _, dev := range []string{"", "dev"} {
+	for _, dev := range []string{"", "dev", "v0.0.0-dev.1a2b3c4", "0.0.0-dev.deadbeef"} {
 		if got := unenforceableFields(mins, dev); got != nil {
 			t.Errorf("build %q: got %+v, want nil", dev, got)
 		}

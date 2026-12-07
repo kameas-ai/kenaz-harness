@@ -168,6 +168,7 @@ func (p *ConfigPoller) restoreCachedBundle(ctx context.Context) {
 		p.checksum = checksum
 	}
 	p.setDecodeReportLocked(vb) // nil (legacy) clears it
+	p.legacyInForce = vb == nil
 	p.mu.Unlock()
 	logging.L().Info("fleet.config_poller.cache_reapplied", "bundle_id", id)
 }

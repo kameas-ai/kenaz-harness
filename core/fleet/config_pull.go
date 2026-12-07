@@ -152,13 +152,15 @@ type UnenforceableField struct {
 }
 
 // unenforceableFields compares a bundle's min_client_versions against this
-// build's version. A build version that is not semver ("dev", "", a local
-// build) is treated as current: it reports nothing, since it cannot be
-// placed on the release line. A malformed minimum IS reported — the build
-// cannot show it meets a minimum it cannot read.
+// build's version. A build that can't be placed on the release line is
+// treated as current and reports nothing: a non-semver version ("dev", "",
+// a local build) or a dev-channel build (release.yml stamps push-to-main
+// builds v0.0.0-dev.<sha>, built from main, which is newer than any tag). A
+// malformed minimum IS reported — the build cannot show it meets a minimum
+// it cannot read.
 func unenforceableFields(mins map[string]string, buildVersion string) []UnenforceableField {
 	bv := ensureSemverV(buildVersion)
-	if len(mins) == 0 || !semver.IsValid(bv) {
+	if len(mins) == 0 || !semver.IsValid(bv) || strings.HasPrefix(semver.Prerelease(bv), "-dev") {
 		return nil
 	}
 	var out []UnenforceableField
@@ -232,6 +234,15 @@ type ConfigPoller struct {
 	// waiting for a new bundle. reapplyID is that bundle id (0 = none).
 	buildVersion string
 	reapplyID    int64
+
+	// legacyInForce: the bundle in force (lastAppliedID) was received as a
+	// legacy v1 body, or its form is unknown (state from an older build).
+	// When Fleet switches to v2 it serves that SAME bundle id as an
+	// envelope, because the legacy checksum the client sends never matches
+	// hex(SHA-256(P)). That one transition re-delivery is accepted instead of
+	// being rejected as a replay: the bundle was already accepted here, and
+	// the envelope is re-verified before it is applied.
+	legacyInForce bool
 
 	// afterPoll runs after every poll round, whatever its outcome (the
 	// catalog revocation sweep piggybacks this cadence — no timer of its
@@ -343,6 +354,8 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 		p.orgID = loadBundleOrg(p.dataDir)
 		p.lastAppliedID = id
 		p.checksum = cs
+		// Unknown form until restoreCachedBundle verifies a v2 cache.
+		p.legacyInForce = id > 0
 		if id > 0 {
 			p.source = "cache"
 			meta := loadBundleApplyMeta(p.dataDir)
@@ -626,6 +639,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		// (a replay of a bundle this device already accepted is harmless).
 		lastID = p.reapplyID - 1
 	}
+	appliedID, legacyInForce := p.lastAppliedID, p.legacyInForce
 	p.mu.RUnlock()
 
 	// Two verification paths during the transition (spec §6 R2):
@@ -642,7 +656,13 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 	case BundleEnvelopeFormatV2:
 		vb, verr = VerifyEnvelopeBytes(body, keys)
 		if verr == nil {
-			verr = checkBundleIDMonotonic(vb.Bundle.BundleID, lastID)
+			guard := lastID
+			if legacyInForce && appliedID > 0 && vb.Bundle.BundleID == appliedID && guard >= appliedID {
+				// The v1→v2 transition re-delivers the bundle in force as an
+				// envelope (see legacyInForce): accept that id once.
+				guard = appliedID - 1
+			}
+			verr = checkBundleIDMonotonic(vb.Bundle.BundleID, guard)
 		}
 		if verr == nil {
 			b = vb.Bundle
@@ -716,6 +736,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		p.errKind = ""
 		p.orgPaused = false
 		p.reapplyID = 0
+		p.legacyInForce = format == ""
 	} else {
 		// Surface the error set but leave ID + checksum untouched.
 		msgs := make([]string, 0, len(applyErrs))
