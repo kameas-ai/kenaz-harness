@@ -1744,6 +1744,12 @@ export interface ToolConfirmArg {
   truncated?: boolean;
   /** Part of this value was replaced by a redaction placeholder. */
   redacted?: boolean;
+  /**
+   * Set only on the "N more not shown" marker (kind "omitted") the server
+   * appends when a call has more arguments than the dialog carries. Such
+   * a call can't be approved: the server turns an approval into a denial.
+   */
+  omitted?: number;
 }
 
 export interface ToolConfirmPending {

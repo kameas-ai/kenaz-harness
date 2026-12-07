@@ -191,6 +191,26 @@ function dropRows(callIDs: string[]) {
 const PREVIEW_CHARS = 240;
 const PREVIEW_LINES = 4;
 
+/**
+ * A row whose arguments the server couldn't all include (it appended an
+ * "N more not shown" marker). Approving it would run input nobody saw, so
+ * Approve, Always allow and Approve all are off for it; the server refuses
+ * such an approval anyway.
+ */
+function argsIncomplete(row: ToolConfirmPending): boolean {
+  return (row.args ?? []).some((a) => a.kind === 'omitted' || (a.omitted ?? 0) > 0);
+}
+
+function shownArgs(row: ToolConfirmPending): ToolConfirmArg[] {
+  return (row.args ?? []).filter((a) => a.kind !== 'omitted');
+}
+
+function omittedCount(row: ToolConfirmPending): number {
+  return (row.args ?? []).reduce((n, a) => n + (a.kind === 'omitted' ? (a.omitted ?? 0) : 0), 0);
+}
+
+const anyIncomplete = computed(() => activeRows.value.some(argsIncomplete));
+
 function needsExpand(arg: ToolConfirmArg): boolean {
   return arg.value.length > PREVIEW_CHARS || arg.value.split('\n').length > PREVIEW_LINES;
 }
@@ -399,6 +419,7 @@ async function run<T>(fn: () => Promise<T>, onDone: () => void) {
 }
 
 async function approve(row: ToolConfirmPending) {
+  if (argsIncomplete(row)) return;
   disarmAll();
   await run(
     () =>
@@ -429,6 +450,7 @@ async function deny(row: ToolConfirmPending) {
  * hit by reflex; an arming step is the same intent in the time domain.
  */
 async function alwaysAllow(row: ToolConfirmPending) {
+  if (argsIncomplete(row)) return;
   if (!isArmed(row.call_id)) {
     // Arming a row disarms whatever was armed before it.
     armedAlways.value = row.call_id;
@@ -442,6 +464,7 @@ async function alwaysAllow(row: ToolConfirmPending) {
 }
 
 async function approveAll() {
+  if (anyIncomplete.value) return;
   disarmAll();
   const visible = [...activeRows.value];
   if (visible.length === 0) return;
@@ -612,7 +635,7 @@ defineExpose({
                 :data-testid="`confirm-tool-args-${row.call_id}`"
               >
                 <div
-                  v-for="arg in row.args"
+                  v-for="arg in shownArgs(row)"
                   :key="arg.name"
                   class="min-w-0"
                   :data-testid="`confirm-tool-arg-${row.call_id}-${arg.name}`"
@@ -646,8 +669,16 @@ defineExpose({
                   </div>
                 </div>
               </dl>
+              <p
+                v-if="argsIncomplete(row)"
+                class="mt-1.5 rounded-sm border border-signal-warn bg-surface-1 px-2 py-1 font-ui text-caption text-signal-warn"
+                role="alert"
+                :data-testid="`confirm-tool-args-omitted-${row.call_id}`"
+              >
+                {{ omittedCount(row).toLocaleString() }} more arguments not shown. Too many arguments to review, so this call can't be approved. Deny it.
+              </p>
               <div
-                v-else
+                v-else-if="!(row.args && row.args.length)"
                 class="mt-1 truncate font-ui text-caption text-ink-muted"
                 :data-testid="`confirm-tool-args-${row.call_id}`"
                 :title="row.args_summary"
@@ -697,7 +728,7 @@ defineExpose({
             <button
               type="button"
               class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
-              :disabled="submitting"
+              :disabled="submitting || argsIncomplete(row)"
               :data-testid="`confirm-tool-approve-${row.call_id}`"
               @click="approve(row)"
             >
@@ -738,7 +769,7 @@ defineExpose({
               :class="isArmed(row.call_id)
                 ? 'border-signal-warn bg-signal-warn/10 text-signal-warn'
                 : 'border-border-muted text-ink-subtle hover:bg-surface-1'"
-              :disabled="submitting"
+              :disabled="submitting || argsIncomplete(row)"
               :data-testid="`confirm-tool-always-${row.call_id}`"
               @click="alwaysAllow(row)"
             >
@@ -771,7 +802,8 @@ defineExpose({
           v-if="activeRows.length > 1"
           type="button"
           class="rounded-md border border-accent bg-accent/10 px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
-          :disabled="submitting"
+          :disabled="submitting || anyIncomplete"
+          :title="anyIncomplete ? 'A call here has too many arguments to review. Deny it first.' : undefined"
           data-testid="confirm-tool-approve-all"
           @click="approveAll"
         >

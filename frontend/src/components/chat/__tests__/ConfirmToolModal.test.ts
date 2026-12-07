@@ -392,6 +392,47 @@ describe('ConfirmToolModal', () => {
     w.unmount();
   });
 
+  // iOS parity report (kenaz-ios #58): a call with more arguments than the
+  // server carries must say so, and must not be approvable.
+  it('says how many arguments were left out and turns off every approve path', async () => {
+    const { w, confirm } = mountModal();
+    await flushPromises();
+    emit(row({
+      call_id: 'c1',
+      args: [
+        { name: 'a', kind: 'string', value: 'harmless' },
+        { name: '[more arguments]', kind: 'omitted', value: '3 more arguments not shown.', omitted: 3 },
+      ],
+    }));
+    emit(row({ call_id: 'c2', args: [{ name: 'b', kind: 'string', value: 'fine' }] }));
+    await flushPromises();
+    expect(q('confirm-tool-args-omitted-c1')!.textContent).toContain('3 more arguments not shown');
+    expect(q('confirm-tool-arg-c1-[more arguments]')).toBeNull();
+    expect(q('confirm-tool-arg-c1-a')).not.toBeNull();
+    const approve = q('confirm-tool-approve-c1') as HTMLButtonElement;
+    const always = q('confirm-tool-always-c1') as HTMLButtonElement;
+    const all = q('confirm-tool-approve-all') as HTMLButtonElement;
+    expect(approve.disabled).toBe(true);
+    expect(always.disabled).toBe(true);
+    expect(all.disabled).toBe(true);
+    // The complete row stays approvable on its own.
+    expect((q('confirm-tool-approve-c2') as HTMLButtonElement).disabled).toBe(false);
+    // Even a forced click approves nothing.
+    approve.disabled = false;
+    approve.click();
+    all.disabled = false;
+    all.click();
+    await flushPromises();
+    expect(confirm.resolve).not.toHaveBeenCalled();
+    expect(confirm.resolveAlways).not.toHaveBeenCalled();
+    expect(confirm.approveBatch).not.toHaveBeenCalled();
+    // Deny still works.
+    (q('confirm-tool-deny-c1') as HTMLButtonElement).click();
+    await flushPromises();
+    expect(confirm.resolve).toHaveBeenCalledWith('sess-1', 'c1', false, expect.any(String), false);
+    w.unmount();
+  });
+
   it('dismissal denies the whole batch — it never approves and never just hides', async () => {
     const { w, confirm } = mountModal();
     await flushPromises();

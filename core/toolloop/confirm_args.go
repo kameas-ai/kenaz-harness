@@ -6,7 +6,9 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/kameas-ai/kenaz-harness/core/event/redact"
@@ -47,7 +49,23 @@ type ConfirmArg struct {
 	// Redacted is true when the redaction rule replaced any part of
 	// this argument.
 	Redacted bool `json:"redacted,omitempty"`
+	// Omitted is set only on the marker entry DisplayArgs appends when a
+	// call has more than MaxConfirmArgs arguments: it is how many were
+	// left out (Kind is ConfirmArgKindOmitted, Name is
+	// ConfirmArgOmittedName). A call with omitted arguments can't be
+	// reviewed, so it can't be approved: ConfirmBus turns an approval of
+	// it into a denial (ConfirmRequest.ArgsIncomplete).
+	Omitted int `json:"omitted,omitempty"`
 }
+
+const (
+	// ConfirmArgKindOmitted is the Kind of the "N more not shown" marker.
+	ConfirmArgKindOmitted = "omitted"
+	// ConfirmArgOmittedName is the marker's Name. Brackets keep it from
+	// passing for a real argument name in a client that predates the
+	// marker.
+	ConfirmArgOmittedName = "[more arguments]"
+)
 
 const (
 	// MaxConfirmArgValueBytes bounds one argument's Value on the wire.
@@ -112,21 +130,86 @@ func DisplayArgs(args map[string]any) []ConfirmArg {
 		names = append(names, k)
 	}
 	sort.Strings(names)
+	omitted := 0
 	if len(names) > MaxConfirmArgs {
+		omitted = len(names) - MaxConfirmArgs
 		names = names[:MaxConfirmArgs]
 	}
-	out := make([]ConfirmArg, 0, len(names))
+	out := make([]ConfirmArg, 0, len(names)+1)
 	for _, name := range names {
 		arg, ok := displayOne(p, name, args[name])
 		if !ok {
 			// A value the pipeline could not process is withheld,
 			// never shown raw.
-			out = append(out, ConfirmArg{Name: name, Kind: jsonKind(args[name]), Value: "(value withheld: could not be redacted)", Redacted: true})
+			out = append(out, ConfirmArg{Name: escapeInvisible(name), Kind: jsonKind(args[name]), Value: "(value withheld: could not be redacted)", Redacted: true})
 			continue
 		}
 		out = append(out, arg)
 	}
+	if omitted > 0 {
+		// Never drop arguments silently: the dialog must say the call
+		// carries more than it shows, and the call can't be approved.
+		out = append(out, ConfirmArg{
+			Name:    ConfirmArgOmittedName,
+			Kind:    ConfirmArgKindOmitted,
+			Value:   strconv.Itoa(omitted) + " more arguments not shown. This call can't be reviewed in full, so it can't be approved here.",
+			Omitted: omitted,
+		})
+	}
 	return out
+}
+
+// ArgsIncomplete reports whether args (as DisplayArgs produced them) left
+// arguments out.
+func ArgsIncomplete(args []ConfirmArg) bool {
+	for _, a := range args {
+		if a.Kind == ConfirmArgKindOmitted || a.Omitted > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// escapeInvisible makes format characters (Unicode category Cf: bidi
+// overrides and isolates, zero-width spaces and joiners, the BOM, tag
+// characters) visible as \u{XXXX}. Unescaped, they let an argument read
+// differently from what it is: an RLO can make "exe.txt" display as
+// "txt.exe", and a zero-width space makes two names look identical.
+//
+// Also escaped: the other default-ignorable code points (Hangul fillers,
+// the combining grapheme joiner, U+17B4/5), which render as nothing too.
+// Variation selectors are left alone: they're default-ignorable but only
+// pick a glyph style (the emoji form of ❤), so they can't hide text.
+func invisible(r rune) bool {
+	if unicode.Is(unicode.Cf, r) {
+		return true
+	}
+	return unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) && !unicode.Is(unicode.Variation_Selector, r)
+}
+
+func escapeInvisible(s string) string {
+	clean := true
+	for _, r := range s {
+		if invisible(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 16)
+	for _, r := range s {
+		if invisible(r) {
+			b.WriteString(`\u{`)
+			b.WriteString(strings.ToUpper(strconv.FormatInt(int64(r), 16)))
+			b.WriteByte('}')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // DisplayArgsJSON is DisplayArgs for a call whose arguments arrive as
@@ -157,15 +240,15 @@ func displayOne(p *redact.Pipeline, name string, v any) (ConfirmArg, bool) {
 		return ConfirmArg{}, false
 	}
 	rv := back[name]
-	arg := ConfirmArg{Name: name, Kind: jsonKind(v), Redacted: !sum.NoOp}
+	arg := ConfirmArg{Name: escapeInvisible(name), Kind: jsonKind(v), Redacted: !sum.NoOp}
 	if s, isStr := rv.(string); isStr {
-		arg.Value = s
+		arg.Value = escapeInvisible(s)
 	} else {
 		b, err := json.MarshalIndent(rv, "", "  ")
 		if err != nil {
 			return ConfirmArg{}, false
 		}
-		arg.Value = string(b)
+		arg.Value = escapeInvisible(string(b))
 	}
 	if len(arg.Value) > MaxConfirmArgValueBytes {
 		arg.Value = headAndTail(arg.Value)
