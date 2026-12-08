@@ -598,9 +598,69 @@ func TestOldHostSeesOldBehaviour(t *testing.T) {
 
 // --- Change 3: task-scoped cancel ---------------------------------------------
 
-// A task.cancel naming another task is ignored: no reply, the running task is
-// untouched and completes normally.
-func TestCancelForOtherTaskIsIgnored(t *testing.T) {
+// fastPromptExecutor returns at once for the prompt "fast" and otherwise
+// defers to the gate, so one connection can finish task A and then hold B.
+type fastPromptExecutor struct{ *gateExecutor }
+
+func (f fastPromptExecutor) Generate(ctx context.Context, step, input string) (string, error) {
+	if input == "fast" {
+		return "out:fast", nil
+	}
+	return f.gateExecutor.Generate(ctx, step, input)
+}
+
+// waitForTaskKind waits for a frame of kind k for taskID.
+func waitForTaskKind(t *testing.T, msgs *[]map[string]any, mu *sync.Mutex, k, taskID string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, m := range snapshotMsgs(msgs, mu) {
+			if m["kind"] == k && m["task_id"] == taskID {
+				return m
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no %s frame for %s; got %v", k, taskID, snapshotMsgs(msgs, mu))
+	return nil
+}
+
+// A task.cancel naming a task this connection ran and that has ended (A
+// finished, B started, then A's Stop arrived) is ignored: B keeps running and
+// nothing is sent in reply.
+func TestCancelForEndedTaskIsIgnored(t *testing.T) {
+	g := newGateExecutor()
+	addr := startLivenessServer(t, fastPromptExecutor{g}, nil, nil)
+	conn := dialAndAuth(t, addr, "")
+	defer conn.Close()
+	msgs, mu, stop := readMessages(t, conn)
+	defer stop()
+
+	sendMsg(t, conn, map[string]any{"kind": "task.start", "task_id": "task-A", "prompt": "fast"})
+	waitForTaskKind(t, msgs, mu, "task.complete", "task-A")
+	sendMsg(t, conn, map[string]any{"kind": "task.start", "task_id": "task-B", "prompt": "p"})
+	g.waitStarted(t)
+	before := len(snapshotMsgs(msgs, mu))
+	sendMsg(t, conn, map[string]any{"kind": "task.cancel", "task_id": "task-A"}) // a Stop for the finished task
+	time.Sleep(150 * time.Millisecond)
+
+	if _, causes := g.snapshot(); len(causes) != 0 {
+		t.Fatalf("running task was cancelled by a cancel for an ended task: %v", causes)
+	}
+	for _, m := range snapshotMsgs(msgs, mu)[before:] {
+		if m["kind"] != "task.running" {
+			t.Fatalf("unexpected reply to a cancel for an ended task: %v", m)
+		}
+	}
+	close(g.release)
+	waitForTaskKind(t, msgs, mu, "task.complete", "task-B")
+}
+
+// Shipped hosts up to kenaz v1.50.3 echo the id of their most recent
+// DISPATCH in task.cancel. When a second task.start (B) was refused with
+// task_conflict while A ran, the user's Stop for A carries B's id. It must
+// still cancel A: an id this connection never accepted is not a stale Stop.
+func TestCancelWithRefusedTaskIDCancelsRunningTask(t *testing.T) {
 	g := newGateExecutor()
 	addr := startLivenessServer(t, g, nil, nil)
 	conn := dialAndAuth(t, addr, "")
@@ -608,22 +668,45 @@ func TestCancelForOtherTaskIsIgnored(t *testing.T) {
 	msgs, mu, stop := readMessages(t, conn)
 	defer stop()
 
-	sendMsg(t, conn, map[string]any{"kind": "task.start", "task_id": "task-B", "prompt": "p"})
+	sendMsg(t, conn, map[string]any{"kind": "task.start", "task_id": "task-A", "prompt": "p"})
 	g.waitStarted(t)
-	sendMsg(t, conn, map[string]any{"kind": "task.cancel", "task_id": "task-A"}) // a Stop for a finished task
-	time.Sleep(150 * time.Millisecond)
+	sendMsg(t, conn, map[string]any{"kind": "task.start", "task_id": "task-B", "prompt": "p"})
+	if m := waitForTaskKind(t, msgs, mu, "task.error", "task-B"); m["code"] != "task_conflict" {
+		t.Fatalf("second start: want task_conflict, got %v", m)
+	}
+	sendMsg(t, conn, map[string]any{"kind": "task.cancel", "task_id": "task-B"})
+	waitForTaskKind(t, msgs, mu, "task.cancelled", "task-A")
+	if causes := g.waitCauses(t, 1); !errors.Is(causes[0], errCancelRequested) {
+		t.Fatalf("cause = %v, want errCancelRequested", causes[0])
+	}
+}
 
-	if _, causes := g.snapshot(); len(causes) != 0 {
-		t.Fatalf("running task was cancelled by a cancel for another task: %v", causes)
+// An id that never ran on this connection (for example from an earlier
+// connection) cancels the running task, as before task-scoped cancel.
+func TestCancelWithUnknownTaskIDCancels(t *testing.T) {
+	g := newGateExecutor()
+	addr := startLivenessServer(t, g, nil, nil)
+	conn := dialAndAuth(t, addr, "")
+	defer conn.Close()
+	msgs, mu, stop := readMessages(t, conn)
+	defer stop()
+
+	sendMsg(t, conn, map[string]any{"kind": "task.start", "task_id": "task-M", "prompt": "p"})
+	g.waitStarted(t)
+	sendMsg(t, conn, map[string]any{"kind": "task.cancel", "task_id": "never-started"})
+	waitForTaskKind(t, msgs, mu, "task.cancelled", "task-M")
+}
+
+func TestEndedTaskIDsIsBounded(t *testing.T) {
+	var e endedTaskIDs
+	for i := 0; i < maxEndedTaskIDs+10; i++ {
+		e.add(fmt.Sprintf("t-%d", i))
 	}
-	for _, m := range snapshotMsgs(msgs, mu) {
-		if m["kind"] != "task.running" {
-			t.Fatalf("unexpected reply to a mismatched cancel: %v", m)
-		}
+	if len(e.ids) != maxEndedTaskIDs || len(e.ring) != maxEndedTaskIDs {
+		t.Fatalf("size = %d/%d, want %d", len(e.ids), len(e.ring), maxEndedTaskIDs)
 	}
-	close(g.release)
-	if m := waitForKind(t, msgs, mu, "task.complete", 3*time.Second); m["task_id"] != "task-B" {
-		t.Fatalf("task.complete for wrong task: %v", m)
+	if e.has("t-0") || !e.has(fmt.Sprintf("t-%d", maxEndedTaskIDs+9)) {
+		t.Fatal("oldest id kept or newest id dropped")
 	}
 }
 

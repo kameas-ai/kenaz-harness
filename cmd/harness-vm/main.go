@@ -38,10 +38,12 @@
 //	C→S: {"kind":"task.cancel","task_id":"<id>"}   (task_id optional)
 //	S→C: {"kind":"task.cancelled","task_id":"<id>"}                 (terminal)
 //
-// task.cancel is task-scoped when it carries a non-empty task_id: a task_id
-// that does not name the running task is ignored (no reply, the running task
-// is untouched). Without task_id it cancels the running task. With no task
-// running it is ignored.
+// task.cancel is task-scoped when it carries a non-empty task_id that names a
+// task this connection ran and that has already ended: it is ignored (no
+// reply, the running task is untouched). Any other task_id (the running task,
+// an empty one, or one this connection never accepted, such as a start it
+// refused with task_conflict) cancels the running task. With no task running
+// it is ignored.
 //
 // Disconnect: when the connection that started a task closes (EOF, reset, or
 // a failed write), the task is cancelled as if task.cancel had been received;
@@ -410,6 +412,11 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 	// disconnect (or runTask's own deferred release) stays a requested cancel.
 	var cancelFn context.CancelCauseFunc
 	var currentTaskID string
+	// endedTasks holds the ids of tasks this connection accepted and that are
+	// no longer the current task, newest last (bounded by maxEndedTaskIDs).
+	// task.cancel is ignored only for an id in this set: see the task.cancel
+	// branch. Same single-goroutine access as cancelFn.
+	var endedTasks endedTaskIDs
 
 	// A task must not outlive the connection that started it. When the read
 	// loop ends — EOF, reset, an oversized line, or a failed write that closed
@@ -504,6 +511,9 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 			// (errCancelRequested / errHostDisconnected); see runTask.
 			ctx, cancel := context.WithCancelCause(context.Background())
 			cancelFn = cancel
+			if currentTaskID != "" {
+				endedTasks.add(currentTaskID) // busy was 0: the previous task has ended
+			}
 			currentTaskID = taskID
 
 			// Bind the task to the approval bridge (correlation) and put the
@@ -528,14 +538,21 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 				// No task running — silently ignore (noop, as tests expect).
 				continue
 			}
-			// Task-scoped cancel. A task_id naming a task other than the one
-			// running is a Stop for a task that has already ended (task A
+			// Task-scoped cancel. A task_id naming a task that THIS connection
+			// ran and that has already ended is a Stop for that task (task A
 			// finished, B started, then A's Stop arrived): ignore it rather
 			// than cancel B. No reply — the same silence as a cancel with
-			// nothing running. An absent or empty task_id cancels the current
-			// task exactly as before.
-			if want, _ := m["task_id"].(string); want != "" && want != currentTaskID {
-				log.Debug("kenaz-harness-vm: task.cancel names a task that is not running; ignored",
+			// nothing running.
+			//
+			// Any other task_id — the running task, an empty one, or one this
+			// connection never accepted — cancels the running task, as before.
+			// The last case is load-bearing: a host up to kenaz v1.50.3 echoes
+			// the id of its most recent DISPATCH, so when a second task.start
+			// was refused with task_conflict while A ran, the user's Stop for A
+			// carries the refused id. Ignoring it would make that Stop a
+			// silent no-op while the host shows the run as cancelled.
+			if want, _ := m["task_id"].(string); want != "" && want != currentTaskID && endedTasks.has(want) {
+				log.Debug("kenaz-harness-vm: task.cancel names a task that has ended; ignored",
 					"task_id", want, "running_task_id", currentTaskID)
 				continue
 			}
@@ -770,6 +787,39 @@ const (
 	cancelReasonRequested        = "cancel_requested"
 	cancelReasonHostDisconnected = "host_disconnected"
 )
+
+// maxEndedTaskIDs bounds endedTaskIDs. A stale Stop can only name a task
+// whose stream the host still had open, i.e. one of the last few tasks; the
+// bound keeps a long-lived pooled connection from growing the set forever.
+const maxEndedTaskIDs = 64
+
+// endedTaskIDs is the bounded set of task ids a connection accepted and that
+// have since stopped being its current task. Not safe for concurrent use: only
+// handleConn's read loop touches it.
+type endedTaskIDs struct {
+	ids  map[string]struct{}
+	ring []string
+}
+
+func (e *endedTaskIDs) add(id string) {
+	if e.ids == nil {
+		e.ids = make(map[string]struct{}, maxEndedTaskIDs)
+	}
+	if _, ok := e.ids[id]; ok {
+		return
+	}
+	if len(e.ring) >= maxEndedTaskIDs {
+		delete(e.ids, e.ring[0])
+		e.ring = e.ring[1:]
+	}
+	e.ids[id] = struct{}{}
+	e.ring = append(e.ring, id)
+}
+
+func (e *endedTaskIDs) has(id string) bool {
+	_, ok := e.ids[id]
+	return ok
+}
 
 // cancelReason maps a cancelled task context's cause onto its ledger reason.
 func cancelReason(ctx context.Context) string {

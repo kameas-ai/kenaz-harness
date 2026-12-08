@@ -255,8 +255,11 @@ S→C: {"kind":"artifacts.list.ok","req_id":"<id>","artifacts":[{...same wireUni
 
 ### Task liveness — keep-alive, cancel on disconnect, task-scoped cancel
 
-Three additive rules on the Phase 8 task connection. No new frame kind; old
-hosts need no change.
+Three additive rules on the Phase 8 task connection. No new frame kind and no
+new field; old hosts keep working unchanged on the wire. One visible effect on
+old hosts: kenaz up to v1.50.3 renders each running chunk in the workbench
+window's Agent panel as a `task.tool_result` row, so a keep-alive shows there
+as an empty row every 10 s (v1.50.4 and later skip empty text).
 
 1. **Keep-alive.** While a task runs — from acceptance until just before its
    terminal frame — the harness sends, every **10 s**:
@@ -277,12 +280,17 @@ hosts need no change.
    exactly as `task.cancel` cancels it; the ledger records `task.cancelled`
    with `reason: "host_disconnected"`. A host that reconnects can start the
    next task at once on the new connection.
-3. **Task-scoped cancel.** `task.cancel`'s `task_id` is OPTIONAL. When it is
-   present and non-empty and does not name the running task, the cancel is
-   ignored: no reply, the running task is untouched (it closes the race where a
-   Stop for a finished task A cancels the next task B). When it is absent or
-   empty, the running task is cancelled as before. With no task running, any
-   `task.cancel` is ignored, as before.
+3. **Task-scoped cancel.** `task.cancel`'s `task_id` is OPTIONAL. When it
+   names a task that this connection accepted and that has already ended, the
+   cancel is ignored: no reply, the running task is untouched (it closes the
+   race where a Stop for a finished task A cancels the next task B). Any other
+   value cancels the running task as before: absent, empty, the running
+   task's id, or an id this connection never accepted (a `task.start` it
+   refused, or a task of another connection). The last case keeps Stop working
+   on hosts up to kenaz v1.50.3, which echo the id of their most recent
+   dispatch, possibly a start the harness refused with `task_conflict`. The
+   harness remembers the last 64 ended ids per connection. With no task
+   running, any `task.cancel` is ignored, as before.
 
 ### Run-control — `task.start` `run_params` widening (Spec 056, `kenaz.harness.run-control`)
 
