@@ -81,7 +81,7 @@ watch(
 // ── formatting helpers ─────────────────────────────────────────────────
 
 function statusPillClass(status: RunState['status']): string {
-  if (status === 'running') return 'bg-accent-glow text-accent';
+  if (status === 'running') return 'bg-accent-glow text-accent-text';
   if (status === 'done')    return 'bg-surface-2 text-signal-ok';
   return 'bg-surface-2 text-signal-danger';
 }
@@ -92,10 +92,10 @@ function statusPillLabel(status: RunState['status']): string {
 }
 
 function stepStatusClass(status: StepProgress['status']): string {
-  if (status === 'running') return 'text-accent';
+  if (status === 'running') return 'text-accent-text';
   if (status === 'done')    return 'text-signal-ok';
   if (status === 'failed')  return 'text-signal-danger';
-  if (status === 'skipped') return 'text-ink-dim';
+  if (status === 'skipped') return 'text-ink-subtle';
   return 'text-ink-muted';
 }
 
@@ -176,7 +176,7 @@ function fmtAbsolute(iso: string): string {
                   {{ run.workflowName }}
                 </span>
                 <span
-                  class="font-mono text-xs text-ink-dim truncate block mt-0.5"
+                  class="font-mono text-xs text-ink-subtle truncate block mt-0.5"
                   :data-testid="`runs-history-runid-${run.runId}`"
                 >
                   {{ run.runId }}
@@ -186,7 +186,7 @@ function fmtAbsolute(iso: string): string {
               <!-- Status pill + started-at (FR-001) -->
               <div class="flex items-center gap-3 shrink-0">
                 <span
-                  class="font-ui text-xs text-ink-dim"
+                  class="font-ui text-xs text-ink-subtle"
                   :title="fmtAbsolute(run.startedAt)"
                   :data-testid="`runs-history-started-${run.runId}`"
                 >
@@ -264,7 +264,7 @@ function fmtAbsolute(iso: string): string {
                 <!-- Timing -->
                 <div
                   v-if="step.startedAt"
-                  class="mt-0.5 font-ui text-eyebrow text-ink-dim"
+                  class="mt-0.5 font-ui text-eyebrow text-ink-subtle"
                 >
                   {{ startedAgo(step.startedAt) }}
                   <span v-if="step.finishedAt">

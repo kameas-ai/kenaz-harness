@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { CATEGORIES, CATEGORY_REGISTRY, categoryColor } from '@/lib/categories';
+import { CATEGORIES, CATEGORY_REGISTRY, categoryColor, categoryTextColor } from '@/lib/categories';
 
 describe('Category registry (FR-001d, plan §5.3)', () => {
   it('preserves the 5 Kenaz categories + 10 harness extensions = 15 entries', () => {
@@ -26,6 +26,17 @@ describe('Category registry (FR-001d, plan §5.3)', () => {
       const def = CATEGORY_REGISTRY[cat];
       expect(def.token.startsWith('--')).toBe(true);
       expect(categoryColor(cat)).toBe(`var(${def.token})`);
+    }
+  });
+
+  it('category words never use a fill-only token (DS 0.16.1 text cuts)', () => {
+    expect(categoryTextColor('LLM')).toBe('var(--accent-text)');
+    expect(categoryTextColor('PROCESS')).toBe('var(--ok-text)');
+    expect(categoryTextColor('CLIPBOARD')).toBe('var(--warn-text)');
+    expect(categoryTextColor('NETWORK')).toBe('var(--danger-text)');
+    expect(categoryTextColor('MCP')).toBe('var(--violet)');
+    for (const cat of CATEGORIES) {
+      expect(categoryTextColor(cat)).not.toMatch(/var\(--(?:accent|ok|warn|danger|ink-dim|ink-trace)\)/);
     }
   });
 });

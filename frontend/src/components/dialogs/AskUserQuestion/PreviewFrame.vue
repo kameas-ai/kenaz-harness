@@ -195,7 +195,7 @@ function onContentClick(event: MouseEvent): void {
           :class="{
             'text-signal-ok bg-signal-ok/10': line.cls === 'added',
             'text-signal-danger bg-signal-danger/10': line.cls === 'removed',
-            'text-accent': line.cls === 'header',
+            'text-accent-text': line.cls === 'header',
             'text-ink-muted': line.cls === 'context',
           }"
         >{{ line.text }}</div></pre>

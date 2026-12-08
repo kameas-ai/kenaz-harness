@@ -190,7 +190,7 @@ function onDragEnd(evt: DragEvent) {
           :title="attachment.content"
           :data-testid="`attachment-source-${attachment.id}`"
         >
-          <span class="text-ink-dim">inline:</span>
+          <span class="text-ink-subtle">inline:</span>
           {{ inlinePreview }}
         </div>
       </div>

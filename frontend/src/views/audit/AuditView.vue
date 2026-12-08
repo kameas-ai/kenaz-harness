@@ -508,7 +508,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="px-2 py-1 text-caption font-ui rounded-sm border border-accent-hairline hover:border-accent text-accent hover:text-accent"
+          class="px-2 py-1 text-caption font-ui rounded-sm border border-accent-hairline hover:border-accent text-accent-text hover:text-accent-text"
           @click="verifyVisible"
         >
           Verify chain

@@ -96,11 +96,11 @@ onMounted(() => {
     <div class="flex items-center justify-between">
       <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
         Global context
-        <span class="ml-1 text-ink-dim">({{ globalAttachments.length }})</span>
+        <span class="ml-1 text-ink-subtle">({{ globalAttachments.length }})</span>
       </h2>
       <button
         type="button"
-        class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+        class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
         data-testid="global-add-context"
         @click="openGlobalPicker"
       >
@@ -108,7 +108,7 @@ onMounted(() => {
         <span>Add context</span>
       </button>
     </div>
-    <p class="mt-1 font-ui text-caption text-ink-dim">
+    <p class="mt-1 font-ui text-caption text-ink-subtle">
       Global context applies to every session in the harness. The
       resolved stream concatenates global → project → session, so
       ordering here affects the prefix every conversation receives.

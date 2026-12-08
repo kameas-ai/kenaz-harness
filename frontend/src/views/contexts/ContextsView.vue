@@ -871,7 +871,7 @@ onBeforeUnmount(() => {
           </label>
           <button
             type="button"
-            class="font-ui text-caption text-ink-dim hover:text-accent flex items-center gap-1"
+            class="font-ui text-caption text-ink-subtle hover:text-accent-text flex items-center gap-1"
             data-testid="context-import"
             @click="openImportDialog"
           >
@@ -1024,7 +1024,7 @@ onBeforeUnmount(() => {
         <div class="flex justify-end gap-3">
           <button
             type="button"
-            class="font-ui text-small text-ink-dim hover:text-ink px-3 py-1.5 rounded-md border border-border-muted"
+            class="font-ui text-small text-ink-subtle hover:text-ink px-3 py-1.5 rounded-md border border-border-muted"
             data-testid="context-publish-confirm-cancel"
             @click="showPublishConfirm = false"
           >
@@ -1032,7 +1032,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="font-ui text-small text-accent hover:text-accent-muted px-3 py-1.5 rounded-md bg-accent/10 hover:bg-accent/20"
+            class="font-ui text-small text-accent-text hover:text-accent-muted px-3 py-1.5 rounded-md bg-accent/10 hover:bg-accent/20"
             data-testid="context-publish-confirm-ok"
             :disabled="!publishReady"
             @click="confirmPublish"
@@ -1128,13 +1128,13 @@ onBeforeUnmount(() => {
           spellcheck="false"
           autocomplete="off"
           :disabled="!teamCapEnabled"
-          class="min-w-0 flex-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-small text-ink placeholder:text-ink-dim focus:border-accent focus:outline-none disabled:opacity-50"
+          class="min-w-0 flex-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-small text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none disabled:opacity-50"
           data-testid="context-team-search-input"
           @keydown.enter.prevent="runTeamSearch"
         />
         <button
           type="button"
-          class="font-ui text-caption text-accent hover:text-accent-muted disabled:opacity-50 disabled:hover:text-accent shrink-0"
+          class="font-ui text-caption text-accent-text hover:text-accent-muted disabled:opacity-50 disabled:hover:text-accent-text shrink-0"
           :disabled="!teamCapEnabled || teamSearchLoading"
           data-testid="context-team-search-btn"
           @click="runTeamSearch"
@@ -1143,7 +1143,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="font-ui text-caption text-ink-dim hover:text-accent disabled:opacity-50 disabled:hover:text-ink-dim shrink-0"
+          class="font-ui text-caption text-ink-subtle hover:text-accent-text disabled:opacity-50 disabled:hover:text-ink-subtle shrink-0"
           :disabled="!teamCapEnabled || exportLoading"
           data-testid="context-export-btn"
           @click="onExportClick"
@@ -1220,7 +1220,7 @@ onBeforeUnmount(() => {
           <button
             v-if="shareTarget"
             type="button"
-            class="text-caption text-accent hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent"
+            class="text-caption text-accent-text hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent-text"
             :disabled="shareTarget === 'folder' ? !selectedFolderNode || publishLoading || promoteLoading : shareBlockedReason !== null || publishLoading"
             :title="shareBlockedReason ?? undefined"
             data-testid="context-publish-btn"
@@ -1236,7 +1236,7 @@ onBeforeUnmount(() => {
           <button
             v-if="shareTarget"
             type="button"
-            class="text-caption text-accent hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent"
+            class="text-caption text-accent-text hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent-text"
             :disabled="shareTarget === 'folder' ? !selectedFolderNode || publishLoading || promoteLoading : shareBlockedReason !== null || promoteLoading"
             :title="shareBlockedReason ?? undefined"
             data-testid="context-promote-btn"
@@ -1248,7 +1248,7 @@ onBeforeUnmount(() => {
           </button>
           <button
             type="button"
-            class="text-caption text-ink-dim hover:text-accent flex items-center gap-1"
+            class="text-caption text-ink-subtle hover:text-accent-text flex items-center gap-1"
             data-testid="context-create-folder"
             @click="beginCreateFolder"
           >
@@ -1268,7 +1268,7 @@ onBeforeUnmount(() => {
           <a
             v-if="sharingDisabledReason"
             href="#/settings?tab=account"
-            class="text-accent hover:text-accent-muted underline"
+            class="text-accent-text hover:text-accent-muted underline"
             data-testid="context-share-account-link"
           >Settings › Account</a>
         </p>
@@ -1281,7 +1281,7 @@ onBeforeUnmount(() => {
             aria-label="Filter context files"
             spellcheck="false"
             autocomplete="off"
-            class="w-full rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-small text-ink placeholder:text-ink-dim focus:border-accent focus:outline-none"
+            class="w-full rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-small text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
             data-testid="context-text-filter"
           />
         </div>
@@ -1345,7 +1345,7 @@ onBeforeUnmount(() => {
             </p>
             <button
               type="button"
-              class="font-ui text-small text-accent hover:text-accent-muted"
+              class="font-ui text-small text-accent-text hover:text-accent-muted"
               data-testid="context-empty-create-folder"
               @click="beginCreateFolder"
             >

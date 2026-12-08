@@ -153,7 +153,7 @@ function outcomeBadgeClass(outcome: string): string {
     data-testid="peers-panel"
   >
     <!-- Header description -->
-    <p class="font-ui text-caption text-ink-dim">
+    <p class="font-ui text-caption text-ink-subtle">
       Manage trusted agent peers reachable via ACP (Agent Communication
       Protocol). Peers are registered by pasting their signed agent card.
       Each peer is assigned a trust tier that gates Cedar policy decisions
@@ -165,7 +165,7 @@ function outcomeBadgeClass(outcome: string): string {
       <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
         Trust a new peer
       </h2>
-      <p class="mt-1 font-ui text-caption text-ink-dim">
+      <p class="mt-1 font-ui text-caption text-ink-subtle">
         Paste the agent card JSON blob supplied by the remote peer to
         register it. The card is verified and its fingerprint stored.
       </p>
@@ -263,7 +263,7 @@ function outcomeBadgeClass(outcome: string): string {
       <!-- Empty state -->
       <div
         v-else-if="peers.length === 0"
-        class="font-ui text-small text-ink-dim"
+        class="font-ui text-small text-ink-subtle"
         data-testid="peers-empty"
       >
         No trusted peers. Paste an agent card above to register one.
@@ -295,7 +295,7 @@ function outcomeBadgeClass(outcome: string): string {
               </p>
               <p
                 v-if="peer.agentDescription"
-                class="mt-0.5 font-ui text-caption text-ink-dim"
+                class="mt-0.5 font-ui text-caption text-ink-subtle"
               >
                 {{ peer.agentDescription }}
               </p>

@@ -430,7 +430,7 @@ function toggle() {
               <button
                 v-if="canLoad(c)"
                 type="button"
-                class="rounded-sm border border-accent-hairline px-2 py-0.5 text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+                class="rounded-sm border border-accent-hairline px-2 py-0.5 text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
                 :disabled="busy !== null"
                 :data-testid="`tools-menu-load-${c.server}`"
                 @click="load(c)"
@@ -440,7 +440,7 @@ function toggle() {
               <button
                 v-if="rowState(c) === 'unloaded'"
                 type="button"
-                class="rounded-sm border border-accent-hairline px-2 py-0.5 text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+                class="rounded-sm border border-accent-hairline px-2 py-0.5 text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
                 :disabled="busy !== null"
                 :data-testid="`tools-menu-undo-${c.server}`"
                 @click="undoUnload(c)"

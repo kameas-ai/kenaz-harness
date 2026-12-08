@@ -1334,7 +1334,7 @@ const acceptedTypes =
           v-for="(opt, i) in atState.options"
           :key="opt"
           class="px-3 py-1 font-mono text-small cursor-pointer"
-          :class="i === atState.activeIndex ? 'bg-surface-2 text-accent' : 'text-ink hover:bg-surface-2'"
+          :class="i === atState.activeIndex ? 'bg-surface-2 text-accent-text' : 'text-ink hover:bg-surface-2'"
           :data-testid="`at-filepath-option-${i}`"
           @click="commitAtPath(opt)"
         >
@@ -1359,7 +1359,7 @@ const acceptedTypes =
         <span>{{ costLabel }}</span>
         <span
           v-if="streaming"
-          class="ml-3 text-accent uppercase tracking-eyebrow"
+          class="ml-3 text-accent-text uppercase tracking-eyebrow"
           aria-live="polite"
         >
           streaming…
@@ -1385,7 +1385,7 @@ const acceptedTypes =
         </button>
         <button
           type="submit"
-          class="px-3 py-1 rounded-md border border-accent text-accent font-ui text-caption uppercase tracking-eyebrow hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          class="px-3 py-1 rounded-md border border-accent text-accent-text font-ui text-caption uppercase tracking-eyebrow hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
           :disabled="!canSend"
           :aria-label="streaming ? 'Queue message — sends after the current turn finishes' : 'Send message'"
         >

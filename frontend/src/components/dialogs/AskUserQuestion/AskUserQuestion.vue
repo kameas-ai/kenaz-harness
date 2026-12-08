@@ -412,7 +412,7 @@ defineExpose({ queue, submit, cancel, answer, reconcile });
         >
           <button
             type="button"
-            class="rounded-md border border-accent bg-accent/10 px-4 py-2 text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+            class="rounded-md border border-accent bg-accent/10 px-4 py-2 text-accent-text hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
             :disabled="submitting"
             data-testid="ask-dialog-submit"
             @click="submit"

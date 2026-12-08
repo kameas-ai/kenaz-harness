@@ -110,7 +110,7 @@ const headerSubtitle = computed(() =>
     <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
       Audit Log Retention
     </h2>
-    <p class="mt-1 font-ui text-caption text-ink-dim" data-testid="audit-settings-subtitle">
+    <p class="mt-1 font-ui text-caption text-ink-subtle" data-testid="audit-settings-subtitle">
       {{ headerSubtitle }}
     </p>
 
@@ -136,7 +136,7 @@ const headerSubtitle = computed(() =>
           />
           <span class="grid gap-0.5">
             <span class="font-ui text-small text-ink">{{ label }}</span>
-            <span class="font-ui text-caption text-ink-dim">{{ strategyDescriptions[val as AuditSettings['strategy']] }}</span>
+            <span class="font-ui text-caption text-ink-subtle">{{ strategyDescriptions[val as AuditSettings['strategy']] }}</span>
           </span>
         </label>
       </div>
@@ -155,7 +155,7 @@ const headerSubtitle = computed(() =>
           class="w-32 rounded-sm border border-border bg-surface-1 px-2 py-1 font-ui text-small text-ink focus:outline-none focus:ring-1 focus:ring-accent"
           data-testid="audit-window-days"
         />
-        <p class="font-ui text-caption text-ink-dim">
+        <p class="font-ui text-caption text-ink-subtle">
           Events older than {{ windowDays }} day{{ windowDays === 1 ? '' : 's' }} will be swept.
         </p>
       </div>

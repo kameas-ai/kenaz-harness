@@ -180,7 +180,7 @@ onMounted(() => {
 
 const KIND_CHIP: Record<UserCommandKind, string> = {
   text: 'bg-surface-2 text-ink-muted',
-  tool: 'bg-accent-glow text-accent',
+  tool: 'bg-accent-glow text-accent-text',
   prompt: 'bg-surface-3 text-ink',
 };
 
@@ -361,7 +361,7 @@ const KIND_LABEL: Record<UserCommandKind, string> = {
                 <td class="px-3 py-2">
                   <span
                     v-if="cmd.modelInvokable"
-                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent border border-accent-hairline rounded px-1 py-0.5 mr-1"
+                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent-text border border-accent-hairline rounded px-1 py-0.5 mr-1"
                     data-testid="`slashcmd-model-invokable-badge-${cmd.name}`"
                   >
                     AI

@@ -38,7 +38,7 @@ function dismiss() {
     <div class="flex items-center gap-2">
       <button
         type="button"
-        class="font-ui text-xs text-accent hover:text-ink px-2 py-1 rounded-sm"
+        class="font-ui text-xs text-accent-text hover:text-ink px-2 py-1 rounded-sm"
         @click="retry"
       >
         Retry

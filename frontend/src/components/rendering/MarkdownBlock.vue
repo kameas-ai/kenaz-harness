@@ -679,7 +679,7 @@ onBeforeUnmount(() => {
   color: var(--ink-muted);
 }
 .md-body :deep(a) {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -757,6 +757,6 @@ onBeforeUnmount(() => {
 }
 .md-body :deep(.md-mention-chip:hover) {
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 </style>

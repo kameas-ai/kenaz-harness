@@ -61,7 +61,7 @@ const TABS: readonly { id: LibraryTab; label: string; hint: string }[] = [
           class="rounded-sm border px-3 py-1 font-ui text-small"
           :class="
             view === t.id
-              ? 'border-accent bg-surface-2 text-accent'
+              ? 'border-accent bg-surface-2 text-accent-text'
               : 'border-border-muted bg-surface-1 text-ink-muted hover:bg-surface-2 hover:text-ink'
           "
           :aria-current="view === t.id ? 'page' : undefined"

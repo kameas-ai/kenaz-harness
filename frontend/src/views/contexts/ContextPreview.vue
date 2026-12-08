@@ -133,7 +133,7 @@ defineExpose({ startEdit, cancelEdit, commitSave });
       </span>
       <span class="font-mono text-small text-ink truncate flex-1">{{ path }}</span>
       <span
-        class="font-ui text-eyebrow text-ink-dim shrink-0"
+        class="font-ui text-eyebrow text-ink-subtle shrink-0"
         data-testid="context-preview-tokens"
       >
         ~{{ tokenEstimate }} tokens
@@ -141,7 +141,7 @@ defineExpose({ startEdit, cancelEdit, commitSave });
       <button
         v-if="!editing && onSave"
         type="button"
-        class="font-ui text-caption text-ink-dim hover:text-accent transition-fast"
+        class="font-ui text-caption text-ink-subtle hover:text-accent-text transition-fast"
         data-testid="context-preview-edit"
         @click="startEdit"
       >
@@ -185,7 +185,7 @@ defineExpose({ startEdit, cancelEdit, commitSave });
           class="border-t border-border-muted bg-surface-1 px-4 py-2 flex items-center gap-3"
         >
           <span
-            class="font-ui text-eyebrow text-ink-dim"
+            class="font-ui text-eyebrow text-ink-subtle"
             :class="draftOversize ? 'text-signal-danger' : ''"
             data-testid="context-preview-bytes"
           >
@@ -205,7 +205,7 @@ defineExpose({ startEdit, cancelEdit, commitSave });
           <span v-else class="flex-1" />
           <button
             type="button"
-            class="font-ui text-caption text-ink-dim hover:text-ink transition-fast"
+            class="font-ui text-caption text-ink-subtle hover:text-ink transition-fast"
             data-testid="context-preview-cancel"
             @click="cancelEdit"
           >
@@ -213,7 +213,7 @@ defineExpose({ startEdit, cancelEdit, commitSave });
           </button>
           <button
             type="button"
-            class="font-ui text-caption text-accent hover:text-accent-muted transition-fast disabled:opacity-50"
+            class="font-ui text-caption text-accent-text hover:text-accent-muted transition-fast disabled:opacity-50"
             :disabled="saving || draftOversize"
             data-testid="context-preview-save"
             @click="commitSave"

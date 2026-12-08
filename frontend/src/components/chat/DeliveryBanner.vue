@@ -99,7 +99,7 @@ const showSettings = computed(
       </button>
       <button
         type="button"
-        class="shrink-0 px-2 py-0.5 rounded-md border border-accent text-accent uppercase tracking-eyebrow text-eyebrow hover:bg-surface-2"
+        class="shrink-0 px-2 py-0.5 rounded-md border border-accent text-accent-text uppercase tracking-eyebrow text-eyebrow hover:bg-surface-2"
         data-testid="delivery-banner-retry"
         @click="emit('retry')"
       >

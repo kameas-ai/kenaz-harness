@@ -104,7 +104,7 @@ function toggleAncestors() {
     <button
       v-if="(ancestorCount ?? 0) > 1"
       type="button"
-      class="px-1 py-0.5 rounded-sm text-ink-dim hover:text-ink hover:bg-surface-2 transition-fast"
+      class="px-1 py-0.5 rounded-sm text-ink-subtle hover:text-ink hover:bg-surface-2 transition-fast"
       :aria-expanded="showAncestors"
       :aria-label="showAncestors ? 'Hide ancestor chain' : 'Show ancestor chain'"
       data-testid="branch-breadcrumb-ancestors-toggle"
@@ -129,7 +129,7 @@ function toggleAncestors() {
     <button
       v-if="hasLink"
       type="button"
-      class="text-accent hover:underline truncate max-w-[200px]"
+      class="text-accent-text hover:underline truncate max-w-[200px]"
       :title="parentTitle"
       data-testid="branch-breadcrumb-parent-link"
       @click="navigate"

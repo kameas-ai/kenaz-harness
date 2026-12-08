@@ -1428,7 +1428,7 @@ onMounted(() => {
         <textarea
           v-model="chatCustomInstructions"
           rows="5"
-          class="mt-2 w-full rounded-sm border border-accent-hairline bg-surface-1 px-3 py-2 font-ui text-small text-ink placeholder:text-ink-dim focus:border-accent focus:outline-none"
+          class="mt-2 w-full rounded-sm border border-accent-hairline bg-surface-1 px-3 py-2 font-ui text-small text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
           placeholder="e.g. Always answer in British English. Prefer tables over long prose."
           data-testid="chat-custom-instructions-input"
           @change="saveChatCustomInstructions"
@@ -1486,7 +1486,7 @@ onMounted(() => {
           <div class="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
-              class="font-ui text-small rounded-sm border border-accent bg-surface-1 text-accent px-3 py-1.5 hover:bg-surface-2"
+              class="font-ui text-small rounded-sm border border-accent bg-surface-1 text-accent-text px-3 py-1.5 hover:bg-surface-2"
               data-testid="no-embedder-add-openrouter"
               @click="goToProviders('openrouter')"
             >
@@ -1787,7 +1787,7 @@ onMounted(() => {
 
         <button
           type="button"
-          class="mt-3 font-ui text-caption text-accent hover:underline"
+          class="mt-3 font-ui text-caption text-accent-text hover:underline"
           data-testid="compaction-explain-toggle"
           :aria-expanded="compactionExplainOpen"
           @click="compactionExplainOpen = !compactionExplainOpen"
@@ -2031,7 +2031,7 @@ onMounted(() => {
         <div class="mt-2 flex items-start justify-between gap-4">
           <div>
             <p class="font-ui text-small text-ink">Sidebar shows branches collapsed by default</p>
-            <p class="font-ui text-caption text-ink-dim">
+            <p class="font-ui text-caption text-ink-subtle">
               When on, parent sessions with branch children start collapsed in the left rail.
               Individual expand/collapse choices persist across sessions.
             </p>
@@ -2058,7 +2058,7 @@ onMounted(() => {
         <div class="mt-3 flex items-start justify-between gap-4">
           <div>
             <p class="font-ui text-small text-ink">Delete branches when their parent session is deleted (cascade)</p>
-            <p class="font-ui text-caption text-ink-dim">
+            <p class="font-ui text-caption text-ink-subtle">
               When on, deleting a parent session also removes all its branch descendants.
               When off (default), branches become independent root sessions.
             </p>
@@ -2087,7 +2087,7 @@ onMounted(() => {
             <p class="font-ui text-small text-ink">Maximum branch depth visible in the sidebar</p>
             <span class="font-mono text-small text-ink" data-testid="max-branch-depth-value">{{ maxVisibleBranchDepth }}</span>
           </div>
-          <p class="font-ui text-caption text-ink-dim">
+          <p class="font-ui text-caption text-ink-subtle">
             Sessions nested deeper than this number stop indenting further in the
             sidebar. Range 1–32; default 5.
           </p>
@@ -2113,7 +2113,7 @@ onMounted(() => {
         <div class="mt-2 flex items-start justify-between gap-4">
           <div>
             <p class="font-ui text-small text-ink">Let the assistant draft new agent graphs</p>
-            <p class="font-ui text-caption text-ink-dim">
+            <p class="font-ui text-caption text-ink-subtle">
               When on, a chat session may save a new agent graph as an unreviewed
               draft in your library — it cannot run until you open it and save it
               yourself, which marks it reviewed. When off (default), any attempt
@@ -2145,11 +2145,11 @@ onMounted(() => {
         <div class="flex items-center justify-between">
           <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
             Global context
-            <span class="ml-1 text-ink-dim">({{ globalAttachments.length }})</span>
+            <span class="ml-1 text-ink-subtle">({{ globalAttachments.length }})</span>
           </h2>
           <button
             type="button"
-            class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+            class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
             data-testid="global-add-context"
             @click="openGlobalPicker"
           >
@@ -2157,7 +2157,7 @@ onMounted(() => {
             <span>Add context</span>
           </button>
         </div>
-        <p class="mt-1 font-ui text-caption text-ink-dim">
+        <p class="mt-1 font-ui text-caption text-ink-subtle">
           Global context applies to every session in the harness. The
           resolved stream concatenates global → project → session, so
           ordering here affects the prefix every conversation receives.
@@ -2227,7 +2227,7 @@ onMounted(() => {
         <button
           type="button"
           :disabled="onboardingReconfiguring"
-          class="mt-3 rounded-sm border border-accent bg-surface-1 px-3 py-2 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50"
+          class="mt-3 rounded-sm border border-accent bg-surface-1 px-3 py-2 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50"
           data-testid="reconfigure-with-assistant"
           @click="reconfigureWithAssistant"
         >

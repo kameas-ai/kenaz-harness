@@ -44,6 +44,17 @@ describe('EventStreamRow (FR-001c, plan §5.2)', () => {
     // Defence-in-depth for invariant #4: assert no hex literal sneaks through.
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}/);
   });
+
+  it('colours the category word with the token\'s text cut and the dot with the token (DS 0.16.1)', () => {
+    const w = mount(EventStreamRow, {
+      props: { timestamp: 't', category: 'LLM', subject: 's' },
+    });
+    const dot = w.find('span[aria-hidden="true"]');
+    expect(dot.attributes('style')).toContain('var(--accent)');
+    const label = w.find('span.uppercase');
+    expect(label.text()).toBe('LLM');
+    expect(label.attributes('style')).toContain('var(--accent-text)');
+  });
 });
 
 // FR-002: "count=N" trailing metadata must be rendered as "×N"

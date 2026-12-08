@@ -226,7 +226,7 @@ function sourceBadge(): string {
           />
           <span
             class="text-eyebrow uppercase tracking-eyebrow"
-            :class="orgManaged ? 'text-signal-info' : 'text-ink-dim'"
+            :class="orgManaged ? 'text-signal-info' : 'text-ink-subtle'"
             :data-testid="`recipe-source-${item.id}`"
           >
             {{ sourceBadge() }}
@@ -271,7 +271,7 @@ function sourceBadge(): string {
     <div v-if="!installed" class="flex items-center gap-2">
       <button
         type="button"
-        class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow"
+        class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow"
         :data-testid="`recipe-configure-install-${item.id}`"
         @click="beginInstall"
       >
@@ -285,7 +285,7 @@ function sourceBadge(): string {
           v-for="key in listing!.recipe.envKeys"
           :key="key.name"
           type="button"
-          class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 hover:text-ink"
+          class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 hover:text-ink"
           :data-testid="`recipe-forget-${item.id}-${key.name}`"
           @click="forgetKey(key)"
         >
@@ -310,7 +310,7 @@ function sourceBadge(): string {
       >
         <button
           type="button"
-          class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 hover:text-ink"
+          class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 hover:text-ink"
           :data-testid="`recipe-edit-config-${item.id}`"
           @click="editConfig"
         >
@@ -332,7 +332,7 @@ function sourceBadge(): string {
       <div v-if="!orgManaged" class="flex items-center gap-2">
         <button
           type="button"
-          class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 hover:text-ink"
+          class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 hover:text-ink"
           :data-testid="`recipe-edit-btn-${item.id}`"
           @click="openEditRecipe"
         >
@@ -367,7 +367,7 @@ function sourceBadge(): string {
           </button>
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-ink"
+            class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-ink"
             :data-testid="`recipe-delete-confirm-no-${item.id}`"
             @click="confirmingRemove = false"
           >
@@ -377,7 +377,7 @@ function sourceBadge(): string {
       </div>
       <button
         type="button"
-        class="inline-flex items-center gap-1 text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-ink"
+        class="inline-flex items-center gap-1 text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-ink"
         :data-testid="`recipe-detail-toggle-${item.id}`"
         @click="expanded = !expanded"
       >
@@ -395,7 +395,7 @@ function sourceBadge(): string {
           <dt class="text-ink-subtle">Server</dt>
           <dd class="font-mono text-ink">
             {{ status.serverName || '—' }}
-            <span v-if="status.serverVersion" class="text-ink-dim">{{ status.serverVersion }}</span>
+            <span v-if="status.serverVersion" class="text-ink-subtle">{{ status.serverVersion }}</span>
           </dd>
           <dt class="text-ink-subtle">Tools / Resources / Prompts</dt>
           <dd class="font-mono text-ink">

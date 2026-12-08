@@ -75,7 +75,7 @@ function priorityClass(priority: TodoItem['priority']): string {
     case 'high':
       return 'font-semibold text-signal-warn';
     case 'low':
-      return 'text-ink-dim';
+      return 'text-ink-subtle';
     default:
       return '';
   }
@@ -119,7 +119,7 @@ function priorityBadge(priority: TodoItem['priority']): string | null {
             <span>Task list</span>
             <span
               v-if="todos.length > 0"
-              class="rounded-sm bg-surface-2 px-1.5 py-0.5 font-mono text-eyebrow text-ink-dim"
+              class="rounded-sm bg-surface-2 px-1.5 py-0.5 font-mono text-eyebrow text-ink-subtle"
             >
               {{ todos.length }}
             </span>
@@ -145,7 +145,7 @@ function priorityBadge(priority: TodoItem['priority']): string | null {
           >
             <CheckSquare class="mb-3 h-8 w-8 text-ink-dim" aria-hidden="true" />
             <p class="font-ui text-small text-ink-muted">No tasks yet.</p>
-            <p class="mt-1 font-ui text-caption text-ink-dim">
+            <p class="mt-1 font-ui text-caption text-ink-subtle">
               The model will add tasks here via kenaz__todo_write.
             </p>
           </div>
@@ -184,7 +184,7 @@ function priorityBadge(priority: TodoItem['priority']): string | null {
                   :class="
                     item.priority === 'high'
                       ? 'bg-signal-warn/20 text-signal-warn'
-                      : 'bg-surface-2 text-ink-dim'
+                      : 'bg-surface-2 text-ink-subtle'
                   "
                 >
                   {{ priorityBadge(item.priority) }}
@@ -227,7 +227,7 @@ function priorityBadge(priority: TodoItem['priority']): string | null {
                   :class="
                     item.priority === 'high'
                       ? 'bg-signal-warn/20 text-signal-warn'
-                      : 'bg-surface-2 text-ink-dim'
+                      : 'bg-surface-2 text-ink-subtle'
                   "
                 >
                   {{ priorityBadge(item.priority) }}
@@ -286,7 +286,7 @@ function priorityBadge(priority: TodoItem['priority']): string | null {
                   class="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-ink-dim"
                   aria-hidden="true"
                 />
-                <span class="flex-1 font-ui text-small text-ink-dim line-through">
+                <span class="flex-1 font-ui text-small text-ink-subtle line-through">
                   {{ item.content }}
                 </span>
               </li>

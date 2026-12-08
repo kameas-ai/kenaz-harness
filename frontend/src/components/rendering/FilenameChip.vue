@@ -131,7 +131,7 @@ async function onClick() {
 
 .md-mention-chip:hover:not(.md-mention-chip--disabled) {
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .md-mention-chip--disabled {

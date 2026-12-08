@@ -230,7 +230,7 @@ function insertToken(token: string) {
       </div>
       <p class="font-ui text-caption text-ink-muted">
         To edit YAML directly, open the file in your editor:
-        <code class="font-mono text-accent">{{ form.payloadPath || '(not yet saved)' }}</code>
+        <code class="font-mono text-accent-text">{{ form.payloadPath || '(not yet saved)' }}</code>
       </p>
     </template>
 

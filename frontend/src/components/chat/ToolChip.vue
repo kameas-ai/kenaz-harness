@@ -200,7 +200,7 @@ function toggle() {
     <RouterLink
       v-if="forkSessionId"
       :to="`/sessions/${encodeURIComponent(forkSessionId)}`"
-      class="mt-1 inline-block font-ui text-caption text-ink-subtle hover:text-accent underline-offset-2 hover:underline"
+      class="mt-1 inline-block font-ui text-caption text-ink-subtle hover:text-accent-text underline-offset-2 hover:underline"
       data-testid="tool-chip-open-branch"
     >
       Open branch

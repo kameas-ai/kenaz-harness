@@ -43,14 +43,14 @@ const props = defineProps<{
   >
     <RouterLink
       :to="`/agentgraph/run/${encodeURIComponent(props.runId)}/graph`"
-      class="hover:text-accent underline-offset-2 hover:underline"
+      class="hover:text-accent-text underline-offset-2 hover:underline"
       data-testid="turn-run-graph-link"
     >
       View run graph
     </RouterLink>
     <RouterLink
       :to="`/agentgraph/run/${encodeURIComponent(props.runId)}`"
-      class="hover:text-accent underline-offset-2 hover:underline"
+      class="hover:text-accent-text underline-offset-2 hover:underline"
       data-testid="turn-run-details-link"
     >
       Run details

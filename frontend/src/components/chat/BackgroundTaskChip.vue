@@ -93,7 +93,7 @@ onUnmounted(() => {
   <button
     v-if="visible"
     type="button"
-    class="flex items-center gap-1 px-2 py-0.5 rounded text-caption font-mono bg-surface-2 border border-border-muted text-accent hover:text-ink transition-colors"
+    class="flex items-center gap-1 px-2 py-0.5 rounded text-caption font-mono bg-surface-2 border border-border-muted text-accent-text hover:text-ink transition-colors"
     title="Background tasks running — click to view"
     data-testid="background-task-chip"
     @click="emit('open-tasks')"

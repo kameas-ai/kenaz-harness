@@ -68,7 +68,7 @@ function handleDismiss() {
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
-          class="rounded-sm border border-accent-hairline px-2.5 py-1 font-ui text-small text-accent hover:bg-accent-glow transition-fast"
+          class="rounded-sm border border-accent-hairline px-2.5 py-1 font-ui text-small text-accent-text hover:bg-accent-glow transition-fast"
           data-testid="long-session-nudge-branch"
           @click="handleBranch"
         >
@@ -76,7 +76,7 @@ function handleDismiss() {
         </button>
         <button
           type="button"
-          class="rounded-sm border border-accent px-2.5 py-1 font-ui text-small text-accent hover:bg-accent-glow transition-fast"
+          class="rounded-sm border border-accent px-2.5 py-1 font-ui text-small text-accent-text hover:bg-accent-glow transition-fast"
           data-testid="long-session-nudge-new-session"
           @click="handleNewSession"
         >

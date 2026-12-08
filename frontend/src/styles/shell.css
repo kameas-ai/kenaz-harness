@@ -16,8 +16,11 @@
   left: 1rem;
   z-index: 10000;
   padding: var(--space-8) var(--space-16);
-  background: var(--surface-3);
-  color: var(--accent);
+  /* --surface-1, not --surface-3: --accent-text on --surface-3 is 4.06:1 on
+     linen (DS 0.16.1 token values); on --surface-1 it is 5.11:1 or more in
+     every theme. */
+  background: var(--surface-1);
+  color: var(--accent-text);
   border: 1px solid var(--accent-hairline);
   border-radius: var(--radius-sm);
   font-family: var(--font-ui);

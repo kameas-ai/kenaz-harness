@@ -53,7 +53,7 @@ async function dismiss() {
       <div class="flex items-start justify-between gap-3">
         <div class="flex-1 min-w-0">
           <p
-            class="font-ui text-caption uppercase tracking-eyebrow text-accent"
+            class="font-ui text-caption uppercase tracking-eyebrow text-accent-text"
             data-testid="migration-toast-title"
           >
             Permissions updated
@@ -69,7 +69,7 @@ async function dismiss() {
         </div>
         <button
           type="button"
-          class="flex-shrink-0 mt-0.5 px-2 py-0.5 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+          class="flex-shrink-0 mt-0.5 px-2 py-0.5 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
           data-testid="migration-toast-dismiss"
           @click="dismiss"
         >

@@ -37,7 +37,7 @@ const isEmpty = computed(() => props.binding === '' || props.binding == null);
 <template>
   <span
     v-if="isEmpty"
-    class="font-mono text-caption text-ink-dim"
+    class="font-mono text-caption text-ink-subtle"
     aria-label="unbound"
   >
     —

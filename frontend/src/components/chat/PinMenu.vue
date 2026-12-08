@@ -171,9 +171,9 @@ onBeforeUnmount(() => {
       class="block w-full px-3 py-1.5 text-left font-ui text-small"
       :class="[
         opt.disabled
-          ? 'text-ink-dim opacity-60 cursor-not-allowed'
+          ? 'text-ink-subtle opacity-60 cursor-not-allowed'
           : 'text-ink hover:bg-surface-2',
-        highlight === idx && !opt.disabled ? 'bg-surface-2 text-accent' : '',
+        highlight === idx && !opt.disabled ? 'bg-surface-2 text-accent-text' : '',
       ]"
       :disabled="opt.disabled"
       :title="opt.title"

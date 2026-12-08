@@ -115,7 +115,7 @@ function formatScore(v: number): string {
     >
       <!-- Chunk ID -->
       <div data-testid="provenance-chunk-id">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Chunk ID
         </p>
         <p class="font-mono text-caption text-ink break-all">
@@ -125,7 +125,7 @@ function formatScore(v: number): string {
 
       <!-- Source turn -->
       <div v-if="provenance.sourceTurn" data-testid="provenance-source-turn">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Source turn
         </p>
         <p class="font-mono text-caption text-ink">
@@ -135,7 +135,7 @@ function formatScore(v: number): string {
 
       <!-- Hook boundary -->
       <div v-if="provenance.hookBoundary" data-testid="provenance-hook-boundary">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Captured by hook
         </p>
         <p class="font-ui text-small text-ink">
@@ -145,7 +145,7 @@ function formatScore(v: number): string {
 
       <!-- Kind -->
       <div v-if="provenance.kind" data-testid="provenance-kind">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Kind
         </p>
         <p class="font-ui text-small text-ink">
@@ -155,7 +155,7 @@ function formatScore(v: number): string {
 
       <!-- Scope path -->
       <div data-testid="provenance-scope-path">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Scope path
         </p>
         <div class="flex flex-wrap items-center gap-1">
@@ -184,7 +184,7 @@ function formatScore(v: number): string {
           <p class="font-mono text-h3 font-bold text-ink">
             {{ provenance.retrievalCount }}
           </p>
-          <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mt-0.5">
+          <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mt-0.5">
             Retrievals
           </p>
         </div>
@@ -195,7 +195,7 @@ function formatScore(v: number): string {
           <p class="font-mono text-h3 font-bold text-ink">
             {{ provenance.citationCount }}
           </p>
-          <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mt-0.5">
+          <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mt-0.5">
             Citations
           </p>
         </div>
@@ -206,7 +206,7 @@ function formatScore(v: number): string {
           <p class="font-mono text-h3 font-bold text-ink">
             {{ formatScore(provenance.promotionScore) }}
           </p>
-          <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mt-0.5">
+          <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mt-0.5">
             Score
           </p>
         </div>
@@ -214,17 +214,17 @@ function formatScore(v: number): string {
 
       <!-- Pinned -->
       <div data-testid="provenance-pinned">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Pinned
         </p>
-        <p class="font-ui text-small" :class="provenance.pinned ? 'text-accent' : 'text-ink-dim'">
+        <p class="font-ui text-small" :class="provenance.pinned ? 'text-accent-text' : 'text-ink-subtle'">
           {{ provenance.pinned ? '★ Yes — immune to prune sweep' : 'No' }}
         </p>
       </div>
 
       <!-- Embedder info -->
       <div v-if="provenance.embedderKind" data-testid="provenance-embedder">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Embedding
         </p>
         <p class="font-ui text-small text-ink">
@@ -237,7 +237,7 @@ function formatScore(v: number): string {
 
       <!-- Created at -->
       <div data-testid="provenance-created-at">
-        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-0.5">
+        <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-0.5">
           Created
         </p>
         <p class="font-mono text-caption text-ink">

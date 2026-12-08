@@ -61,14 +61,14 @@ function pick(name: string) {
       :id="`slash-opt-${i}`"
       tabindex="-1"
       class="px-3 py-1.5 cursor-pointer flex items-baseline gap-2"
-      :class="i === activeIndex ? 'bg-surface-2 text-accent' : 'text-ink hover:bg-surface-2'"
+      :class="i === activeIndex ? 'bg-surface-2 text-accent-text' : 'text-ink hover:bg-surface-2'"
       :data-testid="`slash-option-${i}`"
       :aria-selected="i === activeIndex"
       role="option"
       @mousedown.prevent="pick(cmd.name)"
     >
       <span class="font-mono text-small">/{{ cmd.name }}</span>
-      <span class="font-ui text-caption text-ink-dim flex-1 truncate">
+      <span class="font-ui text-caption text-ink-subtle flex-1 truncate">
         {{ cmd.description }}
       </span>
       <span

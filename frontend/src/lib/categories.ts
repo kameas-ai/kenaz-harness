@@ -60,3 +60,24 @@ export const CATEGORY_REGISTRY: Readonly<Record<Category, CategoryDef>> = {
 export function categoryColor(category: Category): string {
   return `var(${CATEGORY_REGISTRY[category].token})`;
 }
+
+/**
+ * The DS v0.16.1 text cut of a category token, for the category's WORD
+ * (the label). `--accent`, `--ok`, `--warn` and `--danger` are fill / dot /
+ * border tokens and miss 4.5:1 as text on the light themes; their `-text`
+ * cuts do not. The other category tokens (`--info`, `--violet`,
+ * `--signal-git`, `--signal-neutral`) are text-safe as they are. Mirrors the
+ * DS `signalTextColor` helper (primitives/SignalDot), which the harness
+ * cannot import (it is a Preact module).
+ */
+const CATEGORY_TEXT_CUT: Readonly<Record<string, string>> = {
+  '--accent': '--accent-text',
+  '--ok': '--ok-text',
+  '--warn': '--warn-text',
+  '--danger': '--danger-text',
+};
+
+export function categoryTextColor(category: Category): string {
+  const token = CATEGORY_REGISTRY[category].token;
+  return `var(${CATEGORY_TEXT_CUT[token] ?? token})`;
+}

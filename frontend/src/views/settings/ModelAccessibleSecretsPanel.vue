@@ -136,7 +136,7 @@ onMounted(() => {
         <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
           Model-accessible secrets
         </h2>
-        <p class="mt-1 font-ui text-caption text-ink-dim">
+        <p class="mt-1 font-ui text-caption text-ink-subtle">
           Secrets the model can reference using <code class="font-mono">@secret:&lt;locator&gt;</code> tokens in tool calls.
           Plaintext never enters the conversation context.
         </p>
@@ -175,7 +175,7 @@ onMounted(() => {
           data-testid="expose-locator-input"
           :disabled="exposing"
         />
-        <p class="font-ui text-eyebrow text-ink-dim">
+        <p class="font-ui text-eyebrow text-ink-subtle">
           The identifier used in <code class="font-mono">@secret:&lt;locator&gt;</code>. Example: <code class="font-mono">user:github-pat</code>
         </p>
       </div>
@@ -228,7 +228,7 @@ onMounted(() => {
           aria-describedby="expose-hosts-help"
           :disabled="exposing"
         />
-        <p id="expose-hosts-help" class="font-ui text-eyebrow text-ink-dim">
+        <p id="expose-hosts-help" class="font-ui text-eyebrow text-ink-subtle">
           web_fetch sends this secret only to these hosts. A secret with hosts listed is not available to shell commands.
           Leave empty for a secret used only in shell commands; web_fetch will then refuse it.
         </p>
@@ -248,7 +248,7 @@ onMounted(() => {
           :disabled="exposing"
           autocomplete="off"
         />
-        <p class="font-ui text-eyebrow text-ink-dim">
+        <p class="font-ui text-eyebrow text-ink-subtle">
           Zeroed immediately after being stored. Never logged or returned to the frontend.
         </p>
       </div>
@@ -303,14 +303,14 @@ onMounted(() => {
     <div class="mt-3">
       <div
         v-if="loading"
-        class="font-ui text-caption text-ink-dim py-4 text-center"
+        class="font-ui text-caption text-ink-subtle py-4 text-center"
         data-testid="secrets-loading"
       >
         Loading…
       </div>
       <div
         v-else-if="rows.length === 0 && !loadError"
-        class="rounded-sm border border-border bg-surface-1 px-4 py-6 text-center font-ui text-caption text-ink-dim"
+        class="rounded-sm border border-border bg-surface-1 px-4 py-6 text-center font-ui text-caption text-ink-subtle"
         data-testid="secrets-empty"
       >
         No secrets are currently exposed to the model.

@@ -223,7 +223,7 @@ onMounted(() => {
             class="rounded-sm border px-2 py-0.5 font-ui text-caption"
             :class="
               scope === s
-                ? 'border-accent bg-surface-2 text-accent'
+                ? 'border-accent bg-surface-2 text-accent-text'
                 : 'border-border-muted bg-surface-1 text-ink-muted hover:bg-surface-2 hover:text-ink'
             "
             :data-testid="`artifacts-pill-scope-${s}`"
@@ -245,7 +245,7 @@ onMounted(() => {
             class="rounded-sm border px-2 py-0.5 font-ui text-caption"
             :class="
               source === s
-                ? 'border-accent bg-surface-2 text-accent'
+                ? 'border-accent bg-surface-2 text-accent-text'
                 : 'border-border-muted bg-surface-1 text-ink-muted hover:bg-surface-2 hover:text-ink'
             "
             :data-testid="`artifacts-pill-source-${s}`"
@@ -340,7 +340,7 @@ onMounted(() => {
             :data-testid="`artifacts-row-${a.id}`"
             @click="openPreview(a)"
           >
-            <td class="px-3 py-2 text-ink-dim font-mono text-caption">
+            <td class="px-3 py-2 text-ink-subtle font-mono text-caption">
               {{ a.source }}
             </td>
             <td class="px-3 py-2 text-ink truncate max-w-[40ch]">
@@ -353,7 +353,7 @@ onMounted(() => {
               {{ fmtSize(a.byteSize) }}
             </td>
             <td class="px-3 py-2 text-ink-muted">{{ a.scopeKind }}</td>
-            <td class="px-3 py-2 text-ink-dim font-mono text-caption">
+            <td class="px-3 py-2 text-ink-subtle font-mono text-caption">
               {{ fmtTimestamp(a.createdAt) }}
             </td>
           </tr>

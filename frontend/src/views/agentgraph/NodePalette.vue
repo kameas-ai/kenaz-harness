@@ -178,7 +178,7 @@ function highlight(text: string): string {
   const before = escapeHtml(haystack.slice(0, idx));
   const match = escapeHtml(haystack.slice(idx, idx + q.length));
   const after = escapeHtml(haystack.slice(idx + q.length));
-  return `${before}<mark class="bg-accent/30 text-accent">${match}</mark>${after}`;
+  return `${before}<mark class="bg-accent/30 text-accent-text">${match}</mark>${after}`;
 }
 
 function escapeHtml(s: string): string {
@@ -257,13 +257,13 @@ defineExpose({ filterText });
     <div class="border-b border-border-muted px-3 py-2">
       <div class="mb-2 flex items-center justify-between">
         <span
-          class="font-ui text-caption uppercase tracking-eyebrow text-ink-dim"
+          class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle"
           >Node palette</span
         >
         <div class="flex items-center gap-1">
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="rounded-sm border border-border-muted px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             data-testid="palette-doctor"
             @click="onDoctor"
           >
@@ -271,7 +271,7 @@ defineExpose({ filterText });
           </button>
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 disabled:opacity-50 disabled:cursor-wait"
+            class="rounded-sm border border-border-muted px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:opacity-50 disabled:cursor-wait"
             data-testid="palette-reload"
             :disabled="reloading"
             @click="onReload"
@@ -285,7 +285,7 @@ defineExpose({ filterText });
         type="text"
         placeholder="Filter kinds…"
         aria-label="Filter node types"
-        class="w-full rounded-sm border border-border-muted bg-surface-0 px-2 py-1 font-ui text-small text-ink placeholder:text-ink-dim"
+        class="w-full rounded-sm border border-border-muted bg-surface-0 px-2 py-1 font-ui text-small text-ink placeholder:text-ink-subtle"
         data-testid="palette-filter"
       />
 
@@ -305,7 +305,7 @@ defineExpose({ filterText });
           >
           <button
             type="button"
-            class="font-ui text-eyebrow text-ink-dim hover:text-ink"
+            class="font-ui text-eyebrow text-ink-subtle hover:text-ink"
             data-testid="diagnostics-close"
             @click="diagnosticsOpen = false"
           >
@@ -315,7 +315,7 @@ defineExpose({ filterText });
 
         <div
           v-if="diagnosticsLoading"
-          class="font-ui text-caption text-ink-dim"
+          class="font-ui text-caption text-ink-subtle"
           data-testid="diagnostics-loading"
         >
           Checking…
@@ -373,7 +373,7 @@ defineExpose({ filterText });
               <span class="font-mono text-ink">{{ o.filename }}</span>
               <span
                 v-if="o.error"
-                class="truncate text-ink-dim"
+                class="truncate text-ink-subtle"
                 :title="o.error"
                 :data-testid="`override-error-${o.filename}`"
                 >{{ o.error }}</span
@@ -382,7 +382,7 @@ defineExpose({ filterText });
           </ul>
           <p
             v-else
-            class="font-ui text-caption text-ink-dim"
+            class="font-ui text-caption text-ink-subtle"
             data-testid="diagnostics-overrides-empty"
           >
             No user-override files found.
@@ -421,7 +421,7 @@ defineExpose({ filterText });
     <div class="min-h-0 flex-1 overflow-y-auto px-2 py-1">
       <div
         v-if="store.loading.value && grouped.length === 0"
-        class="px-2 py-2 font-ui text-caption text-ink-dim"
+        class="px-2 py-2 font-ui text-caption text-ink-subtle"
         data-testid="palette-loading"
       >
         Loading catalog…
@@ -435,7 +435,7 @@ defineExpose({ filterText });
       </div>
       <div
         v-else-if="grouped.length === 0"
-        class="px-2 py-2 font-ui text-caption text-ink-dim"
+        class="px-2 py-2 font-ui text-caption text-ink-subtle"
         data-testid="palette-empty"
       >
         No matches.
@@ -459,7 +459,7 @@ defineExpose({ filterText });
             >
               <div
                 v-if="group.archetype"
-                class="flex items-center gap-1 px-1 text-ink-dim"
+                class="flex items-center gap-1 px-1 text-ink-subtle"
                 :title="`v1: archetypes are abstract — pick a concrete kind below (${group.archetype.id})`"
                 data-testid="palette-archetype-row"
                 aria-disabled="true"
@@ -494,7 +494,7 @@ defineExpose({ filterText });
                     v-html="highlight(kind.displayName || kind.id)"
                   />
                   <span
-                    class="ml-auto font-mono text-eyebrow text-ink-dim"
+                    class="ml-auto font-mono text-eyebrow text-ink-subtle"
                     >{{ kind.id }}</span
                   >
                 </li>

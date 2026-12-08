@@ -154,7 +154,7 @@ onMounted(refresh);
       </h2>
       <button
         type="button"
-        class="font-ui text-xs text-accent hover:underline disabled:opacity-40"
+        class="font-ui text-xs text-accent-text hover:underline disabled:opacity-40"
         :disabled="loading"
         data-testid="llm-routing-new-chain"
         @click="openNew"
@@ -213,7 +213,7 @@ onMounted(refresh);
             <span class="font-ui text-eyebrow text-ink-subtle">{{ chain.entryCount }} hop{{ chain.entryCount !== 1 ? 's' : '' }}</span>
             <span
               v-if="chain.bundled"
-              class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent"
+              class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent-text"
             >bundled</span>
           </div>
         </div>
@@ -293,7 +293,7 @@ onMounted(refresh);
           <span class="font-ui text-caption text-ink-subtle">Hops (in order)</span>
           <button
             type="button"
-            class="font-ui text-xs text-accent hover:underline"
+            class="font-ui text-xs text-accent-text hover:underline"
             data-testid="llm-routing-editor-add-entry"
             @click="addEntry"
           >
@@ -429,7 +429,7 @@ onMounted(refresh);
           </button>
           <button
             type="button"
-            class="font-ui text-xs text-accent hover:underline disabled:opacity-40"
+            class="font-ui text-xs text-accent-text hover:underline disabled:opacity-40"
             :disabled="saving"
             data-testid="llm-routing-editor-save"
             @click="save"

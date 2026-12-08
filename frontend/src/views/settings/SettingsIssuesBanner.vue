@@ -226,7 +226,7 @@ onBeforeUnmount(() => {
         <a
           v-if="issue.link"
           :href="`#${issue.link.to}`"
-          class="text-small font-ui text-accent underline hover:no-underline"
+          class="text-small font-ui text-accent-text underline hover:no-underline"
           data-testid="settings-issue-link"
         >{{ issue.link.label }}</a>
       </div>

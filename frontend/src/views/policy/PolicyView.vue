@@ -1145,9 +1145,11 @@ function outcomeClass(outcome: PolicyDecision['outcome']): string {
 }
 
 .policy-view__btn--primary {
-  background: var(--accent);
-  color: var(--accent);
-  border-color: var(--accent);
+  /* DS .btn--primary: brass words on the dim brass field. The fill was
+     --accent with --accent words, so the label could not be read. */
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  border-color: var(--accent-muted);
 }
 
 .policy-view__btn--primary:hover:not(:disabled) {

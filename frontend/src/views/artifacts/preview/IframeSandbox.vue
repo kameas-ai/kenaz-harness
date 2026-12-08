@@ -61,7 +61,7 @@ async function openInBrowser() {
       <span>Scripts and external resources are blocked in the preview.</span>
       <button
         type="button"
-        class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 text-caption text-accent hover:bg-accent-glow"
+        class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 text-caption text-accent-text hover:bg-accent-glow"
         data-testid="iframe-sandbox-open-external"
         @click="openInBrowser"
       >

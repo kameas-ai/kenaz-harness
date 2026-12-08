@@ -44,7 +44,7 @@ been migrated to a token utility (`bg-surface-0`, `text-ink`, etc., which
 resolve automatically per the active theme and don't need a `dark:` twin
 at all — prefer that where you can).
 
-## What the DS provides (v0.13.0)
+## What the DS provides (v0.16.1)
 
 - Colour, spacing (`--space-*`), type (`--type-*`), radius (`--radius-*`)
   and family (`--font-ui|mono|heading`) tokens — mapped onto Tailwind in
@@ -54,6 +54,22 @@ at all — prefer that where you can).
 - The icon registry — `src/shell/dsIcon.ts` renders `ICON_REGISTRY`
   glyphs as Vue components; `src/shell/icons.ts` is the one place call
   sites import icons from. Glyphs the DS lacks stay on Lucide there.
+
+## Text-colour roles (DS 0.16.1)
+
+Words use `text-ink` / `text-ink-muted` / `text-ink-subtle` (the lowest
+text grey, about 4.6:1 on `--surface-2` in every theme), `text-accent-text`
+for brass words and links, or a signal's text cut (`text-signal-ok-text`,
+…). `--ink-dim`, `--ink-trace` and `--accent` are non-text tokens: icons,
+separators, fills, borders, focus rings and disabled controls. The
+`Text-colour roles` block in `src/__tests__/css-tokens.test.ts` enforces
+this; its per-file list of reviewed icon / glyph sites only shrinks.
+
+The harness imports `tokens.css` only, not the DS `global.css`, so the
+DS 0.15 `forms.css` (themed bare inputs) does not apply here; the
+per-theme `color-scheme` it added matches what `useTheme.ts` already sets.
+The v0.14 web-register tokens (`--type-display-xl-*`, `--space-64/96/128`,
+`--layout-content-max`) are for marketing pages; do not use them in the app.
 
 After a bump: `npm run typecheck && npm test && npm run check:css-tokens`,
 then grep the DS CHANGELOG for removed assets (0.12 removed the

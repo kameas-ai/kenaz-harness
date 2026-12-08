@@ -115,7 +115,7 @@ defineExpose({ refresh });
       </h2>
       <button
         type="button"
-        class="ml-auto px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 disabled:opacity-50"
+        class="ml-auto px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:opacity-50"
         :disabled="loading"
         data-testid="memory-health-refresh"
         @click="refresh"
@@ -146,7 +146,7 @@ defineExpose({ refresh });
         class="mb-5 rounded-md border border-border-muted bg-surface-1 p-4"
         data-testid="memory-health-counts"
       >
-        <h3 class="mb-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+        <h3 class="mb-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
           Total chunks
         </h3>
         <table class="w-full font-mono text-small text-ink">
@@ -161,7 +161,7 @@ defineExpose({ refresh });
             </tr>
             <tr data-testid="health-count-raw">
               <td class="w-4 py-0.5 text-ink-dim">•</td>
-              <td class="py-0.5 text-ink-dim">Raw (session)</td>
+              <td class="py-0.5 text-ink-subtle">Raw (session)</td>
               <td class="py-0.5 text-right tabular-nums">
                 {{ snapshot.counts.raw.toLocaleString() }}
                 <span class="ml-2 text-ink-subtle">({{ pct(snapshot.counts.raw, snapshot.counts.total) }})</span>
@@ -169,7 +169,7 @@ defineExpose({ refresh });
             </tr>
             <tr data-testid="health-count-narrative">
               <td class="py-0.5 text-ink-dim">•</td>
-              <td class="py-0.5 text-ink-dim">
+              <td class="py-0.5 text-ink-subtle">
                 Narrative
                 <span class="ml-1 text-eyebrow text-ink-subtle">[ships with narrative-layer]</span>
               </td>
@@ -180,7 +180,7 @@ defineExpose({ refresh });
             </tr>
             <tr data-testid="health-count-promoted">
               <td class="py-0.5 text-ink-dim">•</td>
-              <td class="py-0.5 text-ink-dim">Long-term promoted</td>
+              <td class="py-0.5 text-ink-subtle">Long-term promoted</td>
               <td class="py-0.5 text-right tabular-nums">
                 {{ snapshot.counts.longTermPromoted.toLocaleString() }}
                 <span class="ml-2 text-ink-subtle">({{ pct(snapshot.counts.longTermPromoted, snapshot.counts.total) }})</span>
@@ -191,13 +191,13 @@ defineExpose({ refresh });
 
         <div class="mt-4 mb-2 border-t border-border-muted" />
 
-        <h3 class="mb-2 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+        <h3 class="mb-2 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
           Embedded vs. unembedded
         </h3>
         <table class="w-full font-mono text-small text-ink">
           <tbody>
             <tr data-testid="health-count-embedded">
-              <td class="py-0.5 text-ink-dim">Embedded</td>
+              <td class="py-0.5 text-ink-subtle">Embedded</td>
               <td class="py-0.5 text-right tabular-nums">
                 {{ snapshot.counts.embedded.toLocaleString() }}
                 <span class="ml-2 text-ink-subtle">({{ pct(snapshot.counts.embedded, snapshot.counts.total) }})</span>
@@ -223,28 +223,28 @@ defineExpose({ refresh });
         class="mb-5 rounded-md border border-border-muted bg-surface-1 p-4"
         data-testid="memory-health-activity"
       >
-        <h3 class="mb-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+        <h3 class="mb-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
           Last 7 days
         </h3>
         <table class="w-full font-mono text-small text-ink">
           <tbody>
             <tr data-testid="health-activity-captured">
               <td class="py-0.5 text-ink-dim">•</td>
-              <td class="py-0.5 text-ink-dim">Captured</td>
+              <td class="py-0.5 text-ink-subtle">Captured</td>
               <td class="py-0.5 text-right tabular-nums text-signal-ok-text">
                 {{ formatActivitySigned(snapshot.activity.captured, '+') }}
               </td>
             </tr>
             <tr data-testid="health-activity-pruned">
               <td class="py-0.5 text-ink-dim">•</td>
-              <td class="py-0.5 text-ink-dim">Pruned</td>
+              <td class="py-0.5 text-ink-subtle">Pruned</td>
               <td class="py-0.5 text-right tabular-nums text-signal-warn-text">
                 {{ formatActivitySigned(snapshot.activity.pruned, '-') }}
               </td>
             </tr>
             <tr data-testid="health-activity-promoted">
               <td class="py-0.5 text-ink-dim">•</td>
-              <td class="py-0.5 text-ink-dim">Promoted</td>
+              <td class="py-0.5 text-ink-subtle">Promoted</td>
               <td class="py-0.5 text-right tabular-nums">
                 {{ formatActivitySigned(snapshot.activity.promoted, '+') }}
               </td>
@@ -258,21 +258,21 @@ defineExpose({ refresh });
         class="mb-5 rounded-md border border-border-muted bg-surface-1 p-4"
         data-testid="memory-health-embedder"
       >
-        <h3 class="mb-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+        <h3 class="mb-3 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
           Embedder
         </h3>
         <table class="w-full font-mono text-small text-ink">
           <tbody>
             <tr>
-              <td class="py-0.5 pr-6 text-ink-dim">Provider</td>
+              <td class="py-0.5 pr-6 text-ink-subtle">Provider</td>
               <td class="py-0.5 tabular-nums">{{ snapshot.embedder.kind }}</td>
             </tr>
             <tr>
-              <td class="py-0.5 pr-6 text-ink-dim">Model</td>
+              <td class="py-0.5 pr-6 text-ink-subtle">Model</td>
               <td class="py-0.5" data-testid="health-embedder-model">{{ effectiveEmbedderModel }}</td>
             </tr>
             <tr>
-              <td class="py-0.5 pr-6 text-ink-dim">Dimensions</td>
+              <td class="py-0.5 pr-6 text-ink-subtle">Dimensions</td>
               <td class="py-0.5 tabular-nums">{{ snapshot.embedder.dimensions || '—' }}</td>
             </tr>
           </tbody>
@@ -291,7 +291,7 @@ defineExpose({ refresh });
       <div class="flex flex-wrap items-center gap-3">
         <button
           type="button"
-          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 disabled:opacity-50"
+          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:opacity-50"
           :disabled="testRunning"
           data-testid="memory-health-test-embedder"
           @click="testEmbedder"
@@ -300,7 +300,7 @@ defineExpose({ refresh });
         </button>
         <button
           type="button"
-          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
           :disabled="snapshot.counts.unembedded === 0"
           data-testid="memory-health-reembed"
           @click="showReembedModal = true"
@@ -333,7 +333,7 @@ defineExpose({ refresh });
         <div class="mt-4 flex justify-end">
           <button
             type="button"
-            class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             data-testid="memory-reembed-close"
             @click="showReembedModal = false"
           >

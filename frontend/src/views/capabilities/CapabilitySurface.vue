@@ -501,7 +501,7 @@ defineExpose({ focusBrowse });
           v-for="ep in ENTRY_POINTS"
           :key="ep.id"
           type="button"
-          class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+          class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
           :data-testid="`capability-entry-${ep.id}`"
           @click="entryOpen = ep.id"
         >
@@ -535,7 +535,7 @@ defineExpose({ focusBrowse });
         :aria-pressed="kindFilter === chip.id"
         :class="[
           'rounded-sm border px-2 py-0.5 font-ui text-caption',
-          kindFilter === chip.id ? 'border-accent text-accent' : 'border-border-muted text-ink-muted hover:text-ink',
+          kindFilter === chip.id ? 'border-accent text-accent-text' : 'border-border-muted text-ink-muted hover:text-ink',
         ]"
         :data-testid="`capability-kind-chip-${chip.id}`"
         @click="kindFilter = chip.id; categoryFilter = null"
@@ -551,7 +551,7 @@ defineExpose({ focusBrowse });
         :aria-pressed="sourceFilter === chip.id"
         :class="[
           'rounded-sm border px-2 py-0.5 font-ui text-caption',
-          sourceFilter === chip.id ? 'border-accent text-accent' : 'border-border-muted text-ink-muted hover:text-ink',
+          sourceFilter === chip.id ? 'border-accent text-accent-text' : 'border-border-muted text-ink-muted hover:text-ink',
         ]"
         :data-testid="`capability-source-chip-${chip.id}`"
         @click="sourceFilter = chip.id"
@@ -564,7 +564,7 @@ defineExpose({ focusBrowse });
         data-testid="capability-category-filter"
       >
         Showing <span class="rounded-sm bg-surface-2 px-1.5 text-ink">{{ categoryLabel(categoryFilter) }}</span>
-        <button type="button" class="text-accent hover:text-accent-muted" @click="categoryFilter = null">Clear</button>
+        <button type="button" class="text-accent-text hover:text-accent-muted" @click="categoryFilter = null">Clear</button>
       </span>
     </div>
 
@@ -616,7 +616,7 @@ defineExpose({ focusBrowse });
               <button type="button" class="min-w-0 text-left" @click="select(row)">
                 <div class="flex items-center gap-2 font-ui text-ui text-ink">
                   <span>{{ row.tool.name }}</span>
-                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-dim">built-in</span>
+                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle">built-in</span>
                   <span v-if="builtinOn[row.tool.id]" class="text-eyebrow uppercase tracking-eyebrow text-signal-ok">on</span>
                 </div>
                 <p class="mt-1 max-w-prose text-caption text-ink-muted">{{ row.tool.summary }}</p>
@@ -652,9 +652,9 @@ defineExpose({ focusBrowse });
               <button type="button" class="min-w-0 text-left" @click="select(row)">
                 <div class="flex flex-wrap items-center gap-2 font-ui text-ui text-ink">
                   <span>{{ row.item.name }}</span>
-                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-dim">{{ kindNoun(row.item.kind) }}</span>
+                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle">{{ kindNoun(row.item.kind) }}</span>
                   <span
-                    class="text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+                    class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
                     :data-testid="`capability-source-${row.item.kind}-${row.item.id}`"
                   >{{ SOURCE_LABELS[row.item.source] ?? row.item.source }}</span>
                   <span
@@ -691,7 +691,7 @@ defineExpose({ focusBrowse });
                 <button
                   v-if="!row.item.state.installed"
                   type="button"
-                  class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow disabled:cursor-not-allowed disabled:opacity-50"
+                  class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow disabled:cursor-not-allowed disabled:opacity-50"
                   :disabled="busy[row.key] || isRevoked(row.item)"
                   :title="isRevoked(row.item) ? REVOKED_INSTALL_COPY : undefined"
                   :aria-describedby="isRevoked(row.item) ? `capability-revoked-reason-${row.item.kind}-${row.item.id}` : undefined"
@@ -703,7 +703,7 @@ defineExpose({ focusBrowse });
                 <button
                   v-else-if="row.item.state.update_available"
                   type="button"
-                  class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50"
+                  class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50"
                   :disabled="busy[row.key]"
                   :data-testid="`capability-update-${row.item.kind}-${row.item.id}`"
                   @click="update(row)"
@@ -724,8 +724,8 @@ defineExpose({ focusBrowse });
               <button type="button" class="min-w-0 text-left" @click="select(row)">
                 <div class="flex flex-wrap items-center gap-2 font-ui text-ui text-ink">
                   <span>{{ row.entry.slug }}</span>
-                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-dim">{{ kindNoun(row.entry.kind) }}</span>
-                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-dim">{{ VISIBILITY_LABELS[row.entry.visibility] ?? SOURCE_LABELS[catalogSource(row.entry.visibility)] }}</span>
+                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle">{{ kindNoun(row.entry.kind) }}</span>
+                  <span class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle">{{ VISIBILITY_LABELS[row.entry.visibility] ?? SOURCE_LABELS[catalogSource(row.entry.visibility)] }}</span>
                   <span
                     v-if="row.residue"
                     class="text-eyebrow uppercase tracking-eyebrow text-ink-muted"
@@ -773,7 +773,7 @@ defineExpose({ focusBrowse });
                 <button
                   v-else
                   type="button"
-                  class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent disabled:cursor-not-allowed disabled:opacity-50"
+                  class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text disabled:cursor-not-allowed disabled:opacity-50"
                   disabled
                   :title="catalogOnlyKind(row.entry.kind)?.reason"
                   :aria-describedby="reasonElId(row.entry)"
@@ -820,7 +820,7 @@ defineExpose({ focusBrowse });
           <div class="mt-2 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+              class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
               data-testid="capability-browse-automation"
               @click="browseAutomation"
             >
@@ -829,7 +829,7 @@ defineExpose({ focusBrowse });
             </button>
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+              class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
               data-testid="capability-add-custom"
               @click="entryOpen = 'mcp-custom'"
             >
@@ -857,7 +857,7 @@ defineExpose({ focusBrowse });
           <div class="space-y-2" :data-testid="`builtin-detail-${selected.tool.id}`">
             <div class="font-ui text-ui font-semibold text-ink">{{ selected.tool.name }}</div>
             <p class="text-caption text-ink-muted">{{ selected.tool.description }}</p>
-            <ul v-if="selected.tool.tools" class="list-none font-mono text-eyebrow text-ink-dim">
+            <ul v-if="selected.tool.tools" class="list-none font-mono text-eyebrow text-ink-subtle">
               <li v-for="t in selected.tool.tools" :key="t">{{ t }}</li>
             </ul>
             <p class="text-caption text-ink-subtle">
@@ -912,7 +912,7 @@ defineExpose({ focusBrowse });
                 </button>
                 <button
                   type="button"
-                  class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+                  class="rounded-sm border border-border-muted px-2 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
                   @click="confirmingRemoveKey = null"
                 >
                   Cancel
@@ -967,7 +967,7 @@ defineExpose({ focusBrowse });
         <div class="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            class="px-3 py-1.5 font-ui text-xs text-ink-dim hover:text-ink"
+            class="px-3 py-1.5 font-ui text-xs text-ink-subtle hover:text-ink"
             data-testid="withdraw-cancel"
             @click="cancelWithdraw"
           >

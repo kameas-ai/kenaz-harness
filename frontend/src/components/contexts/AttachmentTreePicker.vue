@@ -237,7 +237,7 @@ watch(
           >
             {{ selectedPath }}
           </span>
-          <span v-else class="font-ui text-caption text-ink-dim">
+          <span v-else class="font-ui text-caption text-ink-subtle">
             Select a file, or a folder to attach a whole module
           </span>
           <div
@@ -260,7 +260,7 @@ watch(
           </button>
           <button
             type="button"
-            class="rounded-sm border border-accent-hairline px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50"
+            class="rounded-sm border border-accent-hairline px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50"
             :disabled="!selectedPath || adding"
             data-testid="attachment-tree-add"
             @click="onAdd"

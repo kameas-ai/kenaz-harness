@@ -465,7 +465,7 @@ async function confirmDelete() {
           >
             {{ artifact.title }}
           </h2>
-          <div class="font-mono text-caption text-ink-dim">
+          <div class="font-mono text-caption text-ink-subtle">
             {{ artifact.mimeType }} · {{ artifact.byteSize }} B
           </div>
         </div>
@@ -615,7 +615,7 @@ async function confirmDelete() {
           <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              class="rounded-sm px-2 py-1 text-caption text-ink-dim hover:text-ink"
+              class="rounded-sm px-2 py-1 text-caption text-ink-subtle hover:text-ink"
               :disabled="busy"
               data-testid="artifact-preview-promote-cancel"
               @click="showPromoteConfirm = false"
@@ -624,7 +624,7 @@ async function confirmDelete() {
             </button>
             <button
               type="button"
-              class="rounded-sm border border-accent bg-surface-1 px-2 py-1 text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+              class="rounded-sm border border-accent bg-surface-1 px-2 py-1 text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
               :disabled="busy"
               data-testid="artifact-preview-promote-confirm-btn"
               @click="confirmPromote"
@@ -647,7 +647,7 @@ async function confirmDelete() {
           <div class="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              class="rounded-sm px-2 py-1 text-caption text-ink-dim hover:text-ink"
+              class="rounded-sm px-2 py-1 text-caption text-ink-subtle hover:text-ink"
               :disabled="busy"
               data-testid="artifact-preview-delete-cancel"
               @click="showDeleteConfirm = false"
@@ -691,7 +691,7 @@ async function confirmDelete() {
         <div class="flex items-center gap-2">
           <button
             type="button"
-            class="rounded-sm border border-border-muted bg-surface-1 px-2 py-1 text-small text-ink-muted hover:bg-surface-2 hover:text-accent disabled:opacity-50 disabled:cursor-not-allowed"
+            class="rounded-sm border border-border-muted bg-surface-1 px-2 py-1 text-small text-ink-muted hover:bg-surface-2 hover:text-accent-text disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="!canPromoteToProject || busy"
             :title="promoteDisabledReason ?? 'Promote scope from session to project'"
             data-testid="artifact-preview-promote"

@@ -181,7 +181,7 @@ function capClass(val: 'true' | 'false' | 'unknown'): string {
   switch (val) {
     case 'true': return 'text-signal-ok-text';
     case 'false': return 'text-signal-danger';
-    default: return 'text-ink-dim';
+    default: return 'text-ink-subtle';
   }
 }
 
@@ -231,12 +231,12 @@ defineExpose({ baseURL, model, authScheme, authHeader, apiKey, templateID, probe
         />
         <span
           v-if="recognizing"
-          class="absolute right-2 top-1/2 -translate-y-1/2 text-eyebrow text-ink-dim"
+          class="absolute right-2 top-1/2 -translate-y-1/2 text-eyebrow text-ink-subtle"
         >
           detecting…
         </span>
       </div>
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         The root URL of the OpenAI-compatible API (no trailing slash).
       </p>
     </div>
@@ -258,7 +258,7 @@ defineExpose({ baseURL, model, authScheme, authHeader, apiKey, templateID, probe
         :data-testid="'custom-model'"
         placeholder="e.g. meta-llama/Llama-3-8b-instruct"
       />
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         The model name sent with every request. Required for probe.
       </p>
     </div>
@@ -323,7 +323,7 @@ defineExpose({ baseURL, model, authScheme, authHeader, apiKey, templateID, probe
         :data-testid="'custom-api-key'"
         :placeholder="editing ? 'leave blank to keep current key' : 'paste key'"
       />
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         Stored in your OS keychain. Never written to providers.json.
       </p>
     </div>
@@ -345,7 +345,7 @@ defineExpose({ baseURL, model, authScheme, authHeader, apiKey, templateID, probe
               : 'Probe endpoint'
         }}
       </Button>
-      <span v-if="!canProbe && baseURL.trim()" class="text-xs text-ink-dim">
+      <span v-if="!canProbe && baseURL.trim()" class="text-xs text-ink-subtle">
         Enter a valid URL to enable probe.
       </span>
     </div>

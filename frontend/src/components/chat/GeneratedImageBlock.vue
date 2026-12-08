@@ -141,7 +141,7 @@ function closeLightbox() {
         />
       </button>
       <span
-        class="block text-eyebrow text-ink-dim text-center mt-0.5 max-w-[240px] truncate"
+        class="block text-eyebrow text-ink-subtle text-center mt-0.5 max-w-[240px] truncate"
         data-testid="generated-image-block-title"
       >
         {{ titleLabel }}

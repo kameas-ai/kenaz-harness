@@ -207,7 +207,7 @@ const statusLabel: Record<BatchEntry['status'], string> = {
 };
 const statusClass: Record<BatchEntry['status'], string> = {
   pending: 'text-ink-subtle',
-  running: 'text-accent',
+  running: 'text-accent-text',
   done: 'text-signal-ok-text',
   failed: 'text-signal-danger',
   skipped: 'text-signal-warn-text',
@@ -241,7 +241,7 @@ const statusClass: Record<BatchEntry['status'], string> = {
         {{ disabledReason }}
         <a
           href="#/settings?tab=account"
-          class="text-accent hover:text-accent-muted underline"
+          class="text-accent-text hover:text-accent-muted underline"
         >Settings › Account</a>
       </p>
       <template v-else>
@@ -315,14 +315,14 @@ const statusClass: Record<BatchEntry['status'], string> = {
         <span class="flex-1">{{ entries.length }} file{{ entries.length === 1 ? '' : 's' }} · {{ selectedCount }} selected</span>
         <button
           type="button"
-          class="hover:text-accent disabled:opacity-50"
+          class="hover:text-accent-text disabled:opacity-50"
           :disabled="disabled || phase !== 'select'"
           data-testid="folder-share-select-all"
           @click="toggleAll(true)"
         >All</button>
         <button
           type="button"
-          class="hover:text-accent disabled:opacity-50"
+          class="hover:text-accent-text disabled:opacity-50"
           :disabled="disabled || phase !== 'select'"
           data-testid="folder-share-select-none"
           @click="toggleAll(false)"
@@ -400,7 +400,7 @@ const statusClass: Record<BatchEntry['status'], string> = {
       <div class="flex justify-end gap-3 mt-4">
         <button
           type="button"
-          class="font-ui text-small text-ink-dim hover:text-ink px-3 py-1.5 rounded-md border border-border-muted disabled:opacity-50"
+          class="font-ui text-small text-ink-subtle hover:text-ink px-3 py-1.5 rounded-md border border-border-muted disabled:opacity-50"
           :disabled="phase === 'running' && stopRequested"
           data-testid="folder-share-cancel"
           @click="onCancel"
@@ -412,7 +412,7 @@ const statusClass: Record<BatchEntry['status'], string> = {
         <button
           v-if="phase !== 'finished'"
           type="button"
-          class="font-ui text-small text-accent hover:text-accent-muted px-3 py-1.5 rounded-md bg-accent/10 hover:bg-accent/20 disabled:opacity-50"
+          class="font-ui text-small text-accent-text hover:text-accent-muted px-3 py-1.5 rounded-md bg-accent/10 hover:bg-accent/20 disabled:opacity-50"
           :disabled="disabled || phase !== 'select' || selectedCount === 0 || !teamsReady"
           data-testid="folder-share-confirm"
           @click="confirm"

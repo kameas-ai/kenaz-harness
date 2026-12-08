@@ -481,7 +481,7 @@ defineExpose({ decide, extend });
         <div class="grid grid-cols-2 gap-2">
           <button
             type="button"
-            class="rounded-md border border-accent text-accent px-3 py-2 hover:bg-surface-2 disabled:opacity-50"
+            class="rounded-md border border-accent text-accent-text px-3 py-2 hover:bg-surface-2 disabled:opacity-50"
             :disabled="submitting"
             data-testid="perm-modal-allow-once"
             @click="decide('allow_once')"
@@ -500,7 +500,7 @@ defineExpose({ decide, extend });
         </div>
         <button
           type="button"
-          class="w-full rounded-md border border-accent-hairline text-accent px-3 py-2 hover:bg-surface-2 disabled:opacity-50 disabled:text-ink-muted disabled:border-border-muted disabled:cursor-not-allowed"
+          class="w-full rounded-md border border-accent-hairline text-accent-text px-3 py-2 hover:bg-surface-2 disabled:opacity-50 disabled:text-ink-muted disabled:border-border-muted disabled:cursor-not-allowed"
           :disabled="submitting || !allowAlwaysEnabled"
           data-testid="perm-modal-allow-always"
           :title="allowAlwaysEnabled ? '' : allowAlwaysDisabledTitle"

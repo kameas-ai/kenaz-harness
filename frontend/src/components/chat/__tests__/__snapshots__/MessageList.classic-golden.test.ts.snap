@@ -25,8 +25,8 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
@@ -84,13 +84,13 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
              Visible on assistant messages with a stable messageId when
-             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
+             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
           </header>
           <!-- Compaction summary indicator (WP07): rendered on the
            synthetic summary row regardless of toggle state. -->
@@ -140,7 +140,7 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
           <!--v-if-->
           <!-- tool-call rows: namespaced monospace line each -->
           <ul class="space-y-1 mb-2">
-            <li class="font-mono text-small grid items-baseline gap-3" style="grid-template-columns: 14ch 1fr auto;"><span class="uppercase tracking-eyebrow text-caption text-accent flex items-center gap-1"> tool · read_file <!-- Lock icon: visible when the tool call resolved a @secret: ref
+            <li class="font-mono text-small grid items-baseline gap-3" style="grid-template-columns: 14ch 1fr auto;"><span class="uppercase tracking-eyebrow text-caption text-accent-text flex items-center gap-1"> tool · read_file <!-- Lock icon: visible when the tool call resolved a @secret: ref
                  (model-secret-references-01KW7M5A WP14). No tooltip text
                  carries secret identity — icon only. --><!--v-if--></span><span class="text-ink truncate">path:string</span>
               <!--v-if-->
@@ -183,8 +183,8 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
@@ -243,8 +243,8 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
@@ -303,13 +303,13 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
              Visible on assistant messages with a stable messageId when
-             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
+             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
           </header>
           <!-- Compaction summary indicator (WP07): rendered on the
            synthetic summary row regardless of toggle state. -->
@@ -365,13 +365,13 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
              Visible on assistant messages with a stable messageId when
-             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
+             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
           </header>
           <!-- Compaction summary indicator (WP07): rendered on the
            synthetic summary row regardless of toggle state. -->
@@ -381,7 +381,7 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
               <rect width="20" height="5" x="2" y="3" rx="1"></rect>
               <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"></path>
               <path d="M10 12h4"></path>
-            </svg><span>archived</span><button type="button" class="ml-2 normal-case tracking-normal text-caption text-accent hover:underline" data-testid="message-archived-jump" data-summary-id="c-6"> → summary </button></div>
+            </svg><span>archived</span><button type="button" class="ml-2 normal-case tracking-normal text-caption text-accent-text hover:underline" data-testid="message-archived-jump" data-summary-id="c-6"> → summary </button></div>
           <!--v-if-->
           <!-- tool-call rows: namespaced monospace line each -->
           <!--v-if--><span data-v-94dd88f1="" class="markdown-block"><!-- Rendered markdown body with injected code-block-wrap containers --><span data-v-94dd88f1="" class="md-body"><p>An older turn.</p>
@@ -428,13 +428,13 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
                   <path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path>
                 </svg></button>
               <!--v-if-->
-            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
-            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
+            </div><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Copy message text" data-testid="copy-message-button">copy</button>
+            <div class="relative"><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1" aria-label="Save as artifact" data-testid="save-artifact-button"> ⎘ </button>
               <!--v-if-->
             </div>
             <!-- "Branch from this turn" button (branching-ux-polish-01KQ8TD7 WP05).
              Visible on assistant messages with a stable messageId when
-             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
+             HARNESS_BRANCHING_POLISH is on. Disabled while streaming. --><button type="button" class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed" title="Branch from this turn" aria-label="Branch from this turn" data-testid="branch-from-turn-button"> ⎇ </button>
           </header>
           <!-- Compaction summary indicator (WP07): rendered on the
            synthetic summary row regardless of toggle state. -->
@@ -468,7 +468,7 @@ exports[`MessageList — classic (pre-moves) session > renders byte-identically 
         user the turn cannot be resumed (tool_use already ran) and to
         re-issue the request.
       -->
-          <div class="mt-2 flex items-center gap-2 font-ui text-caption text-ink-subtle" data-testid="message-partial-output-footer"><span data-failure-kind="transient">Connection lost — partial reply preserved.</span><button type="button" class="ml-1 px-1.5 py-0.5 rounded border border-accent/60 text-accent hover:bg-accent/10 normal-case tracking-normal" data-testid="message-partial-resume-button" data-message-id="c-8"> Resume </button></div>
+          <div class="mt-2 flex items-center gap-2 font-ui text-caption text-ink-subtle" data-testid="message-partial-output-footer"><span data-failure-kind="transient">Connection lost — partial reply preserved.</span><button type="button" class="ml-1 px-1.5 py-0.5 rounded border border-accent/60 text-accent-text hover:bg-accent/10 normal-case tracking-normal" data-testid="message-partial-resume-button" data-message-id="c-8"> Resume </button></div>
         </div>
       </article>
     </div>

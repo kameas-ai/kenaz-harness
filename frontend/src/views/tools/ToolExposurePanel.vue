@@ -293,7 +293,7 @@ onMounted(() => void load());
           <div class="min-w-0">
             <div class="flex flex-wrap items-center gap-2 font-ui text-ui text-ink">
               <span class="font-mono">{{ c.server }}</span>
-              <span class="text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+              <span class="text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
                 {{ c.toolCount }} tool{{ c.toolCount === 1 ? '' : 's' }}
               </span>
               <span

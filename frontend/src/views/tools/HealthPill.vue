@@ -36,7 +36,7 @@ const dotClass = computed<string>(() => {
       return 'text-signal-danger';
     case 'stopped':
     default:
-      return 'text-ink-dim';
+      return 'text-ink-subtle';
   }
 });
 

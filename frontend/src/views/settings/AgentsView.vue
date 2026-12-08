@@ -135,7 +135,7 @@ function mergePolicyLabel(mp: string) {
       <h2 class="font-ui text-h3 font-semibold text-ink">Sub-agent Profiles</h2>
       <button
         type="button"
-        class="font-ui text-sm text-accent hover:underline"
+        class="font-ui text-sm text-accent-text hover:underline"
         data-testid="agents-new-btn"
         @click="openNew"
       >
@@ -180,7 +180,7 @@ function mergePolicyLabel(mp: string) {
                 <div class="flex items-center gap-2">
                   <span class="font-ui text-sm font-medium text-ink">{{ profile.name }}</span>
                   <span
-                    class="rounded-full bg-accent/10 px-2 py-0.5 font-ui text-eyebrow uppercase tracking-wide text-accent"
+                    class="rounded-full bg-accent/10 px-2 py-0.5 font-ui text-eyebrow uppercase tracking-wide text-accent-text"
                   >
                     Built-in
                   </span>
@@ -198,7 +198,7 @@ function mergePolicyLabel(mp: string) {
               <div class="flex shrink-0 gap-2">
                 <button
                   type="button"
-                  class="font-ui text-xs text-accent hover:underline"
+                  class="font-ui text-xs text-accent-text hover:underline"
                   :data-testid="`profile-inspect-${profile.id}`"
                   @click="openProfile(profile)"
                 >
@@ -206,7 +206,7 @@ function mergePolicyLabel(mp: string) {
                 </button>
                 <button
                   type="button"
-                  class="font-ui text-xs text-accent hover:underline"
+                  class="font-ui text-xs text-accent-text hover:underline"
                   :data-testid="`profile-duplicate-${profile.id}`"
                   @click="duplicateProfile(profile)"
                 >
@@ -255,7 +255,7 @@ function mergePolicyLabel(mp: string) {
               <div class="flex shrink-0 gap-2">
                 <button
                   type="button"
-                  class="font-ui text-xs text-accent hover:underline"
+                  class="font-ui text-xs text-accent-text hover:underline"
                   :data-testid="`profile-edit-${profile.id}`"
                   @click="openProfile(profile)"
                 >

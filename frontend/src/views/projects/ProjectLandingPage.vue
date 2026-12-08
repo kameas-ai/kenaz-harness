@@ -548,7 +548,7 @@ async function onPurgeProjectRemote() {
           </p>
           <p
             v-else
-            class="mt-2 font-ui text-xs italic text-ink-dim cursor-pointer"
+            class="mt-2 font-ui text-xs italic text-ink-subtle cursor-pointer"
             data-testid="project-description-empty"
             @click="startEditDescription"
           >
@@ -573,7 +573,7 @@ async function onPurgeProjectRemote() {
           <div class="flex items-center justify-end gap-2">
             <button
               type="button"
-              class="rounded-sm px-2 py-1 font-ui text-caption text-ink-dim hover:text-ink"
+              class="rounded-sm px-2 py-1 font-ui text-caption text-ink-subtle hover:text-ink"
               :disabled="descSaving"
               data-testid="project-description-cancel"
               @click="cancelEditDescription"
@@ -582,7 +582,7 @@ async function onPurgeProjectRemote() {
             </button>
             <button
               type="button"
-              class="rounded-sm border border-accent bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+              class="rounded-sm border border-accent bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
               :disabled="descSaving"
               data-testid="project-description-save"
               @click="saveDescription"
@@ -599,9 +599,9 @@ async function onPurgeProjectRemote() {
           class="font-ui text-caption font-medium uppercase tracking-eyebrow text-ink-subtle"
         >
           Project memory
-          <span class="ml-1 text-ink-dim">({{ memoryCount }})</span>
+          <span class="ml-1 text-ink-subtle">({{ memoryCount }})</span>
         </h2>
-        <p class="mt-1 font-ui text-caption text-ink-dim">
+        <p class="mt-1 font-ui text-caption text-ink-subtle">
           Pinned snippets scoped to this project; pulled into every session
           here at retrieval time.
         </p>
@@ -615,7 +615,7 @@ async function onPurgeProjectRemote() {
         </div>
         <button
           type="button"
-          class="mt-2 flex items-center gap-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-caption text-ink-muted hover:bg-surface-2 hover:text-accent"
+          class="mt-2 flex items-center gap-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-caption text-ink-muted hover:bg-surface-2 hover:text-accent-text"
           data-testid="project-memory-link"
           @click="openMemoryView"
         >
@@ -630,11 +630,11 @@ async function onPurgeProjectRemote() {
             class="font-ui text-caption font-medium uppercase tracking-eyebrow text-ink-subtle"
           >
             Sessions
-            <span class="ml-1 text-ink-dim">({{ sessions.length }})</span>
+            <span class="ml-1 text-ink-subtle">({{ sessions.length }})</span>
           </h2>
           <button
             type="button"
-            class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+            class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
             data-testid="project-new-session"
             @click="openNewSessionDialog"
           >
@@ -679,7 +679,7 @@ async function onPurgeProjectRemote() {
                 </button>
               </td>
               <td
-                class="px-3 py-2 text-ink-dim font-mono text-caption"
+                class="px-3 py-2 text-ink-subtle font-mono text-caption"
                 :data-testid="`project-session-last-active-${s.id}`"
               >
                 {{ formatTimestamp(s.lastActiveAt) }}
@@ -703,12 +703,12 @@ async function onPurgeProjectRemote() {
             class="font-ui text-caption font-medium uppercase tracking-eyebrow text-ink-subtle"
           >
             Project context
-            <span class="ml-1 text-ink-dim">({{ attachments.length }})</span>
+            <span class="ml-1 text-ink-subtle">({{ attachments.length }})</span>
           </h2>
           <div class="flex items-center gap-2">
             <button
               type="button"
-              class="flex items-center gap-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-caption text-ink-muted hover:bg-surface-2 hover:text-accent"
+              class="flex items-center gap-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-caption text-ink-muted hover:bg-surface-2 hover:text-accent-text"
               data-testid="project-new-context-folder"
               @click="beginCreateFolder"
             >
@@ -717,7 +717,7 @@ async function onPurgeProjectRemote() {
             </button>
             <button
               type="button"
-              class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+              class="flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
               data-testid="project-add-context"
               @click="openPicker"
             >
@@ -756,7 +756,7 @@ async function onPurgeProjectRemote() {
             {{ newFolderError }}
           </p>
         </div>
-        <p class="mt-1 font-ui text-caption text-ink-dim">
+        <p class="mt-1 font-ui text-caption text-ink-subtle">
           Attached files apply to every session in this project, including
           sessions created later. Reorder by drag — order matters because
           the resolved stream concatenates global → project → session.
@@ -808,9 +808,9 @@ async function onPurgeProjectRemote() {
           class="font-ui text-caption font-medium uppercase tracking-eyebrow text-ink-subtle"
         >
           Project artifacts
-          <span class="ml-1 text-ink-dim">({{ projectArtifacts.length }})</span>
+          <span class="ml-1 text-ink-subtle">({{ projectArtifacts.length }})</span>
         </h2>
-        <p class="mt-1 font-ui text-caption text-ink-dim">
+        <p class="mt-1 font-ui text-caption text-ink-subtle">
           Code blocks, tool outputs, and pinned snippets promoted to this
           project. They survive their originating session.
         </p>
@@ -850,7 +850,7 @@ async function onPurgeProjectRemote() {
               :data-testid="`project-artifacts-row-${a.id}`"
               @click="openArtifactPreview(a)"
             >
-              <td class="px-3 py-2 text-ink-dim font-mono text-caption">
+              <td class="px-3 py-2 text-ink-subtle font-mono text-caption">
                 {{ a.source }}
               </td>
               <td class="px-3 py-2 text-ink truncate max-w-[36ch]">
@@ -886,7 +886,7 @@ async function onPurgeProjectRemote() {
             type="button"
             class="flex items-center gap-1.5 rounded px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow transition-colors"
             :class="isProjectSyncEnabled
-              ? 'bg-accent/15 text-accent border border-accent/40'
+              ? 'bg-accent/15 text-accent-text border border-accent/40'
               : 'bg-surface-2 text-ink-muted border border-border-muted hover:bg-surface-3'"
             :disabled="projectSyncToggling"
             :aria-pressed="isProjectSyncEnabled"

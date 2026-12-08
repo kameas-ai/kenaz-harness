@@ -85,16 +85,16 @@ watch(
       <div class="mt-2 flex items-center gap-2">
         <button
           type="button"
-          class="font-ui text-xs text-accent hover:text-ink"
+          class="font-ui text-xs text-accent-text hover:text-ink"
           data-testid="error-boundary-dismiss"
           @click="dismiss"
         >
           Dismiss
         </button>
-        <span class="font-ui text-caption text-ink-dim">or</span>
+        <span class="font-ui text-caption text-ink-subtle">or</span>
         <button
           type="button"
-          class="font-ui text-xs text-accent hover:text-ink"
+          class="font-ui text-xs text-accent-text hover:text-ink"
           data-testid="error-boundary-go-to-sessions"
           @click="goToSessions"
         >

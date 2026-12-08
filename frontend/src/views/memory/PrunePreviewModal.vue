@@ -58,7 +58,7 @@ function effectiveRows(): MemoryPruneRow[] {
         <div class="flex items-center gap-2">
           <button
             type="button"
-            class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             data-testid="prune-preview-cancel"
             @click="emit('cancel')"
           >
@@ -126,7 +126,7 @@ function effectiveRows(): MemoryPruneRow[] {
             {{ row.action }}
           </span>
           <div class="min-w-0 flex-1">
-            <p class="font-mono text-caption text-ink-dim truncate">
+            <p class="font-mono text-caption text-ink-subtle truncate">
               {{ row.id }}
             </p>
             <p

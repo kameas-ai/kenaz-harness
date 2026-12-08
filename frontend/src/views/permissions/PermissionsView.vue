@@ -119,7 +119,7 @@ const servedReason = servedUnavailable('nav.permissions');
           :class="[
             'px-3 py-2 -mb-px font-ui text-caption uppercase tracking-eyebrow border-b-2 transition-colors',
             activeFamily === tab.id
-              ? 'border-accent text-accent'
+              ? 'border-accent text-accent-text'
               : 'border-transparent text-ink-muted hover:text-ink',
           ]"
           :data-testid="`permissions-tab-${tab.id}`"

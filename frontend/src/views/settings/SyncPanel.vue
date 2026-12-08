@@ -451,7 +451,7 @@ function goToMCPTools() {
                  currently load-bearing. -->
             <span
               v-if="notSyncingYet(s.category)"
-              class="mt-0.5 shrink-0 rounded-sm bg-surface-2 px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+              class="mt-0.5 shrink-0 rounded-sm bg-surface-2 px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
               :data-testid="`sync-not-yet-${s.category}`"
             >
               Not syncing yet
@@ -472,7 +472,7 @@ function goToMCPTools() {
             </label>
             <span
               v-else
-              class="mt-0.5 shrink-0 rounded-sm bg-surface-2 px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+              class="mt-0.5 shrink-0 rounded-sm bg-surface-2 px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
               :data-testid="`sync-managed-${s.category}`"
             >
               Managed

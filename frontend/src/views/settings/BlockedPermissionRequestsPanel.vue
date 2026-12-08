@@ -127,7 +127,7 @@ async function reRun(r: BlockedPermissionRequest) {
     <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
       <AlertTriangle :size="14" class="inline-block mr-1.5 align-[-2px]" aria-hidden="true" />Blocked permission requests
     </h2>
-    <p class="mt-1 font-ui text-caption text-ink-dim">
+    <p class="mt-1 font-ui text-caption text-ink-subtle">
       Filesystem operations denied because no policy permitted them — including scheduled chat
       runs that had nobody to ask. Grant a durable permit, or dismiss without granting.
     </p>
@@ -143,7 +143,7 @@ async function reRun(r: BlockedPermissionRequest) {
 
     <p
       v-if="!loading && requests.length === 0"
-      class="mt-3 font-ui text-small text-ink-dim"
+      class="mt-3 font-ui text-small text-ink-subtle"
       data-testid="blocked-requests-empty"
     >
       Nothing pending.
@@ -161,7 +161,7 @@ async function reRun(r: BlockedPermissionRequest) {
             <div class="font-mono text-small text-ink truncate" :title="r.resource">
               {{ describeAction(r) }}: {{ r.resource }}
             </div>
-            <div class="mt-0.5 font-ui text-caption text-ink-dim">
+            <div class="mt-0.5 font-ui text-caption text-ink-subtle">
               {{ r.origin === 'scheduled_chat_run' ? 'Scheduled chat run' : 'Interactive' }}
               — {{ r.reason }}
             </div>
@@ -197,7 +197,7 @@ async function reRun(r: BlockedPermissionRequest) {
             <button
               v-if="r.origin === 'scheduled_chat_run' && r.originId"
               type="button"
-              class="rounded-sm border border-accent px-2 py-1 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent hover:text-white disabled:opacity-50"
+              class="rounded-sm border border-accent px-2 py-1 font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-accent hover:text-white disabled:opacity-50"
               :disabled="busyIds.has(r.id)"
               :data-testid="`blocked-request-rerun-${r.id}`"
               @click="reRun(r)"

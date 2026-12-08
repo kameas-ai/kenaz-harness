@@ -560,7 +560,7 @@ defineExpose({ scrollToBottom });
         class="rounded-md border border-accent-hairline bg-surface-1 px-3 py-2 font-ui text-small"
         role="alert"
       >
-        <div class="text-eyebrow uppercase tracking-eyebrow text-accent">
+        <div class="text-eyebrow uppercase tracking-eyebrow text-accent-text">
           Session full
         </div>
         <p class="mt-1 break-words text-ink">
@@ -572,7 +572,7 @@ defineExpose({ scrollToBottom });
         <button
           type="button"
           data-testid="session-full-new-session"
-          class="mt-2 px-3 py-1 rounded-md border border-accent bg-surface-2 text-accent font-ui text-caption uppercase tracking-eyebrow hover:bg-surface-3"
+          class="mt-2 px-3 py-1 rounded-md border border-accent bg-surface-2 text-accent-text font-ui text-caption uppercase tracking-eyebrow hover:bg-surface-3"
           @click="emit('new-session')"
         >
           + New session
@@ -595,7 +595,7 @@ defineExpose({ scrollToBottom });
     <button
       v-if="newPillVisible"
       type="button"
-      class="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-md border border-accent bg-surface-2 text-accent font-ui text-caption uppercase tracking-eyebrow hover:bg-surface-3"
+      class="absolute bottom-3 left-1/2 -translate-x-1/2 px-3 py-1 rounded-md border border-accent bg-surface-2 text-accent-text font-ui text-caption uppercase tracking-eyebrow hover:bg-surface-3"
       aria-label="Scroll to newest message"
       @click="scrollToBottom"
     >

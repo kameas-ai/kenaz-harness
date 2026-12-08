@@ -143,7 +143,7 @@ onMounted(async () => {
       <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
         Permission mode
       </h2>
-      <p class="mt-1 font-ui text-caption text-ink-dim">
+      <p class="mt-1 font-ui text-caption text-ink-subtle">
         Controls how much risk a tool call may carry before it must ask you, when there is
         no explicit allow/deny rule for it. An explicit rule always wins over this setting.
         Destructive or unrecognized tools always confirm, at every mode.
@@ -159,7 +159,7 @@ onMounted(async () => {
         />
         <p
           v-else
-          class="font-ui text-caption text-ink-dim"
+          class="font-ui text-caption text-ink-subtle"
           role="status"
           data-testid="permission-mode-unavailable"
         >
@@ -191,7 +191,7 @@ onMounted(async () => {
           <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
             Cache dangerous operation grants
           </h2>
-          <p class="mt-0.5 font-ui text-caption text-ink-dim">
+          <p class="mt-0.5 font-ui text-caption text-ink-subtle">
             When enabled, "Allow always" is offered for dangerous ops (rm, sudo, system paths, etc).
             Default off — dangerous ops re-prompt every time.
           </p>
@@ -235,7 +235,7 @@ onMounted(async () => {
         <div class="mt-2 flex justify-end gap-2">
           <button
             type="button"
-            class="rounded-sm px-2 py-1 font-ui text-caption text-ink-dim hover:text-ink"
+            class="rounded-sm px-2 py-1 font-ui text-caption text-ink-subtle hover:text-ink"
             data-testid="dangerous-confirm-cancel"
             @click="cancelDangerousToggle"
           >

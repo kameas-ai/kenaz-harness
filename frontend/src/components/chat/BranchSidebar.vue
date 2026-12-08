@@ -158,7 +158,7 @@ defineExpose({ refresh, branches });
       </h2>
       <button
         type="button"
-        class="font-ui text-xs text-accent hover:underline"
+        class="font-ui text-xs text-accent-text hover:underline"
         data-testid="branch-create-btn"
         @click="emit('create')"
       >
@@ -198,7 +198,7 @@ defineExpose({ refresh, branches });
         <div class="mt-2 flex flex-wrap gap-2">
           <button
             type="button"
-            class="font-ui text-xs text-accent hover:underline"
+            class="font-ui text-xs text-accent-text hover:underline"
             :data-testid="`branch-open-${branch.id}`"
             @click="emit('open', branch.childSessionId)"
           >
@@ -207,7 +207,7 @@ defineExpose({ refresh, branches });
           <button
             v-if="branch.status === 'active' && branch.subagentBranch"
             type="button"
-            class="font-ui text-xs text-accent hover:underline"
+            class="font-ui text-xs text-accent-text hover:underline"
             :data-testid="`branch-bring-back-${branch.id}`"
             @click="openReintegration(branch)"
           >
@@ -216,7 +216,7 @@ defineExpose({ refresh, branches });
           <button
             v-if="branch.status === 'active'"
             type="button"
-            class="font-ui text-xs text-accent hover:underline"
+            class="font-ui text-xs text-accent-text hover:underline"
             :data-testid="`branch-merge-${branch.id}`"
             @click="handleMerge(branch.id)"
           >

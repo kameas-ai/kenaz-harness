@@ -77,7 +77,7 @@ async function install() {
       <span v-else class="text-ink-muted">Not installed.</span>
       <span v-if="item.state.detail === 'disabled'" class="text-ink-muted"> Disabled in Settings › Skills.</span>
     </p>
-    <p v-if="item.state.update_available" class="font-ui text-small text-accent" data-testid="skill-detail-update">
+    <p v-if="item.state.update_available" class="font-ui text-small text-accent-text" data-testid="skill-detail-update">
       A newer version ({{ item.version }}) is in the catalog — use Update in the list.
     </p>
 
@@ -92,7 +92,7 @@ async function install() {
     <button
       v-if="!item.state.installed && !item.read_only"
       type="button"
-      class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50"
+      class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50"
       :disabled="installing || isRevoked(item)"
       :title="isRevoked(item) ? REVOKED_INSTALL_COPY : undefined"
       :data-testid="`skill-detail-install-${item.id}`"

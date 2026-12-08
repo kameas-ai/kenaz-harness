@@ -57,6 +57,10 @@ export default {
           dim: tok('--accent-dim'),
           glow: tok('--accent-glow'),
           hairline: tok('--accent-hairline'),
+          // DS v0.16.1 brass cut for WORDS (links, active labels, brass
+          // buttons' text): `text-accent-text`. Keep `--accent` itself for
+          // fills, borders, focus rings and icons.
+          text: tok('--accent-text'),
         },
         signal: {
           ok: tok('--ok'),
