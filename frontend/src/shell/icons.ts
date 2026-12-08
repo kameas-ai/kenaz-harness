@@ -1,6 +1,6 @@
 // Icon registry for the harness UI.
 //
-// Glyphs the Kenaz design system (@kameas-ai/kenaz-design-system v0.13.0,
+// Glyphs the Kenaz design system (@kameas-ai/kenaz-design-system v0.16.1,
 // `ICON_REGISTRY`) provides are rendered from the DS through `dsIcon()`
 // (see ./dsIcon.ts). The export names are kept so call sites read the
 // same; the DS glyph that backs each one is noted alongside.
