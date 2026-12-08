@@ -1134,7 +1134,7 @@ onBeforeUnmount(() => {
         />
         <button
           type="button"
-          class="font-ui text-caption text-accent-text hover:text-accent-muted disabled:opacity-50 disabled:hover:text-accent shrink-0"
+          class="font-ui text-caption text-accent-text hover:text-accent-muted disabled:opacity-50 disabled:hover:text-accent-text shrink-0"
           :disabled="!teamCapEnabled || teamSearchLoading"
           data-testid="context-team-search-btn"
           @click="runTeamSearch"
@@ -1143,7 +1143,7 @@ onBeforeUnmount(() => {
         </button>
         <button
           type="button"
-          class="font-ui text-caption text-ink-subtle hover:text-accent-text disabled:opacity-50 disabled:hover:text-ink-dim shrink-0"
+          class="font-ui text-caption text-ink-subtle hover:text-accent-text disabled:opacity-50 disabled:hover:text-ink-subtle shrink-0"
           :disabled="!teamCapEnabled || exportLoading"
           data-testid="context-export-btn"
           @click="onExportClick"
@@ -1220,7 +1220,7 @@ onBeforeUnmount(() => {
           <button
             v-if="shareTarget"
             type="button"
-            class="text-caption text-accent-text hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent"
+            class="text-caption text-accent-text hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent-text"
             :disabled="shareTarget === 'folder' ? !selectedFolderNode || publishLoading || promoteLoading : shareBlockedReason !== null || publishLoading"
             :title="shareBlockedReason ?? undefined"
             data-testid="context-publish-btn"
@@ -1236,7 +1236,7 @@ onBeforeUnmount(() => {
           <button
             v-if="shareTarget"
             type="button"
-            class="text-caption text-accent-text hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent"
+            class="text-caption text-accent-text hover:text-accent-muted flex items-center gap-1 disabled:opacity-50 disabled:hover:text-accent-text"
             :disabled="shareTarget === 'folder' ? !selectedFolderNode || publishLoading || promoteLoading : shareBlockedReason !== null || promoteLoading"
             :title="shareBlockedReason ?? undefined"
             data-testid="context-promote-btn"
