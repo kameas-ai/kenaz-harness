@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, statSync, readdirSync } from 'node:fs';
-import { resolve, join } from 'node:path';
+import { resolve, join, relative, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 /**
@@ -9,9 +9,8 @@ import { spawnSync } from 'node:child_process';
  * `scripts/ci/check-css-tokens.mjs` does so the gate runs inside Vitest
  * even when the shell harness is unavailable.
  *
- * WP04 addition: contrast-lint guard. Tokens marked NON-TEXT ONLY must
- * not appear in text color utility classes. This prevents a re-introduced
- * low-contrast text token from silently regressing.
+ * The text-colour role guard below keeps the DS non-text tokens
+ * (--ink-dim, --ink-trace, --accent) off words.
  */
 const ROOT = resolve(__dirname, '..');
 const TOKENS_FILE = resolve(ROOT, 'styles/tokens.css');
@@ -70,55 +69,148 @@ describe('CSS token discipline (privacy CI invariant #4)', () => {
 });
 
 /**
- * WP04 — contrast lint guard.
+ * Text-colour roles (DS v0.16.1, WCAG 2.2 SC 1.4.3).
  *
- * `--ink-dim` and `--ink-trace` are demoted to NON-TEXT ONLY in WP04 because
- * they fail WCAG AA contrast (< 4.5:1) on dark surfaces. The lint enforces a
- * ratchet: the count of `text-ink-dim` usages in .vue files must not exceed the
- * baseline established at WP04 ship time.
+ * Words use `--ink`, `--ink-muted`, `--ink-subtle` (the lowest text grey),
+ * `--accent-text` (brass words) or a signal's text cut. `--ink-dim`,
+ * `--ink-trace` and `--accent` are NON-TEXT tokens: icons, separators,
+ * fills, borders, focus rings and disabled controls only. So:
  *
- * To add a new usage, first bump the baseline and document the reason.
- * To reduce usages, lower the baseline to lock in the improvement.
+ *   - a Tailwind `text-ink-dim` / `text-ink-trace` / `text-accent` class
+ *     (any variant except `disabled:`) is allowed only in the files and
+ *     counts below, each reviewed as an icon, an icon-only control, an
+ *     icon component or a decorative glyph; and
+ *   - a CSS `color:` in one of those tokens is allowed only when its
+ *     selector is a disabled state or an svg / icon.
  *
- * The allow-marker `contrast-allow:` on the same line suppresses a hit without
- * consuming a baseline slot — for audited non-text roles (borders, icons).
+ * The per-file counts are exact, not ceilings: a new site fails, and a
+ * removed site fails until its count is lowered here. The list only
+ * shrinks. A NEW non-text site (an icon) needs an entry with the reason
+ * and the date; a word needs `text-ink-subtle` / `text-accent-text`.
+ *
+ * Replaces the WP04 ratchet (2026-07-05), which only capped the number of
+ * `text-ink-dim` lines at 340 and did not look at `text-accent`.
  */
-describe('Contrast lint guard (WP04)', () => {
-  const CONTRAST_ALLOW_MARKER = /contrast-allow:/;
-  // Baseline count of text-ink-dim usages at WP04 ship (to be reduced over time).
-  // This ratchet prevents NEW usages from being added without deliberation.
-  // Established 2026-07-05: 332 usages across the codebase.
-  const TEXT_INK_DIM_BASELINE = 340; // Slightly above measured to allow for test file counts
+// Reviewed 2026-12-07 (DS 0.16.1 adoption). Classes: icon = the class is on
+// an icon component / svg / <component :is="icon">; icon-only = a button
+// whose only content is an icon (needs 3:1 under SC 1.4.11, which --ink-dim
+// does not reach: follow-up); glyph = an aria-hidden or separator character.
+const REVIEWED_NON_TEXT_COLOUR_SITES: Readonly<Record<string, number>> = {
+  'components/chat/ArtifactChip.vue': 2, // icon; glyph (· separator)
+  'components/chat/BranchBreadcrumb.vue': 2, // icon ×2
+  'components/chat/ChatInput.vue': 5, // icon; icon-only ×3 (incl. hover brass); glyph (·)
+  'components/chat/DocumentChip.vue': 3, // icon; icon-only ×2 (grey + hover brass)
+  'components/chat/ImageLightbox.vue': 1, // icon-only
+  'components/chat/MessageBubble.vue': 3, // icon; icon-only ×2 (grey + hover brass)
+  'components/chat/SlashArgFill.vue': 3, // icon-only ×3
+  'components/chat/TodoChip.vue': 1, // icon
+  'components/chat/TodoSidePanel.vue': 5, // icon ×4; icon-only
+  'components/contexts/AttachmentRow.vue': 1, // glyph (aria-hidden drag handle)
+  'components/contexts/AttachmentTreePicker.vue': 1, // icon-only
+  'components/workflows/WorkflowRunsSection.vue': 2, // icon ×2
+  'shell/CanvasHead.vue': 1, // glyph (/ breadcrumb separator)
+  'shell/LeftRail.vue': 10, // icon ×3; icon-only ×7
+  'shell/RailEntry.vue': 1, // icon (active rail glyph)
+  'shell/SessionTreeRow.vue': 2, // icon; icon-only
+  'views/artifacts/ArtifactPreview.vue': 1, // icon-only
+  'views/capabilities/plugins/McpRecipeDetail.vue': 1, // icon
+  'views/contexts/ContextTree.vue': 1, // icon-only (hover brass)
+  'views/memory/MemoryHealthPanel.vue': 6, // glyph (• row bullets)
+  'views/memory/ProvenanceDrawer.vue': 2, // icon-only; glyph (aria-hidden →)
+  'views/sessions/SessionsView.vue': 1, // glyph (aria-hidden + hero mark, brass)
+  'views/settings/SettingsTabs.vue': 1, // icon (active tab glyph)
+  'views/tools/DirectoryPicker.vue': 1, // icon-only
+  'views/tools/RecipeKeyPromptModal.vue': 1, // icon (svg)
+};
 
-  function countTokenUsages(token: string): { count: number; violations: string[] } {
-    const violations: string[] = [];
+// A Tailwind text-colour class in a non-text token. `(?![\w-])` keeps
+// `text-accent-text` / `text-ink-dim-x` out; `/NN` opacity still counts.
+const NON_TEXT_CLASS_RE = /(?<![\w-])((?:[\w-]+:)*)!?text-(?:ink-dim|ink-trace|accent)(?![\w-])/g;
+// A CSS (or inline style) colour declaration in a non-text token.
+const NON_TEXT_COLOR_DECL_RE = /(?<![\w-])color\s*:\s*['"`]?var\(--(?:ink-dim|ink-trace|accent)\)/g;
+// Selectors that may use a non-text colour: disabled states and graphics.
+const NON_TEXT_SELECTOR_OK = /disabled|\bsvg\b|__icons?\b|-icons?\b/;
+
+export function nonTextClassHits(text: string): number {
+  let n = 0;
+  for (const m of text.matchAll(NON_TEXT_CLASS_RE)) {
+    if (!/disabled/.test(m[1] ?? '')) n++;
+  }
+  return n;
+}
+
+export function nonTextColorDeclHits(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(NON_TEXT_COLOR_DECL_RE)) {
+    const before = text.slice(0, m.index);
+    const open = before.lastIndexOf('{');
+    const prevClose = before.lastIndexOf('}', open);
+    const selector = open >= 0 ? before.slice(prevClose + 1, open).trim() : '';
+    if (selector && NON_TEXT_SELECTOR_OK.test(selector)) continue;
+    const line = before.split('\n').length;
+    out.push(`${line}: ${selector || '(inline)'} { ${m[0]} }`);
+  }
+  return out;
+}
+
+function isTestPath(file: string): boolean {
+  return /[\\/]__tests__[\\/]|\.(?:test|spec)\.[jt]sx?$/.test(file);
+}
+
+describe('Text-colour roles (DS 0.16.1, SC 1.4.3)', () => {
+  it('non-text tokens colour words only at the reviewed sites', () => {
+    const counts: Record<string, number> = {};
     for (const file of walk(ROOT)) {
-      if (!file.endsWith('.vue') && !file.endsWith('.ts') && !file.endsWith('.tsx')) continue;
-      if (ALLOWLISTED_PATHS.has(file)) continue;
-      const text = readFileSync(file, 'utf8');
-      const lines = text.split('\n');
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        if (CONTRAST_ALLOW_MARKER.test(line)) continue;
-        const re = new RegExp(`(?:^|[\\s'"\`])${token}(?:$|[\\s'"\`/])`);
-        if (re.test(line)) {
-          violations.push(`${file}:${i + 1}: ${line.trim()}`);
-        }
+      if (!/\.(vue|ts|tsx|js|css)$/.test(file) || isTestPath(file)) continue;
+      const n = nonTextClassHits(readFileSync(file, 'utf8'));
+      if (n > 0) counts[relative(ROOT, file).split(sep).join('/')] = n;
+    }
+    const problems: string[] = [];
+    for (const [f, n] of Object.entries(counts)) {
+      const want = REVIEWED_NON_TEXT_COLOUR_SITES[f] ?? 0;
+      if (n > want) {
+        problems.push(
+          `${f}: ${n} text-ink-dim/text-ink-trace/text-accent class(es), ${want} reviewed. ` +
+            `Words take text-ink-subtle / text-accent-text; an icon needs a reviewed entry.`,
+        );
       }
     }
-    return { count: violations.length, violations };
-  }
-
-  it('text-ink-dim usage count does not exceed baseline (ratchet)', () => {
-    const { count, violations } = countTokenUsages('text-ink-dim');
-    if (count > TEXT_INK_DIM_BASELINE) {
-      throw new Error(
-        `[contrast-lint] text-ink-dim usages (${count}) exceed baseline ${TEXT_INK_DIM_BASELINE}.\n` +
-        `New violations:\n${violations.slice(TEXT_INK_DIM_BASELINE).join('\n')}`,
-      );
+    for (const [f, want] of Object.entries(REVIEWED_NON_TEXT_COLOUR_SITES)) {
+      const n = counts[f] ?? 0;
+      if (n < want) {
+        problems.push(`${f}: ${n} site(s) left, ${want} listed. Lower the entry (the list only shrinks).`);
+      }
     }
-    // Report count for awareness but do not fail when under baseline.
-    expect(count).toBeLessThanOrEqual(TEXT_INK_DIM_BASELINE);
+    expect(problems).toEqual([]);
+  });
+
+  it('no CSS color: in --ink-dim / --ink-trace / --accent outside disabled or icon selectors', () => {
+    const problems: string[] = [];
+    for (const file of walk(ROOT)) {
+      if (!/\.(vue|css|ts|tsx)$/.test(file) || isTestPath(file)) continue;
+      for (const hit of nonTextColorDeclHits(readFileSync(file, 'utf8'))) {
+        problems.push(`${relative(ROOT, file)}:${hit}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it('planted violations are caught and legitimate sites pass', () => {
+    expect(nonTextClassHits('<span class="text-caption text-ink-dim">x</span>')).toBe(1);
+    expect(nonTextClassHits(':class="on ? \'text-accent\' : \'text-ink-muted\'"')).toBe(1);
+    expect(nonTextClassHits('class="hover:text-accent text-accent/60 text-ink-trace"')).toBe(3);
+    expect(nonTextClassHits('class="text-ink-subtle text-accent-text hover:text-accent-text"')).toBe(0);
+    expect(nonTextClassHits('class="disabled:hover:text-accent disabled:text-ink-dim"')).toBe(0);
+    expect(nonTextClassHits('class="bg-accent border-accent ring-accent accent-accent"')).toBe(0);
+
+    expect(nonTextColorDeclHits('.link {\n  color: var(--accent);\n}')).toHaveLength(1);
+    expect(nonTextColorDeclHits('.hint { color: var(--ink-dim); }')).toHaveLength(1);
+    expect(nonTextColorDeclHits(":style=\"{ color: 'var(--accent)' }\"")).toHaveLength(1);
+    expect(nonTextColorDeclHits('.btn:disabled { color: var(--ink-dim); }')).toHaveLength(0);
+    expect(nonTextColorDeclHits('.title svg { color: var(--accent); }')).toHaveLength(0);
+    expect(nonTextColorDeclHits('.row__icon { color: var(--ink-dim); }')).toHaveLength(0);
+    expect(nonTextColorDeclHits('.a { color: var(--accent-text); background: var(--accent); }')).toHaveLength(0);
+    expect(nonTextColorDeclHits('.a { border-color: var(--accent); }')).toHaveLength(0);
   });
 });
 
