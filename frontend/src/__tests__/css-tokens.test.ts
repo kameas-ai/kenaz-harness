@@ -129,7 +129,10 @@ const NON_TEXT_CLASS_RE = /(?<![\w-])((?:[\w-]+:)*)!?text-(?:ink-dim|ink-trace|a
 // A CSS (or inline style) colour declaration in a non-text token.
 const NON_TEXT_COLOR_DECL_RE = /(?<![\w-])color\s*:\s*['"`]?var\(--(?:ink-dim|ink-trace|accent)\)/g;
 // Selectors that may use a non-text colour: disabled states and graphics.
-const NON_TEXT_SELECTOR_OK = /disabled|\bsvg\b|__icons?\b|-icons?\b/;
+// Tested after `:not(...)` is stripped, so `:not(:disabled)` (every ENABLED
+// control) is not exempt; `icon` must end the class name (`.row__icon`,
+// `.btn-icon`), so `.row-icon-label` is not exempt.
+const NON_TEXT_SELECTOR_OK = /disabled|\bsvg(?![\w-])|(?:__|-)icons?(?![\w-])/;
 
 export function nonTextClassHits(text: string): number {
   let n = 0;
@@ -139,14 +142,34 @@ export function nonTextClassHits(text: string): number {
   return n;
 }
 
-export function nonTextColorDeclHits(text: string): string[] {
+/**
+ * Is the match at `index` inside a stylesheet rule? A `.css` file always
+ * is; in a Vue SFC only inside a `<style>` block; in a script file never.
+ * Outside a stylesheet the hit is an inline style (`:style`, a style
+ * object), and the "selector" found by scanning back to the last `{` would
+ * be arbitrary template text, which can contain `svg` / `disabled` / `icon`
+ * by accident and exempt a word.
+ */
+function inStylesheet(text: string, index: number, lang: 'css' | 'sfc' | 'script'): boolean {
+  if (lang === 'css') return true;
+  if (lang === 'script') return false;
+  const before = text.slice(0, index);
+  return before.lastIndexOf('<style') > before.lastIndexOf('</style>');
+}
+
+export function nonTextColorDeclHits(
+  text: string,
+  lang: 'css' | 'sfc' | 'script' = /<(?:template|script)\b/.test(text) ? 'sfc' : 'css',
+): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(NON_TEXT_COLOR_DECL_RE)) {
     const before = text.slice(0, m.index);
+    const css = inStylesheet(text, m.index ?? 0, lang);
     const open = before.lastIndexOf('{');
     const prevClose = before.lastIndexOf('}', open);
-    const selector = open >= 0 ? before.slice(prevClose + 1, open).trim() : '';
-    if (selector && NON_TEXT_SELECTOR_OK.test(selector)) continue;
+    const selector = css && open >= 0 ? before.slice(prevClose + 1, open).trim() : '';
+    const tested = selector.replace(/:not\([^)]*\)/g, '');
+    if (tested && NON_TEXT_SELECTOR_OK.test(tested)) continue;
     const line = before.split('\n').length;
     out.push(`${line}: ${selector || '(inline)'} { ${m[0]} }`);
   }
@@ -188,7 +211,8 @@ describe('Text-colour roles (DS 0.16.1, SC 1.4.3)', () => {
     const problems: string[] = [];
     for (const file of walk(ROOT)) {
       if (!/\.(vue|css|ts|tsx)$/.test(file) || isTestPath(file)) continue;
-      for (const hit of nonTextColorDeclHits(readFileSync(file, 'utf8'))) {
+      const lang = file.endsWith('.css') ? 'css' : file.endsWith('.vue') ? 'sfc' : 'script';
+      for (const hit of nonTextColorDeclHits(readFileSync(file, 'utf8'), lang)) {
         problems.push(`${relative(ROOT, file)}:${hit}`);
       }
     }
@@ -211,6 +235,18 @@ describe('Text-colour roles (DS 0.16.1, SC 1.4.3)', () => {
     expect(nonTextColorDeclHits('.row__icon { color: var(--ink-dim); }')).toHaveLength(0);
     expect(nonTextColorDeclHits('.a { color: var(--accent-text); background: var(--accent); }')).toHaveLength(0);
     expect(nonTextColorDeclHits('.a { border-color: var(--accent); }')).toHaveLength(0);
+    // `:not(:disabled)` is every enabled control, not a disabled state.
+    expect(nonTextColorDeclHits('.link:not(:disabled) { color: var(--accent); }')).toHaveLength(1);
+    expect(nonTextColorDeclHits('.btn:not(.x):disabled { color: var(--ink-dim); }')).toHaveLength(0);
+    expect(nonTextColorDeclHits('.row-icon-label { color: var(--ink-dim); }')).toHaveLength(1);
+    expect(nonTextColorDeclHits('.btn-icon { color: var(--ink-dim); }')).toHaveLength(0);
+    // An inline style in a template is never exempt, whatever precedes it.
+    const sfc = (style: string) =>
+      `<template>\n  <svg class="x" /><button :disabled="busy" />\n` +
+      `  <span :style="{ color: 'var(--accent)' }">LLM</span>\n</template>\n<style>\n${style}\n</style>`;
+    expect(nonTextColorDeclHits(sfc(''))).toHaveLength(1);
+    expect(nonTextColorDeclHits(sfc('.x svg { color: var(--accent); }'))).toHaveLength(1);
+    expect(nonTextColorDeclHits("const s = { color: 'var(--ink-dim)' }; // icon svg", 'script')).toHaveLength(1);
   });
 });
 
