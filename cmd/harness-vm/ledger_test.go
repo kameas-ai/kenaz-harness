@@ -219,7 +219,7 @@ func TestLedgerDisabledIsNoop(t *testing.T) {
 	e.emitTaskStart("t", 1)
 	e.emitToolCall("t", "x")
 	e.emitTaskComplete("t", 0)
-	e.emitTaskCancelled("t")
+	e.emitTaskCancelled("t", cancelReasonRequested)
 
 	// nil receiver must be a safe no-op too.
 	var ne *ledgerEmitter
@@ -374,7 +374,7 @@ func TestLedgerCancelRecordUnchanged(t *testing.T) {
 	defer ingest.close()
 
 	e := newTCPEmitter(ingest.addr(), "wb-cancel")
-	e.emitTaskCancelled("task-c")
+	e.emitTaskCancelled("task-c", cancelReasonRequested)
 
 	recs := ingest.waitForPhases(t, 2*time.Second, phaseTaskCancelled)
 	if len(recs) != 1 {

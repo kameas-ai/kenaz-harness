@@ -34,7 +34,9 @@
 //	     "task_id": "<id>",
 //	     "workbench_id": "<id>",          // from SIGIL_WORKBENCH_ID, for ledger attribution
 //	     "tool": "<name>",                // tool_call only
-//	     "prompt_len": <int>              // task.start only — length, never the prompt text (privacy)
+//	     "prompt_len": <int>,             // task.start only — length, never the prompt text (privacy)
+//	     "exit_code": <int>,              // task.complete only — 0 ok, 1 failed
+//	     "reason": "<reason>"             // task.cancelled only — cancel_requested | host_disconnected
 //	  },
 //	  "timestamp": "2026-06-07T..."       // RFC3339
 //	}
@@ -169,9 +171,16 @@ func (e *ledgerEmitter) emitTaskComplete(taskID string, exitCode int) {
 	e.emit(taskID, phaseTaskComplete, map[string]any{"exit_code": exitCode})
 }
 
-// emitTaskCancelled records cancellation (terminal) of a task.
-func (e *ledgerEmitter) emitTaskCancelled(taskID string) {
-	e.emit(taskID, phaseTaskCancelled, nil)
+// emitTaskCancelled records cancellation (terminal) of a task. reason says why:
+// cancelReasonRequested (the host sent task.cancel) or
+// cancelReasonHostDisconnected (the connection that started the task closed,
+// so the task was cancelled with nobody left to receive its result).
+//
+// The "reason" payload key is additive in the same way exit_code is on
+// task.complete: the phase vocabulary is unchanged (E-006), and a consumer
+// that does not read the key sees the record it always saw.
+func (e *ledgerEmitter) emitTaskCancelled(taskID, reason string) {
+	e.emit(taskID, phaseTaskCancelled, map[string]any{"reason": reason})
 }
 
 // emit builds a ledgerRecord and pushes it. No-op when disabled. Never blocks
