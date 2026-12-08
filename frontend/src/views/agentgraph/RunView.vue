@@ -383,12 +383,12 @@ const stateLabel = computed(() => {
 
 const stateClass = computed(() => {
   const st = status.value?.state;
-  if (st === 'running') return 'border-accent text-accent';
+  if (st === 'running') return 'border-accent text-accent-text';
   if (st === 'paused') return 'border-signal-warn text-signal-warn';
   if (st === 'completed') return 'border-signal-ok text-signal-ok';
   if (st === 'failed') return 'border-signal-danger text-signal-danger';
   if (st === 'abandoned') return 'border-signal-danger text-signal-danger';
-  return 'border-border-muted text-ink-dim';
+  return 'border-border-muted text-ink-subtle';
 });
 
 defineExpose({ pollOnce, refreshGraph, onNodeStatusClick, focusedSeq });
@@ -411,14 +411,14 @@ defineExpose({ pollOnce, refreshGraph, onNodeStatusClick, focusedSeq });
         <div class="flex gap-2">
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             @click="backToList"
           >
             Back
           </button>
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             data-testid="run-view-as-graph"
             @click="openMaterialized"
           >
@@ -514,7 +514,7 @@ defineExpose({ pollOnce, refreshGraph, onNodeStatusClick, focusedSeq });
           <button
             type="button"
             :disabled="submittingAsk"
-            class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent disabled:opacity-50"
+            class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent-text disabled:opacity-50"
             data-testid="run-ask-submit"
             @click="resume"
           >
@@ -572,7 +572,7 @@ defineExpose({ pollOnce, refreshGraph, onNodeStatusClick, focusedSeq });
           <span>Graph</span>
           <span
             v-if="live"
-            class="normal-case tracking-normal text-accent"
+            class="normal-case tracking-normal text-accent-text"
             data-testid="run-graph-live"
             >live</span
           >
@@ -601,7 +601,7 @@ defineExpose({ pollOnce, refreshGraph, onNodeStatusClick, focusedSeq });
 
       <div class="rounded-md border border-border-muted bg-surface-1">
         <div
-          class="border-b border-border-muted px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-ink-dim"
+          class="border-b border-border-muted px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-ink-subtle"
         >
           Trace tail
         </div>
@@ -619,8 +619,8 @@ defineExpose({ pollOnce, refreshGraph, onNodeStatusClick, focusedSeq });
             :data-testid="`trace-event-${ev.seq}`"
             :data-focused="ev.seq === focusedSeq ? 'true' : 'false'"
           >
-            <span class="font-mono text-eyebrow text-ink-dim">#{{ ev.seq }}</span>
-            <span class="ml-2 rounded-sm border border-border-muted px-1 py-0 text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+            <span class="font-mono text-eyebrow text-ink-subtle">#{{ ev.seq }}</span>
+            <span class="ml-2 rounded-sm border border-border-muted px-1 py-0 text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
               {{ ev.kind }}
             </span>
             <span v-if="ev.nodeId" class="ml-2 font-mono text-caption text-ink">

@@ -937,7 +937,7 @@ function showToast(msg: string) {
 }
 
 .cedar-editor__tag--team {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
@@ -1132,9 +1132,11 @@ function showToast(msg: string) {
 }
 
 .cedar-editor__btn--primary {
-  background: var(--accent);
-  color: var(--accent);
-  border-color: var(--accent);
+  /* DS .btn--primary: brass words on the dim brass field. The fill was
+     --accent with --accent words, so the label could not be read. */
+  background: var(--accent-dim);
+  color: var(--accent-text);
+  border-color: var(--accent-muted);
 }
 
 .cedar-editor__btn--primary:hover:not(:disabled) {
@@ -1151,7 +1153,7 @@ function showToast(msg: string) {
 }
 
 .cedar-editor__btn--override {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
@@ -1162,7 +1164,7 @@ function showToast(msg: string) {
 
 .cedar-editor__btn--publish {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 20%, transparent);
 }
 

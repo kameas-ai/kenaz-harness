@@ -104,10 +104,10 @@ const decisionBadgeClass = computed<string>(() => {
   if (!result.value) return '';
   if (result.value.merged.blocked) return 'bg-signal-danger/10 text-signal-danger border-signal-danger';
   if (result.value.merged.permissionDenied) return 'bg-signal-danger/10 text-signal-danger border-signal-danger';
-  if (result.value.merged.permissionAllowed) return 'bg-accent-glow text-accent border-accent-hairline';
+  if (result.value.merged.permissionAllowed) return 'bg-accent-glow text-accent-text border-accent-hairline';
   const d = result.value.output.decision;
   if (d === 'block') return 'bg-signal-danger/10 text-signal-danger border-signal-danger';
-  if (d === 'approve') return 'bg-accent-glow text-accent border-accent-hairline';
+  if (d === 'approve') return 'bg-accent-glow text-accent-text border-accent-hairline';
   return 'bg-surface-2 text-ink-muted border-border-muted';
 });
 

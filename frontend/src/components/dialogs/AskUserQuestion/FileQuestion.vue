@@ -85,7 +85,7 @@ function clear() {
 
     <button
       type="button"
-      class="rounded-md border border-accent px-3 py-2 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+      class="rounded-md border border-accent px-3 py-2 font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
       :disabled="picking"
       data-testid="file-question-pick-btn"
       @click="openPicker"

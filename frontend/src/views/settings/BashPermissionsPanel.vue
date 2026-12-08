@@ -54,7 +54,7 @@ async function resetAll() {
         Reset all
       </button>
     </div>
-    <p class="mt-1 font-ui text-caption text-ink-dim">
+    <p class="mt-1 font-ui text-caption text-ink-subtle">
       Saved "Allow always" grants for bash commands. Revoking re-prompts on next call.
     </p>
     <div

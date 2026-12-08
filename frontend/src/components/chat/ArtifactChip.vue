@@ -71,6 +71,6 @@ function onClick() {
     <component :is="sourceIcon" :size="12" class="inline-block text-accent" aria-hidden="true" />
     <span class="font-mono truncate max-w-[28ch]">{{ titleLabel }}</span>
     <span class="text-ink-dim">·</span>
-    <span class="font-mono text-ink-dim">{{ sizeLabel }}</span>
+    <span class="font-mono text-ink-subtle">{{ sizeLabel }}</span>
   </button>
 </template>

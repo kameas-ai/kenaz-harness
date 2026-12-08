@@ -486,7 +486,7 @@ function onResumeClick() {
       <header
         v-if="!isTool"
         class="font-ui text-eyebrow uppercase tracking-eyebrow mb-1 flex items-center"
-        :class="isAssistant && streaming ? 'text-accent' : 'text-ink-subtle'"
+        :class="isAssistant && streaming ? 'text-accent-text' : 'text-ink-subtle'"
       >
         <span>{{ roleLabel }}</span>
         <span v-if="isAssistant && streaming" class="ml-2">live</span>
@@ -504,7 +504,7 @@ function onResumeClick() {
         />
         <span
           v-if="flashConfirm"
-          class="ml-auto mr-2 text-accent"
+          class="ml-auto mr-2 text-accent-text"
           aria-live="polite"
           data-testid="remember-confirm"
         >
@@ -532,7 +532,7 @@ function onResumeClick() {
         </div>
         <button
           type="button"
-          class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1"
+          class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1"
           :class="rememberable || (saveable && messageId) ? '' : 'ml-auto'"
           aria-label="Copy message text"
           :data-testid="'copy-message-button'"
@@ -546,7 +546,7 @@ function onResumeClick() {
         >
           <button
             type="button"
-            class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1"
+            class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1"
             aria-label="Save as artifact"
             data-testid="save-artifact-button"
             @click="onSaveArtifact"
@@ -576,7 +576,7 @@ function onResumeClick() {
         <button
           v-if="BRANCHING_POLISH_ENABLED && isAssistant && messageId && !servedMode"
           type="button"
-          class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim hover:text-accent hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed"
+          class="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-fast text-small px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle hover:text-accent-text hover:bg-surface-2 ml-1 disabled:opacity-40 disabled:cursor-not-allowed"
           :disabled="!!streaming"
           :title="streaming ? 'Wait for the response to finish' : 'Branch from this turn'"
           :aria-label="'Branch from this turn'"
@@ -612,7 +612,7 @@ function onResumeClick() {
         <button
           v-if="archivedFromSummaryId"
           type="button"
-          class="ml-2 normal-case tracking-normal text-caption text-accent hover:underline"
+          class="ml-2 normal-case tracking-normal text-caption text-accent-text hover:underline"
           data-testid="message-archived-jump"
           :data-summary-id="archivedFromSummaryId"
           @click="onJumpToSummary"
@@ -637,7 +637,7 @@ function onResumeClick() {
           class="font-mono text-small grid items-baseline gap-3"
           style="grid-template-columns: 14ch 1fr auto"
         >
-          <span class="uppercase tracking-eyebrow text-caption text-accent flex items-center gap-1">
+          <span class="uppercase tracking-eyebrow text-caption text-accent-text flex items-center gap-1">
             tool · {{ tc.name }}
             <!-- Lock icon: visible when the tool call resolved a @secret: ref
                  (model-secret-references-01KW7M5A WP14). No tooltip text
@@ -755,7 +755,7 @@ function onResumeClick() {
         <button
           v-if="streamingRecoverable && messageId && !resumeUnavailable"
           type="button"
-          class="ml-1 px-1.5 py-0.5 rounded border border-accent/60 text-accent hover:bg-accent/10 normal-case tracking-normal"
+          class="ml-1 px-1.5 py-0.5 rounded border border-accent/60 text-accent-text hover:bg-accent/10 normal-case tracking-normal"
           data-testid="message-partial-resume-button"
           :data-message-id="messageId"
           @click="onResumeClick"

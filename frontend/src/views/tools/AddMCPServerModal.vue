@@ -100,7 +100,7 @@ function onKeydown(event: KeyboardEvent) {
         </div>
         <button
           type="button"
-          class="text-caption text-ink-dim hover:text-ink"
+          class="text-caption text-ink-subtle hover:text-ink"
           data-testid="add-mcp-modal-close"
           @click="close"
         >
@@ -124,8 +124,8 @@ function onKeydown(event: KeyboardEvent) {
           :class="[
             'px-4 py-2.5 font-ui text-caption uppercase tracking-eyebrow border-b-2 -mb-px transition-colors',
             activeTab === tab.id
-              ? 'border-accent text-accent'
-              : 'border-transparent text-ink-dim hover:text-ink',
+              ? 'border-accent text-accent-text'
+              : 'border-transparent text-ink-subtle hover:text-ink',
           ]"
           @click="activeTab = tab.id"
         >

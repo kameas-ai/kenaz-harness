@@ -84,7 +84,7 @@ function dismiss() {
     <div class="mt-3 flex gap-2">
       <button
         type="button"
-        class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-caption text-accent hover:bg-accent/20 disabled:opacity-50"
+        class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-caption text-accent-text hover:bg-accent/20 disabled:opacity-50"
         :disabled="submitting"
         data-testid="deferred-panel-submit"
         @click="submit"

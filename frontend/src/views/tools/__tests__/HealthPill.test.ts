@@ -54,9 +54,10 @@ describe('HealthPill', () => {
     expect(wrapper.html()).toContain('signal-danger');
   });
 
-  it('applies ink-dim colour class for stopped state', () => {
+  it('applies the ink-subtle text colour for stopped state (DS 0.16.1: --ink-dim is not a text colour)', () => {
     const wrapper = mount(HealthPill, { props: { state: 'stopped' } });
-    expect(wrapper.html()).toContain('ink-dim');
+    expect(wrapper.html()).toContain('text-ink-subtle');
+    expect(wrapper.html()).not.toContain('ink-dim');
   });
 
   it('has role=status for accessibility', () => {

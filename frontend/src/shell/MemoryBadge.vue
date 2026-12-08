@@ -153,7 +153,7 @@ function dismissZeroModal() {
       <div class="mt-4 flex justify-end">
         <button
           type="button"
-          class="rounded-sm border border-accent px-3 py-1.5 font-ui text-xs text-accent hover:bg-accent-glow"
+          class="rounded-sm border border-accent px-3 py-1.5 font-ui text-xs text-accent-text hover:bg-accent-glow"
           data-testid="memory-badge-zero-modal-ok"
           @click="dismissZeroModal"
         >

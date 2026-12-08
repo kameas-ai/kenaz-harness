@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
           <td class="px-4 py-2">
             <span
               class="text-caption uppercase tracking-eyebrow"
-              :class="s.kind === 'static' ? 'text-accent' : 'text-ink-muted'"
+              :class="s.kind === 'static' ? 'text-accent-text' : 'text-ink-muted'"
               :data-testid="`site-kind-${s.name}`"
             >{{ s.kind }}</span>
           </td>
@@ -325,7 +325,7 @@ onBeforeUnmount(() => {
             <button
               v-if="s.url"
               type="button"
-              class="text-accent hover:text-accent-muted text-left truncate max-w-full"
+              class="text-accent-text hover:text-accent-muted text-left truncate max-w-full"
               :title="s.url"
               :data-testid="`site-url-${s.name}`"
               @click="client.openExternalURL(s.url)"
@@ -433,7 +433,7 @@ onBeforeUnmount(() => {
           <a
             v-if="ev.url"
             :href="ev.url"
-            class="text-accent shrink-0"
+            class="text-accent-text shrink-0"
             target="_blank"
             rel="noopener"
           >open</a>
@@ -459,7 +459,7 @@ onBeforeUnmount(() => {
           </h2>
           <button
             type="button"
-            class="font-ui text-xs text-ink-dim hover:text-ink"
+            class="font-ui text-xs text-ink-subtle hover:text-ink"
             data-testid="logs-modal-close"
             @click="closeLogs"
           >
@@ -502,7 +502,7 @@ onBeforeUnmount(() => {
           </h2>
           <button
             type="button"
-            class="font-ui text-xs text-ink-dim hover:text-ink"
+            class="font-ui text-xs text-ink-subtle hover:text-ink"
             data-testid="env-modal-close"
             @click="closeEnvModal"
           >
@@ -612,7 +612,7 @@ onBeforeUnmount(() => {
         <div class="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            class="font-ui text-xs px-3 py-1.5 text-ink-dim hover:text-ink"
+            class="font-ui text-xs px-3 py-1.5 text-ink-subtle hover:text-ink"
             data-testid="delete-cancel"
             @click="cancelDelete"
           >

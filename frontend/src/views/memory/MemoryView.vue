@@ -534,10 +534,10 @@ function kindLabel(kind: string | undefined): string {
 
 function kindClass(kind: string | undefined): string {
   switch (kind) {
-    case 'narrative_synthesised': return 'text-accent border-accent';
+    case 'narrative_synthesised': return 'text-accent-text border-accent';
     case 'narrative_extractive': return 'text-signal-ok-text border-signal-ok';
     case 'narrative_extractive_fallback': return 'text-signal-warn-text border-signal-warn';
-    default: return 'text-ink-dim border-border-muted';
+    default: return 'text-ink-subtle border-border-muted';
   }
 }
 
@@ -666,8 +666,8 @@ defineExpose({ refresh });
         class="px-4 py-2 font-ui text-caption uppercase tracking-eyebrow border-b-2 -mb-px transition-colors"
         :class="
           activeMainTab === tab.id
-            ? 'border-accent text-accent'
-            : 'border-transparent text-ink-dim hover:text-ink'
+            ? 'border-accent text-accent-text'
+            : 'border-transparent text-ink-subtle hover:text-ink'
         "
         @click="activeMainTab = tab.id as MainTab"
       >
@@ -698,13 +698,13 @@ defineExpose({ refresh });
             type="text"
             aria-label="Session ID for retrieval"
             placeholder="Session ID (leave empty for active session)"
-            class="flex-1 rounded-sm border border-border-muted bg-surface-0 px-3 py-1.5 font-mono text-small text-ink placeholder:text-ink-dim focus:border-accent focus:outline-none"
+            class="flex-1 rounded-sm border border-border-muted bg-surface-0 px-3 py-1.5 font-mono text-small text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
             data-testid="memory-retrieval-session-input"
             @keyup.enter="loadRetrieval"
           />
           <button
             type="button"
-            class="px-3 py-1.5 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 disabled:opacity-50"
+            class="px-3 py-1.5 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:opacity-50"
             :disabled="retrievalLoading"
             data-testid="memory-retrieval-load"
             @click="loadRetrieval"
@@ -726,7 +726,7 @@ defineExpose({ refresh });
           class="rounded-md border border-border-muted bg-surface-1 px-4 py-6 text-center"
           data-testid="memory-retrieval-empty"
         >
-          <p class="font-ui text-sm text-ink-dim">
+          <p class="font-ui text-sm text-ink-subtle">
             No retrievals recorded for this session yet. Memory retrieval data is
             captured after the first prompt is sent.
           </p>
@@ -737,7 +737,7 @@ defineExpose({ refresh });
           data-testid="memory-retrieval-report"
         >
           <div class="mb-2 font-ui text-small">
-            <span class="text-ink-dim">Query: </span>
+            <span class="text-ink-subtle">Query: </span>
             <span class="font-mono text-ink" data-testid="memory-retrieval-query">{{ retrievalReport.query }}</span>
           </div>
           <!-- Injected chunks -->
@@ -758,13 +758,13 @@ defineExpose({ refresh });
                   </span>
                   <span
                     v-if="r.chunk.kind"
-                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
                   >
                     {{ r.chunk.kind }}
                   </span>
                   <span
                     v-if="r.chunk.pinned"
-                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent"
+                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent-text"
                     title="Pinned"
                   >★ pinned</span>
                 </div>
@@ -774,7 +774,7 @@ defineExpose({ refresh });
               </li>
               <li
                 v-if="retrievalReport.results.filter(r => r.injected).length === 0"
-                class="font-ui text-small text-ink-dim"
+                class="font-ui text-small text-ink-subtle"
               >
                 No chunks were injected.
               </li>
@@ -782,7 +782,7 @@ defineExpose({ refresh });
           </div>
           <!-- Below-threshold chunks -->
           <div>
-            <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim mb-1">
+            <p class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-1">
               Below threshold (not injected, threshold {{ formatSimilarity(retrievalReport.threshold) }})
             </p>
             <ul class="space-y-1" data-testid="memory-retrieval-below">
@@ -793,23 +793,23 @@ defineExpose({ refresh });
                 :data-testid="`memory-retrieval-below-${r.chunk.id}`"
               >
                 <div class="flex items-baseline gap-2 mb-1">
-                  <span class="font-mono text-caption text-ink-dim">
+                  <span class="font-mono text-caption text-ink-subtle">
                     {{ formatSimilarity(r.similarity) }}
                   </span>
                   <span
                     v-if="r.chunk.kind"
-                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+                    class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
                   >
                     {{ r.chunk.kind }}
                   </span>
                 </div>
-                <p class="font-ui text-small text-ink-dim line-clamp-1">
+                <p class="font-ui text-small text-ink-subtle line-clamp-1">
                   {{ r.chunk.content }}
                 </p>
               </li>
               <li
                 v-if="retrievalReport.results.filter(r => !r.injected).length === 0"
-                class="font-ui text-small text-ink-dim"
+                class="font-ui text-small text-ink-subtle"
               >
                 All candidates were above the threshold.
               </li>
@@ -823,7 +823,7 @@ defineExpose({ refresh });
         <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle mb-2">
           Embedding probe
         </h2>
-        <p class="font-ui text-small text-ink-dim mb-3">
+        <p class="font-ui text-small text-ink-subtle mb-3">
           Enter any text to see which memory chunks it would retrieve, ranked by cosine similarity. Useful for debugging "why didn't the model recall X?"
         </p>
         <div class="mb-3 flex items-center gap-2">
@@ -832,13 +832,13 @@ defineExpose({ refresh });
             type="text"
             aria-label="Memory probe query"
             placeholder="Enter probe query…"
-            class="flex-1 rounded-sm border border-border-muted bg-surface-0 px-3 py-1.5 font-mono text-small text-ink placeholder:text-ink-dim focus:border-accent focus:outline-none"
+            class="flex-1 rounded-sm border border-border-muted bg-surface-0 px-3 py-1.5 font-mono text-small text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
             data-testid="memory-probe-input"
             @keyup.enter="runProbe"
           />
           <button
             type="button"
-            class="px-3 py-1.5 rounded-sm border border-accent font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-surface-2 disabled:opacity-50"
+            class="px-3 py-1.5 rounded-sm border border-accent font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-surface-2 disabled:opacity-50"
             :disabled="probeLoading || !probeQuery.trim()"
             data-testid="memory-probe-run"
             @click="runProbe"
@@ -866,12 +866,12 @@ defineExpose({ refresh });
             :data-testid="`memory-probe-result-${r.chunk.id}`"
           >
             <div class="flex items-baseline gap-2 mb-1">
-              <span class="font-mono text-caption font-bold text-accent">
+              <span class="font-mono text-caption font-bold text-accent-text">
                 {{ formatSimilarity(r.similarity) }}
               </span>
               <span
                 v-if="r.chunk.kind"
-                class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+                class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
               >
                 {{ r.chunk.kind }}
               </span>
@@ -883,7 +883,7 @@ defineExpose({ refresh });
         </ul>
         <div
           v-else-if="!probeLoading && probeQuery.trim() && probeResults.length === 0"
-          class="font-ui text-small text-ink-dim"
+          class="font-ui text-small text-ink-subtle"
           data-testid="memory-probe-no-results"
         >
           No matching chunks found. Try a different query or check that embeddings are configured.
@@ -901,7 +901,7 @@ defineExpose({ refresh });
           aria-label="Filter memories by text"
           spellcheck="false"
           autocomplete="off"
-          class="w-full rounded-sm border border-border-muted bg-surface-1 px-3 py-1.5 font-ui text-small text-ink placeholder:text-ink-dim focus:border-accent focus:outline-none"
+          class="w-full rounded-sm border border-border-muted bg-surface-1 px-3 py-1.5 font-ui text-small text-ink placeholder:text-ink-subtle focus:border-accent focus:outline-none"
           data-testid="memory-text-filter"
         />
       </div>
@@ -923,8 +923,8 @@ defineExpose({ refresh });
           class="px-3 py-1 rounded-sm border text-caption uppercase tracking-eyebrow font-ui"
           :class="
             activeFilter === pill.id
-              ? 'border-accent text-accent bg-surface-2'
-              : 'border-border-muted text-ink-dim hover:bg-surface-2'
+              ? 'border-accent text-accent-text bg-surface-2'
+              : 'border-border-muted text-ink-subtle hover:bg-surface-2'
           "
           @click="setFilter(pill.id)"
         >
@@ -940,7 +940,7 @@ defineExpose({ refresh });
       >
         <button
           type="button"
-          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 disabled:opacity-50"
+          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:opacity-50"
           :disabled="pruneRunning"
           data-testid="memory-prune-now"
           @click="openPrunePreview"
@@ -997,13 +997,13 @@ defineExpose({ refresh });
             :key="job.id"
             class="flex items-center justify-between gap-2 rounded-sm bg-surface-2 px-2 py-1"
           >
-            <span class="font-mono text-eyebrow text-ink-dim truncate max-w-[16rem]" :title="job.lastError">
+            <span class="font-mono text-eyebrow text-ink-subtle truncate max-w-[16rem]" :title="job.lastError">
               turn {{ job.turnId }} — {{ job.lastError || 'unknown error' }}
             </span>
             <button
               type="button"
               :disabled="narrativeRetrying === job.id"
-              class="px-2 py-0.5 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2 disabled:opacity-50"
+              class="px-2 py-0.5 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2 disabled:opacity-50"
               :data-testid="`memory-narrative-retry-${job.id}`"
               @click="retryNarrativeJob(job.id)"
             >
@@ -1070,7 +1070,7 @@ defineExpose({ refresh });
         >
           <div class="flex flex-wrap items-baseline gap-3">
             <span
-              class="font-ui text-eyebrow uppercase tracking-eyebrow px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-dim"
+              class="font-ui text-eyebrow uppercase tracking-eyebrow px-1.5 py-0.5 rounded-sm border border-border-muted text-ink-subtle"
               :data-testid="`memory-scope-badge-${chunk.id}`"
             >
               <component :is="scopeGlyph(chunk.scopeKind)" class="inline-block" :size="12" aria-hidden="true" />
@@ -1098,13 +1098,13 @@ defineExpose({ refresh });
             </span>
             <span
               v-if="chunk.sessionId"
-              class="font-mono text-eyebrow text-ink-dim"
+              class="font-mono text-eyebrow text-ink-subtle"
             >
               session {{ chunk.sessionId }}
             </span>
             <span
               v-if="chunk.sourceTurn"
-              class="font-mono text-eyebrow text-ink-dim"
+              class="font-mono text-eyebrow text-ink-subtle"
             >
               · {{ chunk.sourceTurn }}
             </span>
@@ -1112,7 +1112,7 @@ defineExpose({ refresh });
               <div class="relative">
                 <button
                   type="button"
-                  class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-accent hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
+                  class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
                   :disabled="promotionTargets(chunk).length === 0"
                   :data-testid="`memory-promote-${chunk.id}`"
                   :aria-haspopup="'menu'"
@@ -1132,7 +1132,7 @@ defineExpose({ refresh });
                     :key="target"
                     type="button"
                     role="menuitem"
-                    class="block w-full px-3 py-1.5 text-left font-ui text-small text-ink hover:bg-surface-2 hover:text-accent"
+                    class="block w-full px-3 py-1.5 text-left font-ui text-small text-ink hover:bg-surface-2 hover:text-accent-text"
                     :data-testid="`memory-promote-${chunk.id}-${target}`"
                     @click="startPromote(chunk, target)"
                   >
@@ -1143,7 +1143,7 @@ defineExpose({ refresh });
               </div>
               <button
                 type="button"
-                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-accent hover:bg-surface-2"
+                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text hover:bg-surface-2"
                 :data-testid="`memory-pin-${chunk.id}`"
                 @click="togglePin(chunk)"
               >
@@ -1153,7 +1153,7 @@ defineExpose({ refresh });
               <button
                 type="button"
                 :disabled="markingImportant === chunk.id"
-                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-accent hover:bg-surface-2 disabled:opacity-50"
+                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text hover:bg-surface-2 disabled:opacity-50"
                 :data-testid="`memory-mark-important-${chunk.id}`"
                 :title="'Boost this memory\'s promotion score'"
                 @click="toggleMarkImportant(chunk)"
@@ -1163,7 +1163,7 @@ defineExpose({ refresh });
               <!-- Provenance (WP08) -->
               <button
                 type="button"
-                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-accent hover:bg-surface-2"
+                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text hover:bg-surface-2"
                 :data-testid="`memory-provenance-${chunk.id}`"
                 :title="'View full audit chain for this chunk'"
                 @click="openProvenance(chunk.id)"
@@ -1174,7 +1174,7 @@ defineExpose({ refresh });
               <button
                 type="button"
                 :disabled="resummarizingId === chunk.id"
-                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-accent hover:bg-surface-2 disabled:opacity-50"
+                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text hover:bg-surface-2 disabled:opacity-50"
                 :data-testid="`memory-resummarize-${chunk.id}`"
                 :title="'Re-run narrative synthesis on this chunk'"
                 @click="resummarizeChunk(chunk)"
@@ -1184,7 +1184,7 @@ defineExpose({ refresh });
               <!-- Narrative metrics (WP17, C2V-11) -->
               <button
                 type="button"
-                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-accent hover:bg-surface-2"
+                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text hover:bg-surface-2"
                 :data-testid="`memory-metrics-${chunk.id}`"
                 :aria-expanded="metricsOpenId === chunk.id"
                 :title="'Show retrieval / citation / pin counters'"
@@ -1194,7 +1194,7 @@ defineExpose({ refresh });
               </button>
               <button
                 type="button"
-                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-signal-danger hover:bg-surface-2"
+                class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-signal-danger hover:bg-surface-2"
                 :data-testid="`memory-forget-${chunk.id}`"
                 @click="forget(chunk.id)"
               >
@@ -1312,7 +1312,7 @@ defineExpose({ refresh });
         <div class="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             data-testid="memory-promote-cancel"
             @click="cancelPromote"
           >
@@ -1320,7 +1320,7 @@ defineExpose({ refresh });
           </button>
           <button
             type="button"
-            class="px-3 py-1 rounded-sm border border-accent font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            class="px-3 py-1 rounded-sm border border-accent font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="
               promote.resolving ||
               (promote.target === 'project' && promote.newScopeID === '')

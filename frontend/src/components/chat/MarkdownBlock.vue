@@ -542,7 +542,7 @@ async function undoSave(): Promise<void> {
         </span>
         <button
           type="button"
-          class="font-ui text-small uppercase tracking-eyebrow text-accent hover:underline ml-3"
+          class="font-ui text-small uppercase tracking-eyebrow text-accent-text hover:underline ml-3"
           data-testid="undo-toast-button"
           @click.stop="undoSave"
         >
@@ -655,7 +655,7 @@ async function undoSave(): Promise<void> {
   color: var(--ink-muted);
 }
 .md-body :deep(a) {
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -719,14 +719,14 @@ async function undoSave(): Promise<void> {
   padding: 0.15em 0.5em;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-muted);
-  color: var(--ink-dim);
+  color: var(--ink-subtle);
   background: transparent;
   cursor: pointer;
   transition: color 0.1s, background 0.1s;
 }
 
 .md-body :deep(.code-header-btn:hover) {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--surface-3);
 }
 

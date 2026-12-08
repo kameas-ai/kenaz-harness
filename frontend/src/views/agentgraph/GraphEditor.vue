@@ -540,14 +540,14 @@ defineExpose({
         <div class="flex gap-2">
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             @click="backToList"
           >
             Back
           </button>
           <button
             type="button"
-            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+            class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
             data-testid="editor-validate"
             @click="validate"
           >
@@ -563,7 +563,7 @@ defineExpose({
             v-if="!readOnly"
             type="button"
             :disabled="!canSave"
-            class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent disabled:opacity-50"
+            class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent-text disabled:opacity-50"
             data-testid="editor-save"
             @click="save"
           >
@@ -666,7 +666,7 @@ defineExpose({
         <div class="flex flex-col gap-2 min-w-0">
           <div class="flex items-center gap-2">
             <label
-              class="font-ui text-caption uppercase tracking-eyebrow text-ink-dim"
+              class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle"
               for="editor-node-select"
               >Selected node</label
             >
@@ -683,7 +683,7 @@ defineExpose({
             </select>
             <span
               v-if="manifestLoading"
-              class="font-ui text-caption text-ink-dim"
+              class="font-ui text-caption text-ink-subtle"
               >Loading…</span
             >
           </div>

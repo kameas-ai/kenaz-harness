@@ -17,7 +17,7 @@
   z-index: 10000;
   padding: var(--space-8) var(--space-16);
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--accent-text);
   border: 1px solid var(--accent-hairline);
   border-radius: var(--radius-sm);
   font-family: var(--font-ui);

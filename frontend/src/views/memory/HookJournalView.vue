@@ -109,8 +109,8 @@ defineExpose({ refresh });
           class="px-3 py-1 rounded-sm border text-caption uppercase tracking-eyebrow font-ui"
           :class="
             scopeFilter === p
-              ? 'border-accent text-accent bg-surface-2'
-              : 'border-border-muted text-ink-dim hover:bg-surface-2'
+              ? 'border-accent text-accent-text bg-surface-2'
+              : 'border-border-muted text-ink-subtle hover:bg-surface-2'
           "
           @click="setScope(p)"
         >
@@ -126,7 +126,7 @@ defineExpose({ refresh });
         />
         <button
           type="button"
-          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+          class="px-3 py-1 rounded-sm border border-border-muted font-ui text-caption uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
           data-testid="hook-journal-refresh"
           @click="refresh"
         >
@@ -183,7 +183,7 @@ defineExpose({ refresh });
             class="border-b border-border-muted/40"
             :data-testid="`hook-journal-row-${entry.seq}`"
           >
-            <td class="px-2 py-1 font-mono text-caption text-ink-dim">
+            <td class="px-2 py-1 font-mono text-caption text-ink-subtle">
               {{ formatTs(entry.at) }}
             </td>
             <td class="px-2 py-1 font-mono text-caption">

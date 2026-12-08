@@ -334,7 +334,7 @@ function provenanceClass(layer: string): string {
   if (layer === 'user-override')
     return 'border-signal-warn text-signal-warn';
   if (layer.startsWith('archetype-'))
-    return 'border-accent text-accent';
+    return 'border-accent text-accent-text';
   return 'border-border-muted text-ink-muted';
 }
 
@@ -382,7 +382,7 @@ defineExpose({ local, partitioned });
   >
     <div
       v-if="!kindId"
-      class="rounded-md border border-border-muted bg-surface-1 px-3 py-2 font-ui text-small text-ink-dim"
+      class="rounded-md border border-border-muted bg-surface-1 px-3 py-2 font-ui text-small text-ink-subtle"
       data-testid="node-attr-empty"
     >
       Select a node to edit.
@@ -390,7 +390,7 @@ defineExpose({ local, partitioned });
 
     <template v-else-if="!manifest">
       <div
-        class="rounded-md border border-border-muted bg-surface-1 px-3 py-2 font-ui text-small text-ink-dim"
+        class="rounded-md border border-border-muted bg-surface-1 px-3 py-2 font-ui text-small text-ink-subtle"
         data-testid="node-attr-loading"
       >
         Loading manifest for <code class="text-ink">{{ kindId }}</code>…
@@ -400,14 +400,14 @@ defineExpose({ local, partitioned });
     <template v-else>
       <header class="border-b border-border-muted pb-2">
         <div
-          class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+          class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
         >
           Node {{ nodeId || '—' }}
         </div>
         <div class="font-mono text-body text-ink">
           {{ manifest.summary.displayName || manifest.summary.id }}
         </div>
-        <div class="font-ui text-caption text-ink-dim">
+        <div class="font-ui text-caption text-ink-subtle">
           kind: <code>{{ kindId }}</code>
           <span v-if="manifest.summary.description"
             > — {{ manifest.summary.description }}</span
@@ -417,7 +417,7 @@ defineExpose({ local, partitioned });
 
       <div
         v-if="partitioned.length === 0"
-        class="px-2 py-2 font-ui text-caption text-ink-dim"
+        class="px-2 py-2 font-ui text-caption text-ink-subtle"
         data-testid="node-attr-no-fields"
       >
         This kind declares no editable attributes.
@@ -439,10 +439,10 @@ defineExpose({ local, partitioned });
           :data-testid="`attr-divider-${archetypeChainLabel(part.archetypeLayer)}`"
         >
           <span
-            class="rounded-sm border border-accent px-1 py-0.5 font-ui text-tag uppercase tracking-eyebrow text-accent"
+            class="rounded-sm border border-accent px-1 py-0.5 font-ui text-tag uppercase tracking-eyebrow text-accent-text"
             >inherited</span
           >
-          <span class="font-ui text-caption text-ink-dim">
+          <span class="font-ui text-caption text-ink-subtle">
             from archetype
             <code class="text-ink">{{
               archetypeChainLabel(part.archetypeLayer)
@@ -455,7 +455,7 @@ defineExpose({ local, partitioned });
           data-testid="attr-divider-leaf"
         >
           <span
-            class="rounded-sm border border-border-muted px-1 py-0.5 font-ui text-tag uppercase tracking-eyebrow text-ink-dim"
+            class="rounded-sm border border-border-muted px-1 py-0.5 font-ui text-tag uppercase tracking-eyebrow text-ink-subtle"
             >this kind</span
           >
         </div>
@@ -487,14 +487,14 @@ defineExpose({ local, partitioned });
             >
               {{ provenanceLabel(provenanceFor(attr.name)) }}
             </span>
-            <span class="ml-auto font-mono text-eyebrow text-ink-dim">{{
+            <span class="ml-auto font-mono text-eyebrow text-ink-subtle">{{
               attr.type
             }}</span>
           </label>
 
           <p
             v-if="attr.description"
-            class="font-ui text-caption text-ink-dim"
+            class="font-ui text-caption text-ink-subtle"
           >
             {{ attr.description }}
           </p>
@@ -602,7 +602,7 @@ defineExpose({ local, partitioned });
             <div class="flex items-center justify-between">
               <button
                 type="button"
-                class="rounded-sm border border-border-muted px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:bg-surface-2"
+                class="rounded-sm border border-border-muted px-1.5 py-0.5 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:bg-surface-2"
                 :data-testid="`attr-format-${attr.name}`"
                 @click="formatJson(attr)"
               >

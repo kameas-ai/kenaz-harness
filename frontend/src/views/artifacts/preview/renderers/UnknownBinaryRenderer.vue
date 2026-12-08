@@ -65,7 +65,7 @@ function formatBytes(n: number): string {
       Preview not available for this file type.
     </div>
 
-    <div class="font-mono text-caption text-ink-dim">
+    <div class="font-mono text-caption text-ink-subtle">
       {{ artifact.mimeType }} · {{ formatBytes(artifact.byteSize) }}
     </div>
 

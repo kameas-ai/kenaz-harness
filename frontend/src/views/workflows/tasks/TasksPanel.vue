@@ -125,7 +125,7 @@ function viewOutput(id: string) {
 
 function statusClass(status: string): string {
   switch (status) {
-    case 'running':  return 'text-accent';
+    case 'running':  return 'text-accent-text';
     case 'completed': return 'text-signal-ok';
     case 'failed':   return 'text-signal-danger';
     case 'cancelled':
@@ -166,7 +166,7 @@ function kindIcon(kind: string): Component {
       </h2>
       <span
         v-if="runningCount > 0"
-        class="text-caption text-accent font-mono"
+        class="text-caption text-accent-text font-mono"
         data-testid="running-count"
       >
         {{ runningCount }} running

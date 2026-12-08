@@ -2057,7 +2057,7 @@ async function onShared() {
           type="button"
           class="flex items-center gap-1.5 rounded px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow transition-colors"
           :class="isSyncEnabled
-            ? 'bg-accent/15 text-accent border border-accent/40'
+            ? 'bg-accent/15 text-accent-text border border-accent/40'
             : 'bg-surface-2 text-ink-muted border border-border-muted hover:bg-surface-3'"
           :disabled="syncToggling || (syncUnsupported && !isSyncEnabled)"
           :aria-pressed="isSyncEnabled"
@@ -2144,7 +2144,7 @@ async function onShared() {
         </p>
         <button
           type="button"
-          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent text-caption uppercase tracking-eyebrow hover:bg-surface-2"
+          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent-text text-caption uppercase tracking-eyebrow hover:bg-surface-2"
           @click="gotoProviders"
         >
           Configure providers
@@ -2165,7 +2165,7 @@ async function onShared() {
         </p>
         <button
           type="button"
-          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent text-caption uppercase tracking-eyebrow hover:bg-surface-2"
+          class="mt-2 px-3 py-1 rounded-md border border-accent text-accent-text text-caption uppercase tracking-eyebrow hover:bg-surface-2"
           @click="gotoProviders"
         >
           Configure providers
@@ -2198,7 +2198,7 @@ async function onShared() {
             <button
               v-if="!hasAnyProvider"
               type="button"
-              class="rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
+              class="rounded-md border border-accent text-accent-text px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               @click="gotoProviders"
             >
               {{ servedMode ? 'Provider status' : 'Configure providers' }}
@@ -2206,7 +2206,7 @@ async function onShared() {
             <button
               v-else
               type="button"
-              class="rounded-md border border-accent bg-surface-1 text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
+              class="rounded-md border border-accent bg-surface-1 text-accent-text px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               :data-testid="'welcome-new-session'"
               @click="openNewSession"
             >
@@ -2237,7 +2237,7 @@ async function onShared() {
           </p>
           <button
             type="button"
-            class="mt-5 rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
+            class="mt-5 rounded-md border border-accent text-accent-text px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
             @click="openNewSession"
           >
             New session
@@ -2274,7 +2274,7 @@ async function onShared() {
             </button>
             <button
               type="button"
-              class="rounded-md border border-accent text-accent px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
+              class="rounded-md border border-accent text-accent-text px-4 py-2 text-xs uppercase tracking-eyebrow font-ui hover:bg-surface-2"
               @click="openNewSession"
             >
               New session
@@ -2325,7 +2325,7 @@ async function onShared() {
             class="px-3 py-1 rounded-t-sm font-ui text-caption uppercase tracking-eyebrow border-b-2"
             :class="
               activeTab === 'chat'
-                ? 'text-accent border-accent'
+                ? 'text-accent-text border-accent'
                 : 'text-ink-muted border-transparent hover:text-ink'
             "
             data-testid="session-tab-chat"
@@ -2338,14 +2338,14 @@ async function onShared() {
             class="px-3 py-1 rounded-t-sm font-ui text-caption uppercase tracking-eyebrow border-b-2 flex items-center gap-1"
             :class="
               activeTab === 'artifacts'
-                ? 'text-accent border-accent'
+                ? 'text-accent-text border-accent'
                 : 'text-ink-muted border-transparent hover:text-ink'
             "
             data-testid="session-tab-artifacts"
             @click="activeTab = 'artifacts'"
           >
             <span>Artifacts</span>
-            <span class="text-ink-dim font-mono text-eyebrow">
+            <span class="text-ink-subtle font-mono text-eyebrow">
               ({{ sessionArtifacts.list.value.length }})
             </span>
           </button>
@@ -2354,7 +2354,7 @@ async function onShared() {
             class="px-3 py-1 rounded-t-sm font-ui text-caption uppercase tracking-eyebrow border-b-2"
             :class="
               activeTab === 'context'
-                ? 'text-accent border-accent'
+                ? 'text-accent-text border-accent'
                 : 'text-ink-muted border-transparent hover:text-ink'
             "
             data-testid="session-tab-context"
@@ -2415,7 +2415,7 @@ async function onShared() {
             :class="[
               compactionOverheadVisible || autoTitleOverheadVisible ? '' : 'ml-auto',
               session.showFullHistory.value
-                ? 'border-accent text-accent bg-surface-1'
+                ? 'border-accent text-accent-text bg-surface-1'
                 : 'border-border-muted text-ink-muted hover:text-ink hover:bg-surface-2',
             ]"
             data-testid="show-full-history-toggle"
@@ -2654,7 +2654,7 @@ async function onShared() {
                 :data-testid="`session-artifacts-row-${a.id}`"
                 @click="openArtifactPreview(a)"
               >
-                <td class="px-2 py-1.5 text-ink-dim font-mono text-caption">
+                <td class="px-2 py-1.5 text-ink-subtle font-mono text-caption">
                   {{ a.source }}
                 </td>
                 <td class="px-2 py-1.5 text-ink truncate max-w-[40ch]">
@@ -2666,7 +2666,7 @@ async function onShared() {
                 <td class="px-2 py-1.5 text-ink-muted font-mono text-caption">
                   {{ formatSize(a.byteSize) }}
                 </td>
-                <td class="px-2 py-1.5 text-ink-dim font-mono text-caption">
+                <td class="px-2 py-1.5 text-ink-subtle font-mono text-caption">
                   {{ formatTimestamp(a.createdAt) }}
                 </td>
               </tr>
@@ -2684,7 +2684,7 @@ async function onShared() {
         <!-- footer status bar: muted model picker + context window meter -->
         <div
           v-if="activeProvider && allChoices.length > 0"
-          class="relative flex items-center justify-between gap-3 border-t border-border-muted bg-surface-0 px-4 py-1.5 font-ui text-caption text-ink-dim"
+          class="relative flex items-center justify-between gap-3 border-t border-border-muted bg-surface-0 px-4 py-1.5 font-ui text-caption text-ink-subtle"
           data-testid="session-status-bar"
         >
           <!-- A disclosure, not an ARIA menu: the list holds plain buttons
@@ -2738,14 +2738,14 @@ async function onShared() {
               :class="
                 c.providerId === activeProviderId &&
                 c.modelId === activeModelId
-                  ? 'text-accent'
+                  ? 'text-accent-text'
                   : 'text-ink'
               "
               :aria-current="c.providerId === activeProviderId && c.modelId === activeModelId ? 'true' : undefined"
               @click="pickModel(c.providerId, c.modelId)"
             >
               <div class="font-mono text-xs">{{ c.modelId }}</div>
-              <div class="text-eyebrow text-ink-dim">
+              <div class="text-eyebrow text-ink-subtle">
                 {{ c.providerName }}<template v-if="modelCachesPrompts(c.providerId, c.modelId)"> · caches prompts</template>
               </div>
             </button>
@@ -2757,7 +2757,7 @@ async function onShared() {
             </div>
             <p
               v-if="otherFamilyChoices.length > 0"
-              class="px-3 pb-1 text-eyebrow text-ink-dim"
+              class="px-3 pb-1 text-eyebrow text-ink-subtle"
               data-testid="session-model-switcher-blocked-reason"
             >
               Switching family mid-conversation would change tokenisers. Start a new session to use one of these.
@@ -2765,7 +2765,7 @@ async function onShared() {
             <div
               v-for="c in otherFamilyChoices"
               :key="`disabled-${c.providerId}::${c.modelId}`"
-              class="block w-full px-3 py-1.5 text-left text-sm font-ui text-ink-dim opacity-60 cursor-not-allowed"
+              class="block w-full px-3 py-1.5 text-left text-sm font-ui text-ink-subtle opacity-60 cursor-not-allowed"
               aria-disabled="true"
               :title="
                 `Different family (${c.family}) — would swap tokenisers ` +
@@ -2818,7 +2818,7 @@ async function onShared() {
           >
             <span
               class="uppercase tracking-eyebrow"
-              :class="hasContextWindow ? 'text-ink-subtle' : 'text-ink-dim'"
+              :class="hasContextWindow ? 'text-ink-subtle' : 'text-ink-subtle'"
             >
               context
             </span>
@@ -2843,7 +2843,7 @@ async function onShared() {
             </template>
             <span
               v-else
-              class="font-mono text-ink-dim"
+              class="font-mono text-ink-subtle"
               data-testid="session-context-meter-unknown"
             >
               unknown

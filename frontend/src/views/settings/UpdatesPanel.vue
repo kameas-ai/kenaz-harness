@@ -334,7 +334,7 @@ async function onUnskip(version: string) {
     >
       Updates
     </h2>
-    <p class="mt-1 font-ui text-caption text-ink-dim">
+    <p class="mt-1 font-ui text-caption text-ink-subtle">
       Auto-update preferences for new Kenaz releases. Checks query the
       GitHub release feed; downloads are signed and verified before
       install.
@@ -385,7 +385,7 @@ async function onUnskip(version: string) {
         </div>
         <button
           type="button"
-          class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent-glow disabled:opacity-50 transition-colors"
+          class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-accent-glow disabled:opacity-50 transition-colors"
           :disabled="checking"
           data-testid="updates-check-now"
           @click="onCheckNow"
@@ -408,7 +408,7 @@ async function onUnskip(version: string) {
             :href="status.releaseUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="ml-2 text-accent hover:underline"
+            class="ml-2 text-accent-text hover:underline"
             data-testid="updates-release-notes-link"
           >Release notes</a>
         </div>
@@ -582,7 +582,7 @@ async function onUnskip(version: string) {
         <span>{{ skippedOpen ? '▾' : '▸' }}</span>
         <span
           >Skipped versions
-          <span class="ml-1 text-ink-dim"
+          <span class="ml-1 text-ink-subtle"
             >({{ skippedVersions.length }})</span
           ></span
         >
@@ -601,7 +601,7 @@ async function onUnskip(version: string) {
             <span class="font-mono text-small text-ink">{{ v }}</span>
             <button
               type="button"
-              class="font-ui text-caption text-accent hover:underline"
+              class="font-ui text-caption text-accent-text hover:underline"
               :data-testid="`updates-unskip-${v}`"
               @click="onUnskip(v)"
             >

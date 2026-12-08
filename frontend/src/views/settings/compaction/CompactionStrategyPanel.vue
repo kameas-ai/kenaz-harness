@@ -497,7 +497,7 @@ defineExpose({ refresh, saveGlobalConfig });
 
       <button
         type="button"
-        class="mt-2 font-ui text-caption text-accent hover:underline"
+        class="mt-2 font-ui text-caption text-accent-text hover:underline"
         data-testid="csp-explain-toggle"
         :aria-expanded="explainOpen"
         @click="explainOpen = !explainOpen"
@@ -544,7 +544,7 @@ defineExpose({ refresh, saveGlobalConfig });
     <section data-testid="csp-global-strategies-section">
       <h2 class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle">
         Strategy per trigger site
-        <span class="ml-1 text-ink-dim font-normal normal-case tracking-normal">(global layer)</span>
+        <span class="ml-1 text-ink-subtle font-normal normal-case tracking-normal">(global layer)</span>
       </h2>
       <p class="mt-1 font-ui text-caption text-ink-muted">
         Choose a compaction algorithm for each trigger site. "— inherit —" falls
@@ -568,18 +568,18 @@ defineExpose({ refresh, saveGlobalConfig });
           :data-testid="`csp-site-${site}`"
         >
           <header class="mb-3 flex items-center justify-between">
-            <h3 class="font-ui text-ui uppercase tracking-eyebrow text-ink-dim">
+            <h3 class="font-ui text-ui uppercase tracking-eyebrow text-ink-subtle">
               {{ siteLabel(site) }}
             </h3>
             <span
               v-if="effectiveSiteConfig(site).strategy"
-              class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+              class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
               :data-testid="`csp-effective-${site}`"
             >
               Effective: {{ strategyLabel(effectiveSiteConfig(site).strategy) }}
               <span
                 v-if="attributionFor(site, 'strategy')"
-                class="ml-1 text-accent"
+                class="ml-1 text-accent-text"
                 :data-testid="`csp-attribution-${site}`"
               >
                 [{{ attributionFor(site, 'strategy') }}]
@@ -735,7 +735,7 @@ defineExpose({ refresh, saveGlobalConfig });
               </select>
               <p
                 v-if="customStrategies.length === 0"
-                class="mt-1 font-ui text-caption text-ink-dim"
+                class="mt-1 font-ui text-caption text-ink-subtle"
               >
                 No custom strategies registered. They appear here once the
                 agent-graph library ships custom_subgraph nodes.
@@ -747,7 +747,7 @@ defineExpose({ refresh, saveGlobalConfig });
         <div class="flex items-center gap-3">
           <button
             type="button"
-            class="rounded-sm border border-accent bg-surface-2 px-4 py-1.5 font-ui text-small uppercase tracking-eyebrow text-accent hover:bg-accent-glow disabled:opacity-50"
+            class="rounded-sm border border-accent bg-surface-2 px-4 py-1.5 font-ui text-small uppercase tracking-eyebrow text-accent-text hover:bg-accent-glow disabled:opacity-50"
             data-testid="csp-save-global"
             :disabled="saving"
             @click="saveGlobalConfig"
@@ -802,12 +802,12 @@ defineExpose({ refresh, saveGlobalConfig });
             </span>
             <span
               :class="previewResult.compacted.includes(turn.id)
-                ? 'text-ink-dim line-through'
+                ? 'text-ink-subtle line-through'
                 : 'text-ink'"
             >
               {{ turn.label }}
             </span>
-            <span class="ml-auto font-mono text-eyebrow text-ink-dim">
+            <span class="ml-auto font-mono text-eyebrow text-ink-subtle">
               {{ turn.tokens.toLocaleString() }}t
             </span>
           </li>
@@ -903,18 +903,18 @@ defineExpose({ refresh, saveGlobalConfig });
           :data-testid="`csp-override-site-${site}`"
         >
           <header class="mb-3 flex items-center justify-between">
-            <h3 class="font-ui text-ui uppercase tracking-eyebrow text-ink-dim">
+            <h3 class="font-ui text-ui uppercase tracking-eyebrow text-ink-subtle">
               {{ siteLabel(site) }}
             </h3>
             <span
               v-if="overrideEffectiveSiteConfig(site).strategy"
-              class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+              class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
               :data-testid="`csp-override-effective-${site}`"
             >
               Effective: {{ strategyLabel(overrideEffectiveSiteConfig(site).strategy) }}
               <span
                 v-if="overrideAttributionFor(site, 'strategy')"
-                class="ml-1 text-accent"
+                class="ml-1 text-accent-text"
                 :data-testid="`csp-override-attribution-${site}`"
               >
                 [{{ overrideAttributionFor(site, 'strategy') }}]
@@ -980,7 +980,7 @@ defineExpose({ refresh, saveGlobalConfig });
             >
               <button
                 type="button"
-                class="self-start rounded-sm border border-accent bg-surface-2 px-3 py-1.5 font-ui text-small uppercase tracking-eyebrow text-accent hover:bg-accent-glow disabled:opacity-50"
+                class="self-start rounded-sm border border-accent bg-surface-2 px-3 py-1.5 font-ui text-small uppercase tracking-eyebrow text-accent-text hover:bg-accent-glow disabled:opacity-50"
                 data-testid="csp-manual-compact-now"
                 :disabled="manualCompacting || !overrideScopeId.trim()"
                 @click="triggerManualCompact"
@@ -1017,7 +1017,7 @@ defineExpose({ refresh, saveGlobalConfig });
         <div class="flex items-center gap-3">
           <button
             type="button"
-            class="rounded-sm border border-accent bg-surface-2 px-4 py-1.5 font-ui text-small uppercase tracking-eyebrow text-accent hover:bg-accent-glow disabled:opacity-50"
+            class="rounded-sm border border-accent bg-surface-2 px-4 py-1.5 font-ui text-small uppercase tracking-eyebrow text-accent-text hover:bg-accent-glow disabled:opacity-50"
             data-testid="csp-override-save"
             :disabled="overrideSaving || !overrideScopeId.trim()"
             @click="saveOverrideConfig"

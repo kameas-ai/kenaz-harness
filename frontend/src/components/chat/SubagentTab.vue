@@ -71,7 +71,7 @@ const statusLabel = computed(() => {
 const statusClass = computed(() => {
   switch (props.branch.subagentStatus as SubagentStatus) {
     case 'running':
-      return 'text-accent';
+      return 'text-accent-text';
     case 'error':
     case 'aborted':
       return 'text-signal-danger-text';
@@ -141,7 +141,7 @@ function confirmAbort() {
         <button
           v-if="isPaused"
           type="button"
-          class="rounded border border-accent px-2 py-1 font-ui text-xs text-accent hover:bg-accent/10"
+          class="rounded border border-accent px-2 py-1 font-ui text-xs text-accent-text hover:bg-accent/10"
           data-testid="subagent-resume-btn"
           @click="emit('resume', branch.id)"
         >

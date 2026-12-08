@@ -580,7 +580,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
     <div class="px-2 pt-3 pb-2 flex items-center gap-1">
       <button
         type="button"
-        class="flex items-center gap-2 px-3 py-2 rounded-sm flex-1 text-left text-sm font-ui text-accent border border-accent-hairline hover:bg-accent-glow transition-fast ease-kenaz disabled:opacity-50 disabled:cursor-not-allowed"
+        class="flex items-center gap-2 px-3 py-2 rounded-sm flex-1 text-left text-sm font-ui text-accent-text border border-accent-hairline hover:bg-accent-glow transition-fast ease-kenaz disabled:opacity-50 disabled:cursor-not-allowed"
         aria-label="New session"
         :disabled="backendUnavailable"
         :title="backendUnavailable ? 'Connection to the harness backend lost — reconnecting…' : undefined"
@@ -615,7 +615,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
       <pre class="whitespace-pre-wrap break-words">{{ lastError }}</pre>
       <button
         type="button"
-        class="mt-1 text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-ink"
+        class="mt-1 text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-ink"
         @click="dismissError"
       >
         Dismiss
@@ -641,7 +641,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
         </span>
         <button
           type="button"
-          class="text-caption text-ink-dim hover:text-accent flex items-center gap-1"
+          class="text-caption text-ink-subtle hover:text-accent-text flex items-center gap-1"
           aria-label="New project"
           data-testid="new-project"
           @click.stop="openNewProjectPrompt"
@@ -708,12 +708,12 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                 />
                 <Folder :size="13" />
                 <span class="truncate flex-1 hidden two-col:inline">{{ project.name }}</span>
-                <span class="text-eyebrow text-ink-dim">{{ sessionsFor(project.id).length }}</span>
+                <span class="text-eyebrow text-ink-subtle">{{ sessionsFor(project.id).length }}</span>
               </button>
               <!-- D-01 fix (WP04): keyboard-accessible ⋯ options button -->
               <button
                 type="button"
-                class="shrink-0 p-1.5 rounded-sm text-ink-dim hover:text-ink hover:bg-surface-3 focus:outline-none focus:ring-1 focus:ring-accent"
+                class="shrink-0 p-1.5 rounded-sm text-ink-subtle hover:text-ink hover:bg-surface-3 focus:outline-none focus:ring-1 focus:ring-accent"
                 :aria-label="`Project options for ${project.name}`"
                 aria-haspopup="menu"
                 :aria-expanded="projectMenu?.id === project.id ? 'true' : 'false'"
@@ -949,7 +949,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
       <div v-if="sessionList.length > 0" class="mt-2 px-2">
         <button
           type="button"
-          class="flex items-center gap-1.5 px-2 py-1 rounded-sm text-caption uppercase tracking-eyebrow text-ink-dim hover:text-signal-danger transition-fast"
+          class="flex items-center gap-1.5 px-2 py-1 rounded-sm text-caption uppercase tracking-eyebrow text-ink-subtle hover:text-signal-danger transition-fast"
           :title="`Delete all ${sessionList.length} sessions`"
           :data-testid="'clear-all-sessions'"
           @click="clearAll"
@@ -1035,7 +1035,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
         <div class="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            class="font-ui text-xs px-3 py-1.5 text-ink-dim hover:text-ink"
+            class="font-ui text-xs px-3 py-1.5 text-ink-subtle hover:text-ink"
             @click="cancelProjectDelete"
           >
             Cancel

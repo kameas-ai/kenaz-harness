@@ -103,7 +103,7 @@ function onPanelChange() {
       class="inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-ui text-caption uppercase tracking-eyebrow transition-colors"
       :class="
         isCustom
-          ? 'border-accent text-accent bg-accent/10 hover:bg-accent/15'
+          ? 'border-accent text-accent-text bg-accent/10 hover:bg-accent/15'
           : 'border-border-muted text-ink-muted bg-surface-1 hover:text-ink'
       "
       :title="tooltipText"

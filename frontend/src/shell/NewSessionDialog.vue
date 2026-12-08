@@ -305,7 +305,7 @@ const isSelected = (c: ModelChoice) =>
             />
             <button
               type="button"
-              class="text-caption text-ink-dim hover:text-ink"
+              class="text-caption text-ink-subtle hover:text-ink"
               @click="newProjectMode = false; newProjectName = ''"
             >
               Cancel
@@ -313,7 +313,7 @@ const isSelected = (c: ModelChoice) =>
           </div>
           <p
             v-if="selectedProjectId || newProjectMode"
-            class="mt-1.5 font-ui text-caption text-ink-dim"
+            class="mt-1.5 font-ui text-caption text-ink-subtle"
             data-testid="new-session-project-scope-hint"
           >
             This session inherits the project's contexts. Files attached
@@ -341,7 +341,7 @@ const isSelected = (c: ModelChoice) =>
           <span class="block text-caption uppercase tracking-eyebrow text-ink-subtle">
             Model
           </span>
-          <p class="mt-1 text-caption text-ink-dim">
+          <p class="mt-1 text-caption text-ink-subtle">
             Cross-family swaps lock after this point — pick the right family now.
           </p>
           <div
@@ -357,7 +357,7 @@ const isSelected = (c: ModelChoice) =>
             <p>No AI providers configured yet.</p>
             <button
               type="button"
-              class="mt-2 inline-block rounded-sm border border-accent px-3 py-1.5 text-xs text-accent hover:bg-accent-glow"
+              class="mt-2 inline-block rounded-sm border border-accent px-3 py-1.5 text-xs text-accent-text hover:bg-accent-glow"
               data-testid="new-session-go-to-providers"
               @click="() => { close(); router.push('/providers'); }"
             >
@@ -393,7 +393,7 @@ const isSelected = (c: ModelChoice) =>
                       {{ c.modelId }}
                     </span>
                   </div>
-                  <div class="mt-0.5 ml-4 text-eyebrow text-ink-dim">
+                  <div class="mt-0.5 ml-4 text-eyebrow text-ink-subtle">
                     {{ c.providerName }}
                   </div>
                 </button>
@@ -406,7 +406,7 @@ const isSelected = (c: ModelChoice) =>
           <span class="block text-caption uppercase tracking-eyebrow text-ink-subtle">
             Starting context (optional)
           </span>
-          <p class="mt-1 text-caption text-ink-dim">
+          <p class="mt-1 text-caption text-ink-subtle">
             Attach a Markdown / text file to seed the conversation. Max 64 KiB.
           </p>
           <div class="mt-2 flex items-center gap-2">
@@ -425,7 +425,7 @@ const isSelected = (c: ModelChoice) =>
             <button
               v-if="contextContent"
               type="button"
-              class="rounded-sm border border-border-muted px-2 py-1 text-caption text-ink-dim hover:text-ink"
+              class="rounded-sm border border-border-muted px-2 py-1 text-caption text-ink-subtle hover:text-ink"
               :data-testid="'new-session-context-clear'"
               @click="clearContext"
             >
@@ -438,7 +438,7 @@ const isSelected = (c: ModelChoice) =>
             :data-testid="'new-session-context-summary'"
           >
             <div class="font-mono">{{ contextFileName }}</div>
-            <div class="mt-0.5 text-ink-dim">
+            <div class="mt-0.5 text-ink-subtle">
               {{ contextByteSize.toLocaleString() }} bytes ·
               ~{{ contextTokenEstimate }} tokens
             </div>
@@ -464,7 +464,7 @@ const isSelected = (c: ModelChoice) =>
                 @change="contextKind = 'system'"
               />
               <span>System prompt</span>
-              <span class="text-ink-dim">(invisible, prepended on every send)</span>
+              <span class="text-ink-subtle">(invisible, prepended on every send)</span>
             </label>
             <label class="flex items-center gap-2 text-xs text-ink">
               <input
@@ -476,7 +476,7 @@ const isSelected = (c: ModelChoice) =>
                 @change="contextKind = 'user_seed'"
               />
               <span>First user message</span>
-              <span class="text-ink-dim">(visible in transcript)</span>
+              <span class="text-ink-subtle">(visible in transcript)</span>
             </label>
           </fieldset>
         </div>

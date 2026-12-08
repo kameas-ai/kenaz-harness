@@ -130,7 +130,7 @@ function openInWorkflows() {
 
     <p
       v-if="isTemplate && item.state.update_available"
-      class="font-ui text-caption text-accent"
+      class="font-ui text-caption text-accent-text"
       data-testid="workflow-detail-update-note"
     >
       A newer version of this template ships with the app. Update (in the list) replaces your
@@ -208,7 +208,7 @@ function openInWorkflows() {
       <button
         v-if="!item.state.installed"
         type="button"
-        class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50"
+        class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50"
         :disabled="installing || loading || !!previewError || isRevoked(item)"
         :title="isRevoked(item) ? REVOKED_INSTALL_COPY : undefined"
         :data-testid="`workflow-detail-install-${item.id}`"

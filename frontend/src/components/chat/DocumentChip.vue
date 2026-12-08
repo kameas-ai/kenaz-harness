@@ -90,8 +90,8 @@ function download() {
   >
     <FileText class="w-4 h-4 text-ink-dim" />
     <span class="truncate max-w-[28ch]">{{ filename }}</span>
-    <span v-if="sizeLabel" class="text-ink-dim">· {{ sizeLabel }}</span>
-    <span v-if="pageLabel" class="text-ink-dim">· {{ pageLabel }}</span>
+    <span v-if="sizeLabel" class="text-ink-subtle">· {{ sizeLabel }}</span>
+    <span v-if="pageLabel" class="text-ink-subtle">· {{ pageLabel }}</span>
     <button
       type="button"
       class="ml-1 text-ink-dim hover:text-accent"

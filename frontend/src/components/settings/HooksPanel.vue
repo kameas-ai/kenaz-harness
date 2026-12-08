@@ -185,7 +185,7 @@ function handleRemove(id: string): void {
               <td class="px-3 py-2 text-right flex gap-1 items-center justify-end" @click.stop>
                 <button
                   type="button"
-                  class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-ink hover:bg-surface-3"
+                  class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-ink hover:bg-surface-3"
                   :data-testid="`hook-edit-${h.id}`"
                   @click="emit('edit', h)"
                 >
@@ -193,7 +193,7 @@ function handleRemove(id: string): void {
                 </button>
                 <button
                   type="button"
-                  class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-dim hover:text-signal-danger hover:bg-surface-3"
+                  class="px-2 py-1 rounded-sm border border-border-muted text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-signal-danger hover:bg-surface-3"
                   :data-testid="`hook-remove-${h.id}`"
                   @click="handleRemove(h.id)"
                 >

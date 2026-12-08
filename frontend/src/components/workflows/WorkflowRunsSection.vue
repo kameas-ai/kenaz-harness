@@ -91,16 +91,16 @@ function statusPillClass(status: RunState['status']): string {
   // literals — Privacy CI invariant #4). The "background" is a faint
   // glow + matching foreground; we lean on accent/accent-glow for
   // running and signal-ok / signal-danger for terminal states.
-  if (status === 'running') return 'bg-accent-glow text-accent';
+  if (status === 'running') return 'bg-accent-glow text-accent-text';
   if (status === 'done') return 'bg-surface-2 text-signal-ok';
   return 'bg-surface-2 text-signal-danger';
 }
 
 function stepStatusClass(status: StepProgress['status']): string {
-  if (status === 'running') return 'text-accent';
+  if (status === 'running') return 'text-accent-text';
   if (status === 'done') return 'text-signal-ok';
   if (status === 'failed') return 'text-signal-danger';
-  if (status === 'skipped') return 'text-ink-dim';
+  if (status === 'skipped') return 'text-ink-subtle';
   return 'text-ink-muted';
 }
 
@@ -149,7 +149,7 @@ function startedAgo(iso: string): string {
         Workflow runs ({{ runCount }})
       </span>
       <span
-        class="rounded-sm border border-accent-hairline px-1 text-tag tracking-eyebrow text-accent hidden two-col:inline"
+        class="rounded-sm border border-accent-hairline px-1 text-tag tracking-eyebrow text-accent-text hidden two-col:inline"
         title="v0.3.0 beta surface"
       >
         BETA
@@ -195,7 +195,7 @@ function startedAgo(iso: string): string {
               </span>
             </div>
             <div
-              class="text-eyebrow text-ink-dim truncate hidden two-col:block"
+              class="text-eyebrow text-ink-subtle truncate hidden two-col:block"
             >
               {{ startedAgo(run.startedAt) }}
               <template v-if="run.status === 'failed' && run.failedStepName">
@@ -224,7 +224,7 @@ function startedAgo(iso: string): string {
           >
             <span class="truncate flex-1 text-ink-muted">
               {{ step.name }}
-              <span class="text-ink-dim">({{ step.kind }})</span>
+              <span class="text-ink-subtle">({{ step.kind }})</span>
             </span>
             <span
               class="text-eyebrow uppercase tracking-eyebrow"

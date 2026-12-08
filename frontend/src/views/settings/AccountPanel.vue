@@ -738,7 +738,7 @@ async function refreshIdentity() {
   border-radius: var(--radius-sm);
   text-transform: capitalize;
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .panel-actions {
@@ -839,7 +839,7 @@ async function refreshIdentity() {
 .finish-signup-link {
   display: block;
   margin-top: var(--space-6);
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
 }
 .fingerprint {

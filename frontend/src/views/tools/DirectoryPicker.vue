@@ -222,7 +222,7 @@ watch(
         <button
           v-else
           type="button"
-          class="text-left font-mono text-caption text-ink hover:text-accent"
+          class="text-left font-mono text-caption text-ink hover:text-accent-text"
           :data-testid="`dirpicker-chip-text-${i}`"
           @click="startEdit(i)"
         >
@@ -243,7 +243,7 @@ watch(
     <div class="flex items-center gap-2">
       <button
         type="button"
-        class="inline-flex items-center gap-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-caption text-ink-dim hover:text-ink hover:bg-surface-2"
+        class="inline-flex items-center gap-1 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-ui text-caption text-ink-subtle hover:text-ink hover:bg-surface-2"
         :data-testid="inputId ? `dirpicker-add-${inputId}` : 'dirpicker-add'"
         @click="openPicker"
       >

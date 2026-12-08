@@ -231,7 +231,7 @@ watch(overrides, (val) => {
       <button
         v-if="Object.keys(overrides).filter((k) => overrides[k]).length > 0"
         type="button"
-        class="font-ui text-caption text-accent hover:underline"
+        class="font-ui text-caption text-accent-text hover:underline"
         data-testid="reset-all-btn"
         @click="resetAllConfirm = true"
       >
@@ -276,7 +276,7 @@ watch(overrides, (val) => {
         v-model="searchQuery"
         type="search"
         placeholder="Filter shortcuts…"
-        class="w-full rounded-sm border border-border bg-surface-1 px-3 py-1.5 font-ui text-small text-ink placeholder:text-ink-dim"
+        class="w-full rounded-sm border border-border bg-surface-1 px-3 py-1.5 font-ui text-small text-ink placeholder:text-ink-subtle"
         aria-label="Filter shortcuts"
         data-testid="shortcut-search"
       />
@@ -296,7 +296,7 @@ watch(overrides, (val) => {
       <div class="mt-2 flex gap-2">
         <button
           type="button"
-          class="rounded-sm border border-accent px-3 py-1 text-accent hover:bg-accent hover:text-white transition-colors"
+          class="rounded-sm border border-accent px-3 py-1 text-accent-text hover:bg-accent hover:text-white transition-colors"
           data-testid="conflict-reassign-btn"
           @click="reassignAndUnbind"
         >
@@ -320,7 +320,7 @@ watch(overrides, (val) => {
         :key="category"
         :data-testid="`shortcut-group-${category.toLowerCase()}`"
       >
-        <h3 class="mb-2 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim">
+        <h3 class="mb-2 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle">
           {{ category }}
         </h3>
 
@@ -345,7 +345,7 @@ watch(overrides, (val) => {
               :data-testid="`capture-mode-${sc.id}`"
             >
               <div
-                class="rounded-sm border border-accent bg-surface-1 px-3 py-1 font-ui text-caption text-accent"
+                class="rounded-sm border border-accent bg-surface-1 px-3 py-1 font-ui text-caption text-accent-text"
                 tabindex="0"
                 autofocus
                 @keydown="onCaptureKeydown"
@@ -368,7 +368,7 @@ watch(overrides, (val) => {
               <KeycapDisplay :binding="effectiveBinding(sc.id)" />
               <span
                 v-if="sc.fixed"
-                class="font-ui text-caption text-ink-dim"
+                class="font-ui text-caption text-ink-subtle"
                 :data-testid="`fixed-${sc.id}`"
               >
                 Fixed
@@ -376,7 +376,7 @@ watch(overrides, (val) => {
               <button
                 v-else
                 type="button"
-                class="font-ui text-caption text-accent hover:underline"
+                class="font-ui text-caption text-accent-text hover:underline"
                 :aria-label="`Record new binding for ${sc.label}`"
                 :data-testid="`record-btn-${sc.id}`"
                 @click="startCapture(sc.id)"

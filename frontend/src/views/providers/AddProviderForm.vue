@@ -585,7 +585,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
           AWS profile
         </button>
       </div>
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         {{
           form.bedrockAuth === 'api_key'
             ? 'Long-lived Bedrock API key from the AWS console — paste it below.'
@@ -613,7 +613,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
       <p v-if="validation.azureHost" class="mt-1 text-xs text-signal-danger">
         {{ validation.azureHost }}
       </p>
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         The hostname of your Azure OpenAI resource (without "https://"). Found in
         the Azure portal under your resource's "Keys and Endpoint" page.
       </p>
@@ -696,7 +696,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
             :data-testid="'add-provider-gemini-sa-path'"
             @click="form.geminiVertexAuth = 'service_account_path'">Service account (path)</button>
         </div>
-        <p v-if="geminiVertexUsesADC" class="mt-1 text-caption text-ink-dim" :data-testid="'add-provider-gemini-adc-hint'">
+        <p v-if="geminiVertexUsesADC" class="mt-1 text-caption text-ink-subtle" :data-testid="'add-provider-gemini-adc-hint'">
           Application Default Credentials will be used. Run <code>gcloud auth application-default login</code> first.
         </p>
         <div v-if="geminiVertexUsesSAPath" class="mt-2">
@@ -772,7 +772,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
       <p v-else-if="validation.apiKey" class="mt-1 text-xs text-signal-danger">
         {{ validation.apiKey }}
       </p>
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         Stored in your OS keychain. Never written to providers.json.
       </p>
     </div>
@@ -799,7 +799,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
       >
         {{ validation.awsProfile }}
       </p>
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         Reads from <span class="font-mono">~/.aws/credentials</span>. The
         harness never sees your access keys.
       </p>
@@ -838,14 +838,14 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
         <div class="flex gap-2 text-caption">
           <button
             type="button"
-            class="text-accent hover:text-ink"
+            class="text-accent-text hover:text-ink"
             @click="form.selectedModelIds = models.map((m) => m.id)"
           >
             Select all
           </button>
           <button
             type="button"
-            class="text-ink-dim hover:text-ink"
+            class="text-ink-subtle hover:text-ink"
             @click="form.selectedModelIds = []"
           >
             Clear
@@ -901,7 +901,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
               : 'model-id-1\nmodel-id-2'
         "
       />
-      <p class="mt-1 text-caption text-ink-dim">
+      <p class="mt-1 text-caption text-ink-subtle">
         One model id per line (or comma-separated). The first id is the
         default; chat sessions can switch to any of the others.
       </p>
@@ -918,7 +918,7 @@ defineExpose({ form, validation, isValid, customProbeMatrix });
         </span>
         <button
           type="button"
-          class="text-caption text-accent hover:text-ink"
+          class="text-caption text-accent-text hover:text-ink"
           :data-testid="'add-provider-customize-id'"
           @click="customizeId = !customizeId"
         >

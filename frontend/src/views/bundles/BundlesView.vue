@@ -270,7 +270,7 @@ onMounted(() => {
       </p>
       <a
         href="https://github.com/sigil-tech/kenaz-harness/blob/main/docs/bundles.md"
-        class="mt-3 inline-block text-accent hover:text-accent-muted"
+        class="mt-3 inline-block text-accent-text hover:text-accent-muted"
         target="_blank"
         rel="noopener"
       >Read the bundle docs →</a>
@@ -326,7 +326,7 @@ onMounted(() => {
               <button
                 v-if="signedIn"
                 type="button"
-                class="text-caption text-ink-muted hover:text-accent"
+                class="text-caption text-ink-muted hover:text-accent-text"
                 :data-testid="`bundle-publish-${b.id}`"
                 @click="openPublishDialog(b)"
               >

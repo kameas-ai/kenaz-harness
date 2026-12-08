@@ -283,7 +283,7 @@ function riskTierClass(tier: string | undefined): string {
     case 'low':
       return 'border-border-muted text-ink-subtle';
     case 'moderate':
-      return 'border-accent-hairline text-accent';
+      return 'border-accent-hairline text-accent-text';
     case 'elevated':
       return 'border-signal-warn/60 text-signal-warn';
     case 'high':
@@ -625,7 +625,7 @@ defineExpose({
                   :data-testid="`confirm-tool-foreign-${row.call_id}`"
                 >· other session</span>
               </div>
-              <div class="truncate font-mono text-small text-accent">
+              <div class="truncate font-mono text-small text-accent-text">
                 {{ row.server }}.{{ row.tool }}
               </div>
               <!-- The values being approved, redacted server-side. -->
@@ -655,7 +655,7 @@ defineExpose({
                     <button
                       v-if="needsExpand(arg)"
                       type="button"
-                      class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent hover:underline"
+                      class="font-ui text-eyebrow uppercase tracking-eyebrow text-accent-text hover:underline"
                       :aria-expanded="isExpanded(row, arg)"
                       :data-testid="`confirm-tool-arg-expand-${row.call_id}-${arg.name}`"
                       @click="toggleExpanded(row, arg)"
@@ -727,7 +727,7 @@ defineExpose({
           <div class="mt-3 flex flex-wrap items-center gap-2">
             <button
               type="button"
-              class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+              class="rounded-md border border-accent bg-accent/10 px-3 py-1.5 font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
               :disabled="submitting || argsIncomplete(row)"
               :data-testid="`confirm-tool-approve-${row.call_id}`"
               @click="approve(row)"
@@ -801,7 +801,7 @@ defineExpose({
         <button
           v-if="activeRows.length > 1"
           type="button"
-          class="rounded-md border border-accent bg-accent/10 px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+          class="rounded-md border border-accent bg-accent/10 px-4 py-2 font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
           :disabled="submitting || anyIncomplete"
           :title="anyIncomplete ? 'A call here has too many arguments to review. Deny it first.' : undefined"
           data-testid="confirm-tool-approve-all"

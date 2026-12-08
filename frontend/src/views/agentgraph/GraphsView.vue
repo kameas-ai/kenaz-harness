@@ -124,7 +124,7 @@ defineExpose({ refresh });
     <template #head-trailing>
       <button
         type="button"
-        class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent"
+        class="rounded-sm border border-accent bg-surface-2 px-3 py-1 font-ui text-small uppercase tracking-eyebrow text-accent-text"
         data-testid="graphs-new"
         :disabled="!!graphsUnavailable"
         @click="newGraph"
@@ -179,7 +179,7 @@ defineExpose({ refresh });
                   {{ g.name || g.id }}
                 </button>
                 <span
-                  class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-dim"
+                  class="rounded-sm border border-border-muted px-2 py-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
                 >
                   {{ g.scope }}
                 </span>
@@ -224,7 +224,7 @@ defineExpose({ refresh });
             <div class="flex shrink-0 items-center gap-2">
               <button
                 type="button"
-                class="rounded-sm border border-accent px-2 py-1 font-ui text-caption uppercase tracking-eyebrow text-accent hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
+                class="rounded-sm border border-accent px-2 py-1 font-ui text-caption uppercase tracking-eyebrow text-accent-text hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-40"
                 :data-testid="`graph-run-${g.id}`"
                 :disabled="g.invalid || isUnreviewed(g)"
                 :title="

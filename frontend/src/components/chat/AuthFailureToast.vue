@@ -197,7 +197,7 @@ defineExpose({ queue });
         <div class="mt-1 flex justify-end">
           <button
             type="button"
-            class="font-ui text-xs text-accent hover:underline"
+            class="font-ui text-xs text-accent-text hover:underline"
             data-testid="auth-failure-rotated-ok-close"
             @click="dismissAfterRotate"
           >
@@ -239,7 +239,7 @@ defineExpose({ queue });
         <div class="mt-1 flex justify-end gap-2">
           <button
             type="button"
-            class="font-ui text-xs text-accent hover:underline"
+            class="font-ui text-xs text-accent-text hover:underline"
             data-testid="auth-failure-dismiss"
             @click="dismiss"
           >
@@ -247,7 +247,7 @@ defineExpose({ queue });
           </button>
           <button
             type="button"
-            class="font-ui text-xs text-accent hover:underline disabled:opacity-40"
+            class="font-ui text-xs text-accent-text hover:underline disabled:opacity-40"
             :disabled="submitting || !apiKeyInput.trim()"
             data-testid="auth-failure-rotate"
             @click="submit"

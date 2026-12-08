@@ -97,7 +97,7 @@ function stringToToolList(s: string): string[] {
 
       <!-- Scrollable form body -->
       <div class="max-h-[70vh] overflow-y-auto px-6 py-4">
-        <div v-if="readOnly" class="mb-4 rounded bg-accent/10 px-3 py-2 font-ui text-xs text-accent">
+        <div v-if="readOnly" class="mb-4 rounded bg-accent/10 px-3 py-2 font-ui text-xs text-accent-text">
           This is a built-in profile. Duplicate it to create an editable copy.
         </div>
 

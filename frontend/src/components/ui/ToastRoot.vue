@@ -146,7 +146,7 @@ onBeforeUnmount(() => {
 .toast-undo {
   background: transparent;
   border: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: inherit;
   font-size: inherit;
   cursor: pointer;
@@ -160,7 +160,7 @@ onBeforeUnmount(() => {
 .toast-action {
   background: transparent;
   border: 0;
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: inherit;
   font-size: inherit;
   cursor: pointer;

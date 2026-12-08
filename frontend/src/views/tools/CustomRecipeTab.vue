@@ -469,7 +469,7 @@ async function save() {
     <div class="space-y-2">
       <button
         type="button"
-        class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small text-ink-dim hover:text-ink hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
+        class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small text-ink-subtle hover:text-ink hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
         :disabled="testing || !canSave"
         data-testid="custom-test-btn"
         @click="testConnection"
@@ -505,7 +505,7 @@ async function save() {
     <div class="flex gap-2">
       <button
         type="button"
-        class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+        class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
         :disabled="!canSave || saving"
         data-testid="custom-save-btn"
         @click="save"
@@ -514,7 +514,7 @@ async function save() {
       </button>
       <button
         type="button"
-        class="rounded-sm border border-border-muted px-3 py-1.5 font-ui text-small text-ink-dim hover:text-ink"
+        class="rounded-sm border border-border-muted px-3 py-1.5 font-ui text-small text-ink-subtle hover:text-ink"
         data-testid="custom-cancel-btn"
         @click="emit('cancel')"
       >

@@ -228,13 +228,13 @@ async function handleSignOut() {
         <!-- Trigger glyph: avatar when signed-in, generic icon otherwise. -->
         <span
           v-if="isSignedIn"
-          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-eyebrow font-semibold text-accent"
+          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-eyebrow font-semibold text-accent-text"
           aria-hidden="true"
           data-testid="user-menu-avatar"
         >{{ initials }}</span>
         <span
           v-else-if="hostIdentity"
-          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-eyebrow font-semibold text-accent"
+          class="grid h-5 w-5 place-items-center rounded-full bg-accent-dim font-ui text-eyebrow font-semibold text-accent-text"
           aria-hidden="true"
           data-testid="user-menu-host-avatar"
         >{{ hostAvatar }}</span>
@@ -468,7 +468,7 @@ async function handleSignOut() {
   margin-top: var(--space-2);
 }
 .user-menu-tier {
-  color: var(--accent);
+  color: var(--accent-text);
   text-transform: capitalize;
 }
 .user-menu-divider {
@@ -523,7 +523,7 @@ async function handleSignOut() {
   border: none;
   padding: 0;
   font: inherit;
-  color: var(--accent);
+  color: var(--accent-text);
   text-decoration: underline;
   cursor: pointer;
 }

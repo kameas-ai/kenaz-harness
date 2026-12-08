@@ -108,7 +108,7 @@ async function respond(action: 'ack' | 'withdraw') {
       <button
         v-else
         type="button"
-        class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-dim hover:text-accent disabled:opacity-50 disabled:cursor-not-allowed"
+        class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text disabled:opacity-50 disabled:cursor-not-allowed"
         :disabled="busy"
         data-testid="memory-access-notice-withdraw"
         @click="respond('withdraw')"

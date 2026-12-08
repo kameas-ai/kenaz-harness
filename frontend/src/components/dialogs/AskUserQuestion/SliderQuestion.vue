@@ -48,7 +48,7 @@ function onInput(e: Event) {
     <div class="flex items-center justify-between font-ui text-caption text-ink-muted">
       <span>{{ min }}</span>
       <span
-        class="rounded-sm bg-accent/10 px-2 py-0.5 font-mono text-ui text-accent"
+        class="rounded-sm bg-accent/10 px-2 py-0.5 font-mono text-ui text-accent-text"
         data-testid="slider-question-value"
       >
         {{ value }}

@@ -182,8 +182,8 @@ async function confirmCreateFolder() {
         ·
         {{ summary.g }}G / {{ summary.p }}P / {{ summary.s }}S
       </span>
-      <span v-else class="text-caption text-ink-dim">no contexts</span>
-      <span v-if="loading" class="ml-auto text-eyebrow text-ink-dim">…</span>
+      <span v-else class="text-caption text-ink-subtle">no contexts</span>
+      <span v-if="loading" class="ml-auto text-eyebrow text-ink-subtle">…</span>
     </button>
 
     <div
@@ -206,7 +206,7 @@ async function confirmCreateFolder() {
         >
           <div class="font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle mb-1.5">
             {{ sectionLabels[kind] }}
-            <span class="text-ink-dim">({{ grouped[kind].length }})</span>
+            <span class="text-ink-subtle">({{ grouped[kind].length }})</span>
           </div>
           <ul class="space-y-1.5">
             <li v-for="a in grouped[kind]" :key="a.id">
@@ -243,7 +243,7 @@ async function confirmCreateFolder() {
 
       <p
         v-if="summary.total === 0 && !loading && !errorMsg"
-        class="font-ui text-caption text-ink-dim"
+        class="font-ui text-caption text-ink-subtle"
         data-testid="resolved-context-empty"
       >
         No contexts attached at any scope.
@@ -257,7 +257,7 @@ async function confirmCreateFolder() {
           </span>
           <button
             type="button"
-            class="flex items-center gap-1 font-ui text-caption text-ink-dim hover:text-accent"
+            class="flex items-center gap-1 font-ui text-caption text-ink-subtle hover:text-accent-text"
             data-testid="session-new-context-folder"
             @click.stop="beginCreateFolder"
           >

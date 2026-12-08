@@ -240,7 +240,7 @@ function cancelConfirm() {
     <button
       v-else
       type="button"
-      class="flex-1 min-w-0 truncate text-left text-sm font-medium text-ink hover:text-accent transition-colors"
+      class="flex-1 min-w-0 truncate text-left text-sm font-medium text-ink hover:text-accent-text transition-colors"
       title="Rename session"
       data-testid="rename-session-title"
       @click="startRename"

@@ -752,7 +752,7 @@ function onKeydown(event: KeyboardEvent) {
         </div>
         <button
           type="button"
-          class="text-caption text-ink-dim hover:text-ink"
+          class="text-caption text-ink-subtle hover:text-ink"
           data-testid="recipe-key-modal-close"
           @click="close"
         >
@@ -828,7 +828,7 @@ function onKeydown(event: KeyboardEvent) {
                 class="flex items-start gap-2 text-small text-ink leading-snug"
                 :data-testid="`recipe-modal-file-prereq-step-${i}`"
               >
-                <span class="flex-shrink-0 w-4 h-4 rounded-full bg-accent-glow border border-accent-hairline text-tag font-mono flex items-center justify-center text-accent mt-0.5">
+                <span class="flex-shrink-0 w-4 h-4 rounded-full bg-accent-glow border border-accent-hairline text-tag font-mono flex items-center justify-center text-accent-text mt-0.5">
                   {{ i + 1 }}
                 </span>
                 <span>{{ step }}</span>
@@ -851,7 +851,7 @@ function onKeydown(event: KeyboardEvent) {
             </p>
             <button
               type="button"
-              class="rounded-sm border border-accent-hairline bg-surface-0 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+              class="rounded-sm border border-accent-hairline bg-surface-0 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
               :disabled="filePicking[fp.name]"
               data-testid="recipe-modal-file-prereq-pick-btn"
               @click="pickCredentialsFile(fp)"
@@ -883,7 +883,7 @@ function onKeydown(event: KeyboardEvent) {
             :href="fp.fileSetupGuide.docsUrl"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-block text-caption text-accent hover:text-accent-muted"
+            class="inline-block text-caption text-accent-text hover:text-accent-muted"
             data-testid="recipe-modal-file-prereq-docs-link"
           >
             Google Cloud setup guide →
@@ -916,7 +916,7 @@ function onKeydown(event: KeyboardEvent) {
             </p>
             <button
               type="button"
-              class="rounded-sm border border-accent-hairline bg-surface-0 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+              class="rounded-sm border border-accent-hairline bg-surface-0 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
               :disabled="devicePolling"
               data-testid="recipe-modal-device-start-btn"
               @click="startDeviceSignIn"
@@ -932,7 +932,7 @@ function onKeydown(event: KeyboardEvent) {
                 :href="deviceCode.verificationUri"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="text-accent underline hover:text-accent-muted"
+                class="text-accent-text underline hover:text-accent-muted"
                 data-testid="recipe-modal-device-verify-link"
               >{{ deviceCode.verificationUri }}</a>
               in your browser and enter this code:
@@ -1036,7 +1036,7 @@ function onKeydown(event: KeyboardEvent) {
           </p>
           <button
             type="button"
-            class="rounded-sm border border-accent-hairline bg-surface-0 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+            class="rounded-sm border border-accent-hairline bg-surface-0 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="signingIn || !!signInBlockedReason"
             data-testid="recipe-modal-signin-btn"
             @click="signIn"
@@ -1067,7 +1067,7 @@ function onKeydown(event: KeyboardEvent) {
           <button
             v-if="policyInstalled !== true"
             type="button"
-            class="rounded-sm border border-accent-hairline bg-surface-0 px-2 py-0.5 text-caption text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+            class="rounded-sm border border-accent-hairline bg-surface-0 px-2 py-0.5 text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
             :disabled="policyInstalling"
             data-testid="recipe-modal-install-policy-btn"
             @click="installRecommendedPolicy"
@@ -1183,7 +1183,7 @@ function onKeydown(event: KeyboardEvent) {
               :href="key.docsUrl"
               target="_blank"
               rel="noopener"
-              class="inline-block text-caption text-accent hover:text-accent-muted"
+              class="inline-block text-caption text-accent-text hover:text-accent-muted"
               :data-testid="`recipe-key-docs-${key.name}`"
             >
               Get a key →
@@ -1242,7 +1242,7 @@ function onKeydown(event: KeyboardEvent) {
                 :href="key.docsUrl"
                 target="_blank"
                 rel="noopener"
-                class="inline-block text-caption text-accent hover:text-accent-muted"
+                class="inline-block text-caption text-accent-text hover:text-accent-muted"
                 :data-testid="`recipe-key-docs-${key.name}`"
               >
                 Learn more →
@@ -1311,7 +1311,7 @@ function onKeydown(event: KeyboardEvent) {
               <button
                 v-if="isPathStringOption(opt)"
                 type="button"
-                class="flex-shrink-0 rounded-sm border border-border-muted bg-surface-1 px-2 py-1.5 text-caption text-ink-dim hover:text-ink hover:border-accent"
+                class="flex-shrink-0 rounded-sm border border-border-muted bg-surface-1 px-2 py-1.5 text-caption text-ink-subtle hover:text-ink hover:border-accent"
                 :aria-label="`Pick ${opt.display || opt.name} using file browser`"
                 :data-testid="`recipe-config-string-picker-${opt.name}`"
                 @click="pickFileForOption(opt)"
@@ -1367,7 +1367,7 @@ function onKeydown(event: KeyboardEvent) {
       >
         <button
           type="button"
-          class="rounded-sm border border-border-muted px-3 py-1 text-small text-ink-dim hover:text-ink"
+          class="rounded-sm border border-border-muted px-3 py-1 text-small text-ink-subtle hover:text-ink"
           :disabled="submitting"
           @click="close"
         >
@@ -1379,7 +1379,7 @@ function onKeydown(event: KeyboardEvent) {
             'rounded-sm px-3 py-1 text-small disabled:opacity-50 disabled:cursor-not-allowed',
             isHazard
               ? 'border border-signal-danger bg-signal-danger/10 text-signal-danger hover:bg-signal-danger/20'
-              : 'border border-accent-hairline bg-surface-1 text-accent hover:bg-accent-glow',
+              : 'border border-accent-hairline bg-surface-1 text-accent-text hover:bg-accent-glow',
           ]"
           :disabled="!canSubmit || submitting"
           data-testid="recipe-key-modal-submit"

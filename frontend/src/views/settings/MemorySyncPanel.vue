@@ -216,7 +216,7 @@ async function confirmDisable() {
       <p>Memory sync was turned off by an earlier request that hadn't finished. You can turn it back on here.</p>
       <button
         type="button"
-        class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-dim hover:text-accent"
+        class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text"
         :disabled="busy"
         data-testid="memory-sync-inherited-opt-out-dismiss"
         @click="dismissNotice('inherited_opt_out')"
@@ -259,7 +259,7 @@ async function confirmDisable() {
         </button>
         <button
           type="button"
-          class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-dim hover:text-accent"
+          class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text"
           :disabled="busy"
           data-testid="memory-sync-inherited-erase-dismiss"
           @click="dismissNotice('inherited_erase')"
@@ -433,7 +433,7 @@ async function confirmDisable() {
           </button>
           <button
             type="button"
-            class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-dim hover:text-accent"
+            class="px-3 py-1.5 text-caption uppercase tracking-eyebrow text-ink-subtle hover:text-accent-text"
             data-testid="memory-sync-disable-cancel"
             @click="confirmingDisable = false"
           >

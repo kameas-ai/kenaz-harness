@@ -111,7 +111,7 @@ const statusLabel = computed(() =>
 );
 
 const statusClass = computed(() =>
-  props.provider.validated ? 'text-signal-ok' : 'text-ink-dim',
+  props.provider.validated ? 'text-signal-ok' : 'text-ink-subtle',
 );
 </script>
 

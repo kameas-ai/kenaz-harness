@@ -87,7 +87,7 @@ onMounted(async () => {
         href="https://kenaz.kameas.ai/docs/"
         target="_blank"
         rel="noopener noreferrer"
-        class="font-ui text-xs text-accent hover:underline"
+        class="font-ui text-xs text-accent-text hover:underline"
         data-testid="about-docs-link"
       >
         kenaz.kameas.ai/docs

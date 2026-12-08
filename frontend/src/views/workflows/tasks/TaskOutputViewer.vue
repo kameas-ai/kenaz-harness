@@ -161,7 +161,7 @@ function statusLabel(): string {
       </span>
       <span
         class="text-caption font-mono ml-4 shrink-0"
-        :class="isTerminal ? 'text-ink-muted' : 'text-accent'"
+        :class="isTerminal ? 'text-ink-muted' : 'text-accent-text'"
         data-testid="viewer-status"
       >
         {{ statusLabel() }}

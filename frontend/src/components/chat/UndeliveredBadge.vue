@@ -102,7 +102,7 @@ const retryingCopy = computed(() => {
       <button
         v-else
         type="button"
-        class="px-2 py-0.5 rounded-md border border-accent text-accent uppercase tracking-eyebrow text-eyebrow hover:bg-surface-2"
+        class="px-2 py-0.5 rounded-md border border-accent text-accent-text uppercase tracking-eyebrow text-eyebrow hover:bg-surface-2"
         data-testid="undelivered-retry"
         @click="emit('retry')"
       >

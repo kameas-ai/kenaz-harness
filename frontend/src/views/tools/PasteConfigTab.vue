@@ -176,7 +176,7 @@ async function doImport() {
       <div class="flex gap-2">
         <button
           type="button"
-          class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow"
+          class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow"
           data-testid="paste-skip-confirm-yes"
           @click="confirmSkipAndImport"
         >
@@ -184,7 +184,7 @@ async function doImport() {
         </button>
         <button
           type="button"
-          class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small text-ink-dim hover:text-ink"
+          class="rounded-sm border border-border-muted px-3 py-1 font-ui text-small text-ink-subtle hover:text-ink"
           data-testid="paste-skip-confirm-no"
           @click="showSkipConfirm = false"
         >
@@ -224,7 +224,7 @@ async function doImport() {
 
     <button
       type="button"
-      class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+      class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
       :disabled="translating || !rawJson.trim()"
       data-testid="paste-translate-btn"
       @click="translate"
@@ -315,7 +315,7 @@ async function doImport() {
       >
         <button
           type="button"
-          class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
+          class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50 disabled:cursor-not-allowed"
           :disabled="!canImport"
           data-testid="paste-import-btn"
           @click="requestImport"

@@ -502,7 +502,7 @@ onMounted(async () => {
       </span>
       <button
         type="button"
-        class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+        class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
         data-testid="documents-new"
         :disabled="!sessionId"
         @click="startCreate"
@@ -547,7 +547,7 @@ onMounted(async () => {
         </label>
         <button
           type="submit"
-          class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+          class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
           data-testid="documents-create-session"
           :disabled="creatingSession"
         >
@@ -649,7 +649,7 @@ onMounted(async () => {
           </p>
           <button
             type="button"
-            class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow disabled:opacity-50"
+            class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow disabled:opacity-50"
             data-testid="documents-build-site"
             :disabled="!canBuild"
             @click="buildSite"
@@ -746,7 +746,7 @@ onMounted(async () => {
             <div class="flex gap-2">
               <button
                 type="button"
-                class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+                class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
                 data-testid="documents-edit"
                 @click="startEdit"
               >
@@ -816,7 +816,7 @@ onMounted(async () => {
               <button
                 v-if="conflict.latestVersion !== null"
                 type="button"
-                class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 text-caption text-accent hover:bg-accent-glow"
+                class="rounded-sm border border-accent-hairline bg-surface-1 px-2 py-1 text-caption text-accent-text hover:bg-accent-glow"
                 data-testid="documents-conflict-keep"
                 @click="keepMineOnLatest"
               >
@@ -862,7 +862,7 @@ onMounted(async () => {
           <div class="flex gap-2">
             <button
               type="button"
-              class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent hover:bg-accent-glow disabled:opacity-50"
+              class="rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1 font-ui text-small text-accent-text hover:bg-accent-glow disabled:opacity-50"
               data-testid="documents-save"
               :disabled="saving || !!conflict"
               @click="save"

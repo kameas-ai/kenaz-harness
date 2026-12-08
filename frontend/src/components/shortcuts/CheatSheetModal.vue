@@ -116,7 +116,7 @@ function effectiveBinding(id: string): string {
         </div>
 
         <!-- Footer hint -->
-        <div class="border-t border-border-muted px-6 py-3 font-ui text-caption text-ink-dim">
+        <div class="border-t border-border-muted px-6 py-3 font-ui text-caption text-ink-subtle">
           Press
           <KeycapDisplay binding="?" />
           or

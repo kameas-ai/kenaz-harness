@@ -169,7 +169,7 @@ onMounted(() => {
       <template #trailing>
         <button
           type="button"
-          class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent hover:bg-accent-glow"
+          class="inline-flex items-center gap-1 rounded-sm border border-accent-hairline bg-surface-1 px-3 py-1.5 font-ui text-small text-accent-text hover:bg-accent-glow"
           data-testid="capabilities-add"
           @click="addCapability"
         >
@@ -247,7 +247,7 @@ onMounted(() => {
       </p>
       <a
         href="https://github.com/sigil-tech/kenaz-harness/blob/main/docs/mcp.md"
-        class="mt-3 inline-block text-accent hover:text-accent-muted"
+        class="mt-3 inline-block text-accent-text hover:text-accent-muted"
         target="_blank"
         rel="noopener"
       >Read the MCP docs →</a>

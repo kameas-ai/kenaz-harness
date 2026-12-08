@@ -86,7 +86,7 @@ function openAlternative(to: string) {
         <button
           v-if="kindInfo?.alternative"
           type="button"
-          class="rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent hover:bg-accent-glow"
+          class="rounded-sm border border-accent-hairline bg-surface-1 px-2.5 py-1 font-ui text-caption text-accent-text hover:bg-accent-glow"
           :data-testid="`catalog-detail-alternative-${entry.kind}`"
           @click="openAlternative(kindInfo.alternative.to)"
         >
