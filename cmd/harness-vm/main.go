@@ -25,10 +25,27 @@
 //	S→C: {"kind":"task.running","task_id":"<id>","text":"<chunk>"}  (0..N)
 //	S→C: {"kind":"task.complete","task_id":"<id>"}                  (terminal)
 //
+// While a task runs, from acceptance until just before its terminal frame,
+// the server also sends a keep-alive every 10 s (keepAliveInterval):
+//
+//	S→C: {"kind":"task.running","task_id":"<id>","text":""}         (keep-alive)
+//
+// It is an ordinary task.running frame with empty text: a host must treat it
+// as a liveness signal, never as output. Nothing follows a terminal frame.
+//
 // Cancel path:
 //
-//	C→S: {"kind":"task.cancel","task_id":"<id>"}
+//	C→S: {"kind":"task.cancel","task_id":"<id>"}   (task_id optional)
 //	S→C: {"kind":"task.cancelled","task_id":"<id>"}                 (terminal)
+//
+// task.cancel is task-scoped when it carries a non-empty task_id: a task_id
+// that does not name the running task is ignored (no reply, the running task
+// is untouched). Without task_id it cancels the running task. With no task
+// running it is ignored.
+//
+// Disconnect: when the connection that started a task closes (EOF, reset, or
+// a failed write), the task is cancelled as if task.cancel had been received;
+// its ledger task.cancelled record carries reason "host_disconnected".
 //
 // Conflict (second task.start while one is running):
 //
@@ -209,15 +226,48 @@ func main() {
 	}
 }
 
+// keepAliveInterval is how often a running task sends an empty-text
+// task.running frame to its host. The graph emits its node outputs only after
+// the whole run has finished, so without this the host hears nothing for the
+// entire run and cannot tell a working task from a dead workbench. The frame
+// is wire-legal under the existing contract (0..N task.running per task) and
+// every shipped host forwards an empty-text task.running as a keep-alive:
+// it resets the host's liveness timers and is never rendered as output.
+const keepAliveInterval = 10 * time.Second
+
+// frameWriteTimeout bounds a single frame write on the host connection. A host
+// that has vanished without a FIN or RST (a black-holed connection) would
+// otherwise block a write, and the writer mutex with it, until TCP gives up.
+// A write that misses this deadline is treated as a disconnect (see
+// connWriter.send).
+const frameWriteTimeout = 60 * time.Second
+
+// Cancel causes for a task's context. runTask reads them back through
+// context.Cause to record WHY a task was cancelled: an explicit task.cancel
+// from the host, or the loss of the connection that started the task.
+var (
+	errCancelRequested  = errors.New("task.cancel received")
+	errHostDisconnected = errors.New("host connection closed")
+)
+
+// errConnBroken is returned by connWriter.send after an earlier write failed.
+var errConnBroken = errors.New("connection broken by an earlier failed write")
+
 // msg is a generic inbound or outbound message.
 type msg map[string]any
 
 // connWriter serialises concurrent writes to a net.Conn.
-// handleConn and runTask goroutines both write to the same conn;
-// unprotected concurrent writes corrupt the NDJSON stream.
+// handleConn, runTask and the keep-alive goroutine all write to the same conn;
+// one mutex-held Write per frame means frames are never interleaved mid-line.
+//
+// The first failed write (including a missed frameWriteTimeout) closes the
+// connection. That ends handleConn's read loop, which cancels the running
+// task with errHostDisconnected: a failed write IS a disconnect. Every later
+// send fails fast with errConnBroken instead of writing after a torn frame.
 type connWriter struct {
-	mu   sync.Mutex
-	conn net.Conn
+	mu     sync.Mutex
+	conn   net.Conn
+	broken bool
 }
 
 func (w *connWriter) send(m msg) error {
@@ -227,8 +277,15 @@ func (w *connWriter) send(m msg) error {
 	}
 	b = append(b, '\n')
 	w.mu.Lock()
-	_, err = w.conn.Write(b)
-	w.mu.Unlock()
+	defer w.mu.Unlock()
+	if w.broken {
+		return errConnBroken
+	}
+	_ = w.conn.SetWriteDeadline(time.Now().Add(frameWriteTimeout))
+	if _, err = w.conn.Write(b); err != nil {
+		w.broken = true
+		_ = w.conn.Close()
+	}
 	return err
 }
 
@@ -248,6 +305,10 @@ type connConfig struct {
 	// RequestInteractive — listening to the gate and blocking on it are
 	// different privileges.
 	approvalGate approvalGate
+	// keepAlive is the period of the empty task.running keep-alive frame.
+	// Zero means keepAliveInterval (production always leaves it zero; tests
+	// shorten it so the behaviour is observable in milliseconds).
+	keepAlive time.Duration
 }
 
 // withApprovalRegistry wires the :7881 approval surface to the process's
@@ -267,6 +328,10 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 	var cfg connConfig
 	for _, o := range opts {
 		o(&cfg)
+	}
+	keepAliveEvery := cfg.keepAlive
+	if keepAliveEvery <= 0 {
+		keepAliveEvery = keepAliveInterval
 	}
 
 	w := &connWriter{conn: conn}
@@ -336,12 +401,26 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 	// busy == 0  → connection is idle, ready for a new task.start.
 	var busy atomic.Int32
 
-	// cancelFn holds the cancel function for the currently-running task.
-	// Access is safe: cancelFn is written by handleConn's scanner loop before
-	// busy is set, and read only in the cancel branch of the same loop.
-	// Since task.start and task.cancel are processed sequentially in the same
-	// goroutine, no concurrent write can race with the cancel read.
-	var cancelFn context.CancelFunc
+	// cancelFn holds the cancel function for the most recently started task,
+	// and currentTaskID its id. Access is safe: both are written by
+	// handleConn's scanner loop before the task goroutine starts, and read
+	// only by the same goroutine (the cancel branch, and the disconnect path
+	// after the loop). A CancelCauseFunc is itself safe to call concurrently
+	// and only its FIRST call sets the cause, so a task.cancel followed by a
+	// disconnect (or runTask's own deferred release) stays a requested cancel.
+	var cancelFn context.CancelCauseFunc
+	var currentTaskID string
+
+	// A task must not outlive the connection that started it. When the read
+	// loop ends — EOF, reset, an oversized line, or a failed write that closed
+	// the connection (connWriter.send) — the running task is cancelled the
+	// same way task.cancel cancels it, but with errHostDisconnected as the
+	// cause so the ledger records it as such. Its result has nowhere to go.
+	defer func() {
+		if cancelFn != nil {
+			cancelFn(errHostDisconnected)
+		}
+	}()
 
 	for scanner.Scan() {
 		var m msg
@@ -421,8 +500,11 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 			}
 
 			prompt, _ := m["prompt"].(string)
-			ctx, cancel := context.WithCancel(context.Background())
+			// The context's cause records why the task was cancelled
+			// (errCancelRequested / errHostDisconnected); see runTask.
+			ctx, cancel := context.WithCancelCause(context.Background())
 			cancelFn = cancel
+			currentTaskID = taskID
 
 			// Bind the task to the approval bridge (correlation) and put the
 			// gate on the run context so any approval point in the task path
@@ -438,7 +520,7 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 			// Spawn the task runner. It writes via w and clears busy when done.
 			go func() {
 				defer endTask()
-				runTask(log, w, &busy, cancel, ctx, taskID, prompt, params, presetSteps, exec, ledger, audit)
+				runTask(log, w, &busy, cancel, ctx, taskID, prompt, params, presetSteps, exec, ledger, audit, keepAliveEvery)
 			}()
 
 		case "task.cancel":
@@ -446,10 +528,21 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 				// No task running — silently ignore (noop, as tests expect).
 				continue
 			}
+			// Task-scoped cancel. A task_id naming a task other than the one
+			// running is a Stop for a task that has already ended (task A
+			// finished, B started, then A's Stop arrived): ignore it rather
+			// than cancel B. No reply — the same silence as a cancel with
+			// nothing running. An absent or empty task_id cancels the current
+			// task exactly as before.
+			if want, _ := m["task_id"].(string); want != "" && want != currentTaskID {
+				log.Debug("kenaz-harness-vm: task.cancel names a task that is not running; ignored",
+					"task_id", want, "running_task_id", currentTaskID)
+				continue
+			}
 			// Signal cancellation. The running goroutine emits task.cancelled
 			// and clears busy (Bug 1 + Bug 2 fix).
 			if cancelFn != nil {
-				cancelFn()
+				cancelFn(errCancelRequested)
 			}
 
 		case "task.approval_decision":
@@ -495,11 +588,26 @@ func handleConn(log *slog.Logger, conn net.Conn, token string, exec agentExecuto
 // ensures that once the client reads task.complete or task.cancelled, the busy
 // flag is already clear and a subsequent task.start on the same connection can
 // proceed immediately (Bug 3 fix).
+//
+// Keep-alive: from the moment the task is accepted until just before its
+// terminal frame, an empty-text task.running frame is sent every
+// keepAliveEvery (keepAliveInterval in production). The keep-alive goroutine
+// is stopped AND joined before the terminal frame is written, so no frame of
+// this task ever follows its terminal frame.
+//
+// Cancellation: ctx is cancelled by an explicit task.cancel
+// (errCancelRequested) or by the loss of the connection that started the task
+// (errHostDisconnected, handleConn). Both end the same way — the in-flight
+// graph step is aborted through ctx and task.cancelled is the terminal frame
+// (a write that fails harmlessly when the host is gone) — and the ledger
+// task.cancelled record carries the reason. Side effects the run already
+// performed (a finished model call, a node output) are NOT rolled back; the
+// ledger keeps the tool_call records of the nodes that did run.
 func runTask(
 	log *slog.Logger,
 	w *connWriter,
 	busy *atomic.Int32,
-	cancel context.CancelFunc,
+	cancel context.CancelCauseFunc,
 	ctx context.Context,
 	taskID string,
 	prompt string,
@@ -508,8 +616,14 @@ func runTask(
 	exec agentExecutor,
 	ledger *ledgerEmitter,
 	audit *auditSink,
+	keepAliveEvery time.Duration,
 ) {
-	defer cancel() // release the cancel func's resources
+	defer cancel(nil) // release the context's resources (a no-op cause if already cancelled)
+
+	stopKeepAlive := startKeepAlive(log, w, taskID, keepAliveEvery)
+	// Safety net for a panic unwinding past the explicit stop below; stop is
+	// idempotent.
+	defer stopKeepAlive()
 
 	started := time.Now()
 	if !params.isZero() {
@@ -555,16 +669,25 @@ func runTask(
 	}
 	durationMs := time.Since(started).Milliseconds()
 
+	// No frame of this task may follow its terminal frame: stop the
+	// keep-alive and wait for any in-flight keep-alive write to finish first.
+	stopKeepAlive()
+
 	// Cancellation wins over any run error: a cancelled context surfaces as a
-	// terminal task.cancelled, matching the Phase-1 wire contract.
+	// terminal task.cancelled, matching the Phase-1 wire contract. This also
+	// holds when the cancel lands after the graph returned but before this
+	// check (a disconnect at the moment of completion): the host is gone, so
+	// the task is recorded as cancelled. Exactly one terminal record is
+	// written either way — this function is the only writer of one.
 	if ctx.Err() != nil {
-		log.Info("kenaz-harness-vm: task cancelled", "task_id", taskID)
+		reason := cancelReason(ctx)
+		log.Info("kenaz-harness-vm: task cancelled", "task_id", taskID, "reason", reason)
 		busy.Store(0)
 		_ = w.send(msg{
 			"kind":    "task.cancelled",
 			"task_id": taskID,
 		})
-		ledger.emitTaskCancelled(taskID)              // terminal ledger event
+		ledger.emitTaskCancelled(taskID, reason)      // terminal ledger event
 		audit.emitTaskComplete(taskID, 1, durationMs) // terminal audit event (non-zero = not ok)
 		return
 	}
@@ -602,6 +725,58 @@ func runTask(
 	})
 	ledger.emitTaskComplete(taskID, 0)            // terminal ledger event (exit_code=0: ok)
 	audit.emitTaskComplete(taskID, 0, durationMs) // terminal audit event (ok)
+}
+
+// startKeepAlive sends an empty-text task.running frame for taskID every
+// `every` until the returned stop function is called. stop is idempotent and
+// returns only after the keep-alive goroutine has exited, so once it returns
+// no keep-alive for this task can be written. A failed write ends the
+// keep-alive; connWriter.send has already closed the connection, so
+// handleConn's read loop ends and cancels the task (errHostDisconnected).
+func startKeepAlive(log *slog.Logger, w *connWriter, taskID string, every time.Duration) (stop func()) {
+	quit := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+				if err := w.send(msg{
+					"kind":    "task.running",
+					"task_id": taskID,
+					"text":    "",
+				}); err != nil {
+					log.Debug("kenaz-harness-vm: keep-alive write failed; treating as disconnect",
+						"task_id", taskID, "err", err)
+					return
+				}
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() { close(quit) })
+		<-done
+	}
+}
+
+// Ledger reasons for a cancelled task (the task.cancelled record's additive
+// "reason" key). Stable strings.
+const (
+	cancelReasonRequested        = "cancel_requested"
+	cancelReasonHostDisconnected = "host_disconnected"
+)
+
+// cancelReason maps a cancelled task context's cause onto its ledger reason.
+func cancelReason(ctx context.Context) string {
+	if errors.Is(context.Cause(ctx), errHostDisconnected) {
+		return cancelReasonHostDisconnected
+	}
+	return cancelReasonRequested
 }
 
 // truncate returns s truncated to n runes with "..." suffix when truncation occurred.

@@ -127,7 +127,9 @@ for the live UI; the ledger records are for the durable audit timeline.
       "task_id": "<id>",
       "workbench_id": "<id>",           // from SIGIL_WORKBENCH_ID
       "tool": "<name>",                 // tool_call only
-      "prompt_len": 42                  // task.start only — length, NOT the prompt text
+      "prompt_len": 42,                 // task.start only — length, NOT the prompt text
+      "exit_code": 0,                   // task.complete only — 0 ok, 1 failed
+      "reason": "host_disconnected"     // task.cancelled only — cancel_requested | host_disconnected
     },
     "timestamp": "2026-06-07T12:00:00Z"
   }
@@ -135,6 +137,16 @@ for the live UI; the ledger records are for the durable audit timeline.
 
 - **Lifecycle emitted per task:** one `task.start`, zero-or-more `tool_call`,
   and exactly one terminal record (`task.complete` or `task.cancelled`).
+- **Cancel reason** (additive key, like `exit_code`): `task.cancelled` carries
+  `reason` — `cancel_requested` when the host sent `task.cancel`, and
+  `host_disconnected` when the connection that started the task closed (EOF,
+  reset, or a failed write) and the harness cancelled the task because nobody
+  was left to receive its result. Work the task had already done (a finished
+  model call, the `tool_call` records of nodes that ran) is not rolled back.
+  The phase vocabulary is unchanged; a consumer that ignores `reason` sees the
+  record it always saw. The audit line-protocol
+  (`harness-audit-events.md`) is unchanged: a cancelled task is still
+  `task.complete` with `exit_code` 1 there.
 - **Privacy:** records carry only structural metadata. Prompt text, tool
   arguments, and task output are NEVER written to the ledger. `task.start`
   carries `prompt_len` (a count), never `prompt`.
@@ -240,6 +252,37 @@ S→C: {"kind":"artifacts.list.ok","req_id":"<id>","artifacts":[{...same wireUni
 - **Units / Artifacts:** metadata + a `bodyPreview` truncated at 4 KiB (UTF-8
   boundary). The raw `Metadata` JSON blob (may carry CAS hashes / extension
   data) is NEVER forwarded; no unit body crosses the wire uncapped.
+
+### Task liveness — keep-alive, cancel on disconnect, task-scoped cancel
+
+Three additive rules on the Phase 8 task connection. No new frame kind; old
+hosts need no change.
+
+1. **Keep-alive.** While a task runs — from acceptance until just before its
+   terminal frame — the harness sends, every **10 s**:
+
+   ```
+   S→C: {"kind":"task.running","task_id":"<id>","text":""}
+   ```
+
+   It is an ordinary `task.running` (the contract always allowed 0..N), with
+   empty `text`. A host MUST treat an empty-text `task.running` as a liveness
+   signal and never as output or completion. Keep-alives continue alongside
+   content-bearing `task.running` frames. No frame of a task follows its
+   terminal frame (`task.complete` / `task.cancelled` / `task.error`), and
+   frames on one connection are never interleaved mid-line.
+2. **Cancel on disconnect.** A task does not outlive the connection that
+   started it. When that connection closes (EOF, reset, or a failed or
+   timed-out write by the harness, which then closes it), the task is cancelled
+   exactly as `task.cancel` cancels it; the ledger records `task.cancelled`
+   with `reason: "host_disconnected"`. A host that reconnects can start the
+   next task at once on the new connection.
+3. **Task-scoped cancel.** `task.cancel`'s `task_id` is OPTIONAL. When it is
+   present and non-empty and does not name the running task, the cancel is
+   ignored: no reply, the running task is untouched (it closes the race where a
+   Stop for a finished task A cancels the next task B). When it is absent or
+   empty, the running task is cancelled as before. With no task running, any
+   `task.cancel` is ignored, as before.
 
 ### Run-control — `task.start` `run_params` widening (Spec 056, `kenaz.harness.run-control`)
 
