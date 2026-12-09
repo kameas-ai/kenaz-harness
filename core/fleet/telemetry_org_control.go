@@ -104,6 +104,10 @@ func NewTelemetryOrgControl(st TelemetryOptInsState) *TelemetryOrgControl {
 // persists it. While set, EffectiveLevel follows oc.Level and ignores the
 // member's stored tier. The in-memory state changes even if the write fails;
 // the error is returned so the caller can log it.
+//
+// The update and the write happen under the consent lock, and the file is
+// replaced atomically (temp file + rename), so concurrent calls can't
+// interleave and a crash never leaves a half-written snapshot.
 func (c *TelemetryConsent) SetOrgControl(oc *TelemetryOrgControl) error {
 	if c == nil {
 		return nil
@@ -118,9 +122,9 @@ func (c *TelemetryConsent) SetOrgControl(oc *TelemetryOrgControl) error {
 		cp = &v
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.orgControl = cp
-	c.mu.Unlock()
-	return c.persistOrgControl(cp)
+	return c.persistOrgControlLocked(cp)
 }
 
 // OrgControl returns a copy of the org-controlled snapshot, or nil when the
@@ -156,7 +160,8 @@ func (c *TelemetryConsent) orgControlPath() string {
 	return filepath.Join(filepath.Dir(c.path), orgControlFile)
 }
 
-func (c *TelemetryConsent) persistOrgControl(oc *TelemetryOrgControl) error {
+// persistOrgControlLocked writes (or removes) the snapshot. Caller holds c.mu.
+func (c *TelemetryConsent) persistOrgControlLocked(oc *TelemetryOrgControl) error {
 	path := c.orgControlPath()
 	if path == "" {
 		return nil
@@ -171,7 +176,30 @@ func (c *TelemetryConsent) persistOrgControl(oc *TelemetryOrgControl) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0600)
+	tmp, err := os.CreateTemp(filepath.Dir(path), orgControlFile+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Chmod(0600); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return nil
 }
 
 // loadOrgControl reads the persisted snapshot. A missing or unreadable file

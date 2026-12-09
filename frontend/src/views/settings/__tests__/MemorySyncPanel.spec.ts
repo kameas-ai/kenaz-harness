@@ -342,3 +342,39 @@ describe('MemorySyncPanel — org-controlled', () => {
     expect(wrapper.find('[data-testid="memory-sync-org-controlled"]').exists()).toBe(false);
   });
 });
+
+describe('MemorySyncPanel — erase under org control', () => {
+  it('offers an erase-only control that sends delete-from-Fleet with forget-all', async () => {
+    const { wrapper, memorySyncDisable } = mountWith(
+      status({ enabled: true, orgControlled: true, disclosureAcked: true }),
+    );
+    await flushPromises();
+    const block = wrapper.find('[data-testid="memory-sync-org-erase"]');
+    expect(block.exists()).toBe(true);
+    expect(block.text()).toContain('Erase all my memory notes from Kameas Fleet');
+    expect(block.text()).not.toMatch(/turn off/i);
+    const btn = wrapper.find('[data-testid="memory-sync-org-erase-run"]');
+    expect(btn.text()).toBe('Erase my notes');
+    expect(btn.attributes('disabled')).toBeDefined();
+    await wrapper.find('[data-testid="memory-sync-org-erase-confirm-text"]').setValue('forget-all');
+    expect(btn.attributes('disabled')).toBeUndefined();
+    await btn.trigger('click');
+    await flushPromises();
+    expect(memorySyncDisable).toHaveBeenCalledWith(true, 'forget-all');
+  });
+
+  it('is offered while the org has sync off too', async () => {
+    const { wrapper } = mountWith(status({ enabled: false, orgControlled: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-org-erase"]').exists()).toBe(true);
+  });
+
+  it('is hidden while an erase is already pending, and without org control', async () => {
+    const pending = mountWith(status({ enabled: false, orgControlled: true, forgetAllPending: true }));
+    await flushPromises();
+    expect(pending.wrapper.find('[data-testid="memory-sync-org-erase"]').exists()).toBe(false);
+    const member = mountWith(status({ enabled: true, disclosureAcked: true }));
+    await flushPromises();
+    expect(member.wrapper.find('[data-testid="memory-sync-org-erase"]').exists()).toBe(false);
+  });
+});

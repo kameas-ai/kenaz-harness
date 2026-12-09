@@ -192,8 +192,9 @@ func TestMemorySync_OrgControlled_DisableWithEraseRuns(t *testing.T) {
 	}
 }
 
-// Under org control the memory-access notice never holds uploads.
-func TestMemorySync_OrgControlled_NoticeNeverHolds(t *testing.T) {
+// The memory-access notice hold (D168(2)) still applies under org control:
+// the owner has not ruled on that notice for org-controlled sync.
+func TestMemorySync_OrgControlled_NoticeStillHolds(t *testing.T) {
 	ctx := context.Background()
 	w := newMemWorld(t)
 	w.fleet.setNotice(testMemoryNotice())
@@ -201,12 +202,109 @@ func TestMemorySync_OrgControlled_NoticeNeverHolds(t *testing.T) {
 	d := w.device("devA", 0)
 	d.add("n", memory.ScopeKindLongTerm, "x")
 	d.sync()
+	if !d.ms.state().Enabled {
+		t.Fatal("setup: the device did not follow the org")
+	}
+	if upsertedIDs(w.fleet)["n"] {
+		t.Fatal("an unread memory-access notice did not hold uploads under org control")
+	}
+	if st := d.ms.Status(ctx); !st.NoticeHold || st.NoticeHoldReason != NoticeHoldUnread {
+		t.Fatalf("status = hold %v reason %q", st.NoticeHold, st.NoticeHoldReason)
+	}
+	ackAs(t, d, NoticeActionAck)
+	d.sync()
 	if !upsertedIDs(w.fleet)["n"] {
-		t.Fatal("an unread notice held uploads under org control")
+		t.Fatal("after the ack the held note must push")
 	}
-	if st := d.ms.Status(ctx); st.NoticeHold {
-		t.Fatalf("status reports a hold under org control: %+v", st)
+}
+
+// The pending-erase guard in Status: opening the panel before the lane runs
+// must not turn sync back on ahead of the erase. Forget-all runs, and the
+// note made before the erase request never uploads.
+func TestMemorySync_OrgControlled_StatusBeforeRunOnceKeepsEraseFirst(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	d.add("old", memory.ScopeKindLongTerm, "synced")
+	d.sync()
+	d.add("new", memory.ScopeKindLongTerm, "made before the erase request, not yet uploaded")
+	cutoff := d.clock.Tick()
+	if err := d.ms.update(func(s *memSyncState) {
+		s.Enabled, s.DisablePending, s.ForgetAllPending, s.EraseCutoff = false, true, true, cutoff
+	}); err != nil {
+		t.Fatal(err)
 	}
+	setOrgControlled(w, true)
+
+	st := d.ms.Status(ctx) // the panel opens first
+	if st.LocalEnabled || !st.ForgetAllPending {
+		t.Fatalf("Status turned sync on ahead of the pending erase: %+v", st)
+	}
+	d.ms.RunOnce(ctx)
+	if n := w.fleet.forgetAllCount(); n != 1 {
+		t.Fatalf("forget-all sent %d times, want 1", n)
+	}
+	if upsertedIDs(w.fleet)["new"] {
+		t.Fatal("a note covered by the erase uploaded")
+	}
+	if _, ok := d.chunks()["new"]; ok {
+		t.Fatal("the erase did not reach this device")
+	}
+	if !d.ms.state().Enabled {
+		t.Fatal("sync did not follow the org after the erase")
+	}
+}
+
+// Disable reads org control fresh from Fleet before refusing; the persisted
+// answer decides only when that read fails.
+func TestMemorySync_DisableReadsOrgControlFresh(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("Fleet now org-controlled, persisted says no", func(t *testing.T) {
+		w := newMemWorld(t)
+		d := w.device("devA", 0)
+		d.enable()
+		w.fleet.mu.Lock()
+		w.fleet.orgControlled = true // no wall advance: the cache still says member-controlled
+		w.fleet.mu.Unlock()
+		if _, err := d.ms.Disable(ctx, false, ""); !errors.Is(err, ErrMemorySyncOrgControlled) {
+			t.Fatalf("err = %v, want ErrMemorySyncOrgControlled", err)
+		}
+		if !d.ms.state().Enabled {
+			t.Fatal("refused turn-off changed state")
+		}
+	})
+
+	t.Run("Fleet released control, persisted says yes", func(t *testing.T) {
+		w := newMemWorld(t)
+		d := w.device("devA", 0)
+		d.enable()
+		if err := d.ms.update(func(s *memSyncState) { s.OrgControlled = true }); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.ms.Disable(ctx, false, ""); err != nil {
+			t.Fatalf("Fleet says member-controlled, but Disable refused: %v", err)
+		}
+		if d.ms.state().Enabled {
+			t.Fatal("not turned off")
+		}
+	})
+
+	t.Run("read fails: persisted answer decides", func(t *testing.T) {
+		w := newMemWorld(t)
+		d := w.device("devA", 0)
+		d.enable()
+		if err := d.ms.update(func(s *memSyncState) { s.OrgControlled = true }); err != nil {
+			t.Fatal(err)
+		}
+		w.fleet.mu.Lock()
+		w.fleet.status403 = 1 // the settings read fails
+		w.fleet.mu.Unlock()
+		if _, err := d.ms.Disable(ctx, false, ""); !errors.Is(err, ErrMemorySyncOrgControlled) {
+			t.Fatalf("err = %v, want ErrMemorySyncOrgControlled from the persisted answer", err)
+		}
+	})
 }
 
 // Without org_controlled (an older Fleet) nothing changes: an unconfirmed

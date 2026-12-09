@@ -600,6 +600,9 @@ func (a *API) FleetSessionEnded(ctx context.Context) {
 	if pipeline != nil {
 		pipeline.SetTelemetryOptIns(nil)
 	}
+	// Signed out: the org's telemetry setting belonged to that session's
+	// org. If the same account comes back, its first refresh restores it.
+	a.clearTelemetryOrgControl()
 	a.ReconcileTelemetry(ctx) // not enrolled ⇒ DropAll + Deactivate
 	a.publishFleetSession("served_session_ended")
 }
@@ -696,7 +699,14 @@ func (a *API) FleetTelemetryStatus(_ context.Context) (FleetTelemetryStatusView,
 	consent := a.fleet.consent
 	tracker := a.fleet.usageTracker
 	view.Enrolled = a.fleet.enrolled
+	orgControlled := consent != nil && consent.OrgControlled()
 	for _, item := range a.fleet.telemetryOptIns {
+		// Under org control the list is labelled "set by your organization",
+		// but workflow_events is the member's own Offload opt-in row, not the
+		// org's (Fleet, 2026-12-08), so it is left out there.
+		if orgControlled && item.Class == fleet.TelemetryClassWorkflowEvents {
+			continue
+		}
 		if item.OptedIn {
 			view.OptedInClasses = append(view.OptedInClasses, item.Class)
 		}
@@ -795,7 +805,7 @@ func (a *API) AdoptTelemetryOptInsState(ctx context.Context, st fleet.TelemetryO
 	if a == nil || a.fleet == nil {
 		return
 	}
-	a.applyTelemetryOrgControl(st)
+	a.applyTelemetryOrgControl(ctx, st)
 	a.AdoptTelemetryOptIns(st.OptIns)
 	a.ReconcileTelemetry(ctx)
 }
@@ -805,9 +815,14 @@ func (a *API) AdoptTelemetryOptInsState(ctx context.Context, st fleet.TelemetryO
 // gate follows the org's vector and the member's own tier is ignored; when a
 // read no longer reports org control (or comes from an older Fleet), the
 // member's tier applies again.
-func (a *API) applyTelemetryOrgControl(st fleet.TelemetryOptInsState) {
+//
+// When org control ends, the pusher's confirmed marker is cleared and the
+// member's own tier is re-sent: while the org was in control Fleet held the
+// org's setting, not the member's.
+func (a *API) applyTelemetryOrgControl(ctx context.Context, st fleet.TelemetryOptInsState) {
 	a.fleet.mu.RLock()
 	consent := a.fleet.consent
+	pusher := a.fleet.optInPusher
 	a.fleet.mu.RUnlock()
 	if consent == nil {
 		return
@@ -816,8 +831,15 @@ func (a *API) applyTelemetryOrgControl(st fleet.TelemetryOptInsState) {
 	if err := consent.SetOrgControl(fleet.NewTelemetryOrgControl(st)); err != nil {
 		logging.L().Warn("fleet.telemetry_org_control.persist_failed", "err", err.Error())
 	}
-	if now := st.OrgControlled(); now != was {
+	now := st.OrgControlled()
+	if now != was {
 		logging.L().Info("fleet.telemetry_org_control.changed", "org_controlled", now)
+	}
+	if was && !now && pusher != nil {
+		if err := pusher.ClearConfirmed(); err != nil {
+			logging.L().Warn("fleet.telemetry_org_control.clear_confirmed_failed", "err", err.Error())
+		}
+		a.retryPendingTelemetryOptInPush(ctx)
 	}
 }
 
@@ -1431,6 +1453,8 @@ func (a *API) handleNodeRemoved() {
 		logging.L().Warn("fleet.node_removed.mark_failed", "err", err.Error())
 	}
 	a.StopFleetBackground()
+	// This device was removed from the org: its telemetry setting no longer applies.
+	a.clearTelemetryOrgControl()
 	a.clearToolExposurePins("node_removed")
 	purgeFleetCredentialsForSignOut("node_removed")
 	if err := fleet.ClearTokens(); err != nil {
@@ -1676,7 +1700,7 @@ func (a *API) refreshTelemetryOptIns(ctx context.Context) {
 	if a.fleet == nil {
 		return
 	}
-	a.applyTelemetryOrgControl(st)
+	a.applyTelemetryOrgControl(ctx, st)
 	items := st.OptIns
 	a.fleet.mu.Lock()
 	a.fleet.telemetryOptIns = items

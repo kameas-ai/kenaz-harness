@@ -125,6 +125,27 @@ const olderNotesLine = computed<string>(() => {
     : `${n} older notes on this device will sync to ${account}. If they aren't yours, turn off memory sync before continuing.`;
 });
 
+// Org control: the member can't turn sync off, but erasing their notes from
+// Fleet stays available (a data right). The backend sends no opt-out; sync
+// follows the organization again once the erase has finished.
+const orgEraseConfirmText = ref('');
+const canOrgErase = computed(() => !busy.value && orgEraseConfirmText.value === 'forget-all');
+
+async function runOrgErase() {
+  if (!canOrgErase.value) return;
+  busy.value = true;
+  errorMsg.value = '';
+  try {
+    status.value = await client.fleet.memorySyncDisable(true, 'forget-all');
+    orgEraseConfirmText.value = '';
+  } catch (err) {
+    errorMsg.value = err instanceof Error ? err.message : String(err);
+    await refresh();
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function runInheritedErase() {
   busy.value = true;
   errorMsg.value = '';
@@ -225,6 +246,42 @@ async function confirmDisable() {
     >
       Erasing your notes from Kameas Fleet. Sync follows your organization's setting once that's done.
     </p>
+
+    <!-- Org control: erase-only (no turn-off). A data right; sync follows the
+         organization again once the erase has finished. -->
+    <div
+      v-if="orgControlled && !status.forgetAllPending && !status.localErasePending && !status.inheritedErase"
+      class="space-y-2 rounded-sm border border-border-muted p-3 text-small"
+      data-testid="memory-sync-org-erase"
+    >
+      <p>
+        Erase all my memory notes from Kameas Fleet, this device and my other devices when they
+        next sync. Notes you made while signed out stay. Your organization's memory sync setting
+        doesn't change.
+      </p>
+      <label for="memory-sync-org-erase-confirm" class="block text-ink-muted">
+        Type <code>forget-all</code> to confirm.
+      </label>
+      <input
+        id="memory-sync-org-erase-confirm"
+        v-model="orgEraseConfirmText"
+        type="text"
+        autocomplete="off"
+        class="w-48 rounded-sm border border-border-muted bg-surface-1 px-2 py-1 font-mono"
+        data-testid="memory-sync-org-erase-confirm-text"
+      />
+      <div>
+        <button
+          type="button"
+          class="px-3 py-1.5 rounded-sm border border-border-muted text-caption uppercase tracking-eyebrow hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          :disabled="!canOrgErase"
+          data-testid="memory-sync-org-erase-run"
+          @click="runOrgErase"
+        >
+          Erase my notes
+        </button>
+      </div>
+    </div>
 
     <!-- Requests an earlier version left unfinished. Wording from legal. -->
     <div

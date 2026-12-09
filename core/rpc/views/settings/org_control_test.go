@@ -115,9 +115,7 @@ func TestOrgControl_PutIgnored_LanesGetTheOrgVector(t *testing.T) {
 	if err := pusher.Push(ctx, fleet.ConsentFull); err != nil {
 		t.Fatalf("an org-controlled PUT must read as success: %v", err)
 	}
-	if err := pusher.Reconcile(ctx, fleet.ConsentFull); err != nil {
-		t.Fatal(err)
-	}
+	r.api.retryPendingTelemetryOptInPush(ctx) // the next app start: no retry under org control
 	if n := r.fleet.putCount() - puts; n != 1 {
 		t.Fatalf("%d PUT(s), want 1 (no retry)", n)
 	}
@@ -156,19 +154,107 @@ func TestOrgControl_AbsentFields_MemberTierStillDecides(t *testing.T) {
 	}
 }
 
-// Sign-out forgets the org's setting: the next account must not inherit it.
-func TestOrgControl_SignOutClears(t *testing.T) {
+// Sign-out (the real FleetSignOut), a served session ending, and node
+// removal all forget the org's setting: the next account must not inherit it.
+func TestOrgControl_SignedOutStatesClear(t *testing.T) {
+	cases := map[string]func(r *reconcileRig){
+		"FleetSignOut":      func(r *reconcileRig) { _ = r.api.FleetSignOut(context.Background()) },
+		"FleetSessionEnded": func(r *reconcileRig) { r.api.FleetSessionEnded(context.Background()) },
+		"node removed":      func(r *reconcileRig) { r.api.handleNodeRemoved() },
+	}
+	for name, signOut := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newReconcileRig(t, fleet.ConsentNone)
+			r.fleet.setOrgControlled(true, fleet.TierOptInUpdates(fleet.ConsentFull))
+			if _, err := r.api.FleetRefreshIdentity(context.Background()); err != nil {
+				t.Fatalf("enroll: %v", err)
+			}
+			if !r.consent.OrgControlled() {
+				t.Fatal("setup: org control not recorded")
+			}
+			signOut(r)
+			if r.consent.OrgControlled() || r.consent.EffectiveLevel() != fleet.ConsentNone {
+				t.Fatal("org control survived")
+			}
+			if st, _ := r.api.FleetTelemetryStatus(context.Background()); st.ControlledBy != "" {
+				t.Fatalf("status still reports org control: %+v", st)
+			}
+		})
+	}
+}
+
+// When the org hands control back, the member's own tier is sent again: the
+// confirmed marker was the org's era, not the member's.
+func TestOrgControl_ReleaseResendsTheMembersTier(t *testing.T) {
+	r := newReconcileRig(t, fleet.ConsentFull)
+	ctx := context.Background()
+	pusher := fleet.NewTelemetryOptInPusher(t.TempDir(), r.api.FleetClientForBootstrap)
+	pusher.SetOnPushed(r.api.AdoptTelemetryOptIns)
+	pusher.SetOnServerState(func(st fleet.TelemetryOptInsState) { r.api.AdoptTelemetryOptInsState(ctx, st) })
+	r.api.SetTelemetryOptInPusher(pusher)
+	if err := pusher.Push(ctx, fleet.ConsentFull); err != nil { // confirmed before the org took over
+		t.Fatal(err)
+	}
+	if pusher.Pending(fleet.ConsentFull) {
+		t.Fatal("setup: not confirmed")
+	}
+
+	r.fleet.setOrgControlled(true, fleet.TierOptInUpdates(fleet.ConsentNone))
+	r.api.RefreshTelemetryPreferences(ctx)
+	puts := r.fleet.putCount()
+	r.api.retryPendingTelemetryOptInPush(ctx) // app start while org-controlled: nothing re-sent
+	if r.fleet.putCount() != puts {
+		t.Fatal("a member tier was pushed while the org is in control")
+	}
+
+	// Org releases control; Fleet still holds the org's (none) vector.
+	r.fleet.setOrgControlled(false, fleet.TierOptInUpdates(fleet.ConsentNone))
+	r.api.RefreshTelemetryPreferences(ctx)
+	if r.fleet.putCount() != puts+1 {
+		t.Fatalf("member tier not re-sent on release (%d PUTs)", r.fleet.putCount()-puts)
+	}
+	r.fleet.mu.Lock()
+	got := append([]fleet.TelemetryOptInItem(nil), r.fleet.optIns...)
+	r.fleet.mu.Unlock()
+	for _, it := range got {
+		if !it.OptedIn {
+			t.Fatalf("Fleet does not hold the member's full tier after release: %+v", got)
+		}
+	}
+	if pusher.Pending(fleet.ConsentFull) {
+		t.Fatal("re-send not confirmed")
+	}
+}
+
+// Under org control the "set by your organization" list never includes the
+// member's own workflow_events row.
+func TestOrgControl_StatusExcludesMembersWorkflowEvents(t *testing.T) {
 	r := newReconcileRig(t, fleet.ConsentNone)
-	r.fleet.setOrgControlled(true, fleet.TierOptInUpdates(fleet.ConsentFull))
+	items := append(fleet.TierOptInUpdates(fleet.ConsentFull),
+		fleet.TelemetryOptInItem{Class: fleet.TelemetryClassWorkflowEvents, OptedIn: true})
+	r.fleet.setOrgControlled(true, items)
 	if _, err := r.api.FleetRefreshIdentity(context.Background()); err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
-	if !r.consent.OrgControlled() {
-		t.Fatal("setup: org control not recorded")
+	st, _ := r.api.FleetTelemetryStatus(context.Background())
+	if len(st.OptedInClasses) == 0 {
+		t.Fatal("no classes listed")
 	}
-	r.api.clearTelemetryOrgControl()
-	if r.consent.OrgControlled() || r.consent.EffectiveLevel() != fleet.ConsentNone {
-		t.Fatal("org control survived the sign-out clear")
+	for _, c := range st.OptedInClasses {
+		if c == fleet.TelemetryClassWorkflowEvents {
+			t.Fatalf("member's workflow_events listed as the org's: %v", st.OptedInClasses)
+		}
+	}
+	// Without org control it is still listed (it is the member's own row).
+	r.fleet.setOrgControlled(false, items)
+	r.api.RefreshTelemetryPreferences(context.Background())
+	st, _ = r.api.FleetTelemetryStatus(context.Background())
+	found := false
+	for _, c := range st.OptedInClasses {
+		found = found || c == fleet.TelemetryClassWorkflowEvents
+	}
+	if !found {
+		t.Fatalf("workflow_events dropped without org control: %v", st.OptedInClasses)
 	}
 }
 
@@ -184,7 +270,7 @@ func TestFleetMLStatus_OrgControlled_NoNoticeEffectiveWithoutAck(t *testing.T) {
 	r := newMLRig(t, true)
 	r.fleet.set(func(f *mlFakeFleet) {
 		f.state = withOrgControlled(mlBody(true, "member_choice", false, true, true, 4, "", 90, false))
-		f.hubStatus, f.hubBody = 200, hubBody(hubNotice())
+		f.hubStatus, f.hubBody = 200, hubBody(hubLegal(), hubNotice())
 	})
 	v, err := r.api.FleetMLStatus(context.Background())
 	if err != nil {
@@ -213,6 +299,10 @@ func TestFleetMLStatus_OrgControlled_NoNoticeEffectiveWithoutAck(t *testing.T) {
 			t.Errorf("hub still lists the Offload notice under org control: %+v", it)
 		}
 	}
+	// The required count is recomputed over what is shown: the legal item only.
+	if len(h.Items) != 1 || h.RequiredCount != 1 {
+		t.Errorf("hub = %d items, RequiredCount %d; want 1 and 1", len(h.Items), h.RequiredCount)
+	}
 }
 
 // Without org_controlled the notice is unchanged.
@@ -220,14 +310,14 @@ func TestFleetMLStatus_NoOrgControl_NoticeUnchanged(t *testing.T) {
 	r := newMLRig(t, true)
 	r.fleet.set(func(f *mlFakeFleet) {
 		f.state = mlBody(true, "on", false, true, false, 4, "", 90, false)
-		f.hubStatus, f.hubBody = 200, hubBody(hubNotice())
+		f.hubStatus, f.hubBody = 200, hubBody(hubLegal(), hubNotice())
 	})
 	v, _ := r.api.FleetMLStatus(context.Background())
 	if v.OrgControlled || !v.NoticeAckRequired || v.NoticeText == "" {
 		t.Errorf("view = %+v", v)
 	}
 	h, _ := r.api.FleetPendingApprovals(context.Background())
-	if len(h.Items) != 1 {
-		t.Errorf("hub = %+v", h)
+	if len(h.Items) != 2 || h.RequiredCount != 2 {
+		t.Errorf("hub = %d items, RequiredCount %d; want 2 and 2", len(h.Items), h.RequiredCount)
 	}
 }

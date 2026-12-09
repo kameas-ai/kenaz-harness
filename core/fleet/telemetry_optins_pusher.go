@@ -160,22 +160,18 @@ func (p *TelemetryOptInPusher) PushWithNotice(ctx context.Context, level Consent
 	if err != nil {
 		return err
 	}
-	if err := p.persistConfirmed(level); err != nil {
-		// The push itself succeeded server-side; only the local durability
-		// marker failed to write. Surface it rather than pretending
-		// everything is fine — a future Reconcile would otherwise believe
-		// (wrongly) that a retry is still owed, or (if it silently
-		// swallowed this) that everything is fine when the marker is
-		// actually stale/corrupt.
-		return fmt.Errorf("fleet: telemetry opt-ins pushed but failed to persist confirmation marker: %w", err)
-	}
 	if res.OrgControlled() {
 		// Org control (owner rule 2026-12-08): Fleet answered 200 and did not
-		// apply the member's classes. That is a success — confirmed above, so
-		// nothing retries — but the member's vector is not what Fleet holds,
-		// so it must not narrow the lanes. Adopt Fleet's own state instead.
-		// If the re-read fails, nothing is adopted: the previous snapshot
-		// stays until the next refresh.
+		// apply the member's classes. Not an error (no "save failed"), but
+		// also NOT confirmed: Fleet does not hold the member's tier, so the
+		// marker keeps whatever was last really applied. Nothing retries
+		// while the org is in control (the settings layer skips Reconcile
+		// then); when control ends it clears the marker (ClearConfirmed) so
+		// the member's own tier is sent again.
+		//
+		// The member's vector must not narrow the lanes either: adopt Fleet's
+		// own state instead. If the re-read fails, nothing is adopted and the
+		// previous snapshot stays until the next refresh.
 		logging.L().Info("fleet.telemetry_optins.org_controlled", "ignored_classes", len(res.IgnoredClasses))
 		st, gerr := client.GetTelemetryOptInsState(ctx)
 		if gerr != nil {
@@ -184,6 +180,15 @@ func (p *TelemetryOptInPusher) PushWithNotice(ctx context.Context, level Consent
 		}
 		p.fireOnServerState(st)
 		return nil
+	}
+	if err := p.persistConfirmed(level); err != nil {
+		// The push itself succeeded server-side; only the local durability
+		// marker failed to write. Surface it rather than pretending
+		// everything is fine — a future Reconcile would otherwise believe
+		// (wrongly) that a retry is still owed, or (if it silently
+		// swallowed this) that everything is fine when the marker is
+		// actually stale/corrupt.
+		return fmt.Errorf("fleet: telemetry opt-ins pushed but failed to persist confirmation marker: %w", err)
 	}
 	p.fireOnPushed(updates)
 	return nil
@@ -224,6 +229,25 @@ func (p *TelemetryOptInPusher) Pending(wantLevel ConsentLevel) bool {
 // confirmed pushed to the fleet store. Empty means never confirmed.
 func (p *TelemetryOptInPusher) ConfirmedLevel() ConsentLevel {
 	return p.confirmedLevel()
+}
+
+// ClearConfirmed forgets the confirmed level, so the next Reconcile pushes
+// the member's tier whatever it is. Called when Fleet stops reporting org
+// control: what Fleet held for this member while the org was in control was
+// the org's setting, not the member's.
+func (p *TelemetryOptInPusher) ClearConfirmed() error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.path == "" {
+		return nil
+	}
+	if err := os.Remove(p.path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func (p *TelemetryOptInPusher) client() *Client {

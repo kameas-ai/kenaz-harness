@@ -11,6 +11,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -163,8 +165,8 @@ func TestPutTelemetryOptIns_200IgnoredClassesIsSuccess(t *testing.T) {
 	}
 }
 
-// A PUT Fleet answers with ignored_classes is confirmed (no retry), and the
-// org's vector — re-read from Fleet — is what the callback adopts, never the
+// A PUT Fleet answers with ignored_classes is a success but NOT confirmed,
+// and the org's vector — re-read from Fleet — is what the callback adopts, never the
 // member's.
 func TestTelemetryOptInPusher_OrgControlled_AdoptsOrgVectorNoRetry(t *testing.T) {
 	if !tryInstallFakeTokens(t) {
@@ -186,14 +188,14 @@ func TestTelemetryOptInPusher_OrgControlled_AdoptsOrgVectorNoRetry(t *testing.T)
 	if err := p.Push(context.Background(), ConsentFull); err != nil {
 		t.Fatalf("Push under org control must succeed: %v", err)
 	}
-	if p.Pending(ConsentFull) {
-		t.Fatal("an org-controlled PUT left a retry owed")
-	}
-	if err := p.Reconcile(context.Background(), ConsentFull); err != nil {
-		t.Fatal(err)
+	// Not confirmed: Fleet does not hold the member's tier. (The settings
+	// layer skips Reconcile while the org is in control, so nothing retries;
+	// see TestOrgControl_PutIgnored_LanesGetTheOrgVector.)
+	if p.ConfirmedLevel() != "" || !p.Pending(ConsentFull) {
+		t.Fatalf("an org-controlled PUT was confirmed: %q", p.ConfirmedLevel())
 	}
 	if _, puts := f.counts(); puts != 1 {
-		t.Fatalf("PUTs = %d, want 1 (no retry)", puts)
+		t.Fatalf("PUTs = %d, want 1", puts)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -352,5 +354,76 @@ func TestDecodeMeML_OrgControlled(t *testing.T) {
 	}
 	if _, err := DecodeMeML([]byte(strings.Replace(effectiveBody, "{", `{"org_controlled":"yes",`, 1))); err == nil {
 		t.Fatal("a non-bool org_controlled must be a decode error")
+	}
+}
+
+// ClearConfirmed makes the next Reconcile push again.
+func TestTelemetryOptInPusher_ClearConfirmed(t *testing.T) {
+	if !tryInstallFakeTokens(t) {
+		t.Skip("OS keychain unavailable")
+	}
+	f := &fakeOrgOptInsFleet{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := newTestClient(t, srv)
+	p := NewTelemetryOptInPusher(t.TempDir(), func() *Client { return c })
+	if err := p.Push(context.Background(), ConsentAggregate); err != nil {
+		t.Fatal(err)
+	}
+	if p.Pending(ConsentAggregate) {
+		t.Fatal("setup: not confirmed")
+	}
+	if err := p.ClearConfirmed(); err != nil {
+		t.Fatal(err)
+	}
+	if !p.Pending(ConsentAggregate) {
+		t.Fatal("ClearConfirmed left the marker")
+	}
+	if err := p.Reconcile(context.Background(), ConsentAggregate); err != nil {
+		t.Fatal(err)
+	}
+	if _, puts := f.counts(); puts != 2 {
+		t.Fatalf("PUTs = %d, want 2", puts)
+	}
+}
+
+// SetOrgControl serialises and writes atomically: concurrent writers leave a
+// readable snapshot that matches the in-memory state, and no temp files.
+func TestTelemetryConsent_SetOrgControlConcurrentAtomic(t *testing.T) {
+	dir := t.TempDir()
+	c, err := NewTelemetryConsent(dir, TierReaderFunc(func() string { return "enterprise" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := NewTelemetryOrgControl(TelemetryOptInsState{ControlledBy: "org", OptIns: TierOptInUpdates(ConsentFull)})
+	none := NewTelemetryOrgControl(TelemetryOptInsState{ControlledBy: "org", OptIns: TierOptInUpdates(ConsentNone)})
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			oc := full
+			if i%2 == 0 {
+				oc = none
+			}
+			if err := c.SetOrgControl(oc); err != nil {
+				t.Error(err)
+			}
+			_ = c.EffectiveLevel()
+		}(i)
+	}
+	wg.Wait()
+	c2, err := NewTelemetryConsent(dir, TierReaderFunc(func() string { return "enterprise" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c2.OrgControl() == nil || c2.OrgControl().Level != c.OrgControl().Level {
+		t.Fatalf("persisted %+v, in memory %+v", c2.OrgControl(), c.OrgControl())
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "fleet"))
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("temp file left behind: %s", e.Name())
+		}
 	}
 }

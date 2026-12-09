@@ -783,9 +783,9 @@ func (m *MemorySync) cycle(ctx context.Context) error {
 	// D168(2): while Fleet serves a memory-access notice this org has not
 	// seen, upserts wait on this device. Forgets still go. With nothing
 	// registered (404) this is always false and push is unchanged.
-	// Under org control (kenaz-fleet #663-#665) acks no longer gate what the
-	// org sees: a notice may still be shown and acked, but never blocks.
-	return m.push(ctx, set, !set.OrgControlled && m.memoryNoticeHeld(ctx))
+	// The hold applies under org control too: the owner has not ruled on
+	// the memory-access notice (D168(2)) for org-controlled sync.
+	return m.push(ctx, set, m.memoryNoticeHeld(ctx))
 }
 
 // followOrgControl turns sync on for a locally-off device when Fleet says the
@@ -1716,10 +1716,6 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 	}
 	out.Fleet = &set
 	out.OrgControlled = set.OrgControlled
-	if set.OrgControlled {
-		// Acks never block under org control (cycle skips the hold).
-		out.NoticeHold, out.NoticeHoldReason = false, ""
-	}
 	fleetScopes := enabledScopes(set)
 	countOlder(func(kind string) bool { return fleetScopes[kind] })
 	// Fleet's opt-in is user-level. A disable elsewhere reaches this device
@@ -1855,7 +1851,16 @@ func (m *MemorySync) Disable(ctx context.Context, deleteFromFleet bool, confirm 
 	// data right and still runs: sync pauses on this device for the erase
 	// (no opt-out PUT is sent, the org's setting stands) and follows the org
 	// again once the erase has finished (followOrgControl).
+	//
+	// Org control is read fresh from Fleet (the cached or persisted answer may
+	// be stale in either direction); only if that read fails does the last
+	// persisted answer decide.
 	orgControlled := m.state().OrgControlled
+	if acctErr == nil && m.cfg.Client != nil && !m.cfg.Client.IsNop() {
+		if set, err := m.currentSettings(ctx, true); err == nil {
+			orgControlled = set.OrgControlled
+		}
+	}
 	if orgControlled && !deleteFromFleet {
 		return 0, ErrMemorySyncOrgControlled
 	}

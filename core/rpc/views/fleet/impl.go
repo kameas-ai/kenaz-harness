@@ -130,6 +130,15 @@ func (f *Impl) SetTelemetryConsentWithNotice(ctx context.Context, level, noticeE
 	default:
 		return fmt.Errorf("unknown consent level %q; must be one of none, aggregate, full", level)
 	}
+	// Org control (owner rule 2026-12-08): the org sets telemetry and the
+	// member has no say. A member choice is a no-op: the local tier is left
+	// untouched (so the tier the member had before the org took control is
+	// what applies if the org hands control back) and nothing is pushed —
+	// Fleet would ignore it. Not an error: the panel hides the picker, and a
+	// stale caller must not show "save failed".
+	if f.Consent.OrgControlled() {
+		return nil
+	}
 	if err := f.Consent.SetLevel(cl); err != nil {
 		// Tier-gating error (e.g. ErrTierInsufficient): local state is
 		// unchanged, nothing to push.
