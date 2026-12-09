@@ -8409,6 +8409,9 @@ export namespace settings {
 	    opted_in_classes: string[];
 	    preferences_fetched_at?: string;
 	    pipeline: fleet.PipelineStatus;
+	    controlled_by?: string;
+	    org_message?: string;
+	    org_setting_editable?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new FleetTelemetryStatusView(source);
@@ -8425,6 +8428,9 @@ export namespace settings {
 	        this.opted_in_classes = source["opted_in_classes"];
 	        this.preferences_fetched_at = source["preferences_fetched_at"];
 	        this.pipeline = this.convertValues(source["pipeline"], fleet.PipelineStatus);
+	        this.controlled_by = source["controlled_by"];
+	        this.org_message = source["org_message"];
+	        this.org_setting_editable = source["org_setting_editable"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -8567,6 +8573,7 @@ export namespace settings {
 	    exclusionsVersion: number;
 	    legacyExclusionNotes: string[];
 	    exclusionsSummary: string;
+	    orgControlled: boolean;
 	    fleetError?: string;
 	    shipping?: MLShippingStatusView;
 	
@@ -8607,6 +8614,7 @@ export namespace settings {
 	        this.exclusionsVersion = source["exclusionsVersion"];
 	        this.legacyExclusionNotes = source["legacyExclusionNotes"];
 	        this.exclusionsSummary = source["exclusionsSummary"];
+	        this.orgControlled = source["orgControlled"];
 	        this.fleetError = source["fleetError"];
 	        this.shipping = this.convertValues(source["shipping"], MLShippingStatusView);
 	    }
@@ -8717,6 +8725,9 @@ export namespace settings {
 	    noticeHoldReason?: string;
 	    disclosureAcked: boolean;
 	    disclosureRevision: string;
+	    orgControlled: boolean;
+	    enabledReason?: string;
+	    forgetAllPending?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new MemorySyncStatusView(source);
@@ -8751,6 +8762,9 @@ export namespace settings {
 	        this.noticeHoldReason = source["noticeHoldReason"];
 	        this.disclosureAcked = source["disclosureAcked"];
 	        this.disclosureRevision = source["disclosureRevision"];
+	        this.orgControlled = source["orgControlled"];
+	        this.enabledReason = source["enabledReason"];
+	        this.forgetAllPending = source["forgetAllPending"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

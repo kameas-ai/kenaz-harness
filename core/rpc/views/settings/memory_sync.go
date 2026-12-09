@@ -77,6 +77,16 @@ type MemorySyncStatusView struct {
 	DisclosureAcked bool `json:"disclosureAcked"`
 	// DisclosureRevision is the disclosure revision this build shows.
 	DisclosureRevision string `json:"disclosureRevision"`
+	// OrgControlled: the org sets memory sync for this member (owner rule
+	// 2026-12-08). The panel hides the member's on/off controls and says
+	// sync is set by the organization; Enabled follows Fleet.
+	OrgControlled bool `json:"orgControlled"`
+	// EnabledReason is Fleet's reason for Enabled ("org_policy" under org
+	// control; "" from an older Fleet).
+	EnabledReason string `json:"enabledReason,omitempty"`
+	// ForgetAllPending: a delete-from-Fleet the member asked for has not
+	// finished; under org control sync stays off on this device until it has.
+	ForgetAllPending bool `json:"forgetAllPending,omitempty"`
 }
 
 // SetMemorySync installs the lane (nil uninstalls).
@@ -110,12 +120,15 @@ func memorySyncView(s fleet.MemorySyncStatus) MemorySyncStatusView {
 		NoticeHoldReason:      s.NoticeHoldReason,
 		DisclosureAcked:       s.DisclosureAcked,
 		DisclosureRevision:    fleet.MemoryDisclosureRevision,
+		OrgControlled:         s.OrgControlled,
+		ForgetAllPending:      s.ForgetAllPending,
 	}
 	if f := s.Fleet; f != nil {
 		if f.Scopes != nil {
 			v.Scopes = append(v.Scopes, f.Scopes...)
 		}
 		v.ConsentVersion, v.OptedInAt = f.ConsentVersion, f.OptedInAt
+		v.EnabledReason = f.EnabledReason
 		v.LiveRecords, v.LiveBytes = f.Usage.LiveRecords, f.Usage.LiveBytes
 		v.MaxRecords, v.MaxBytes = f.Usage.MaxRecords, f.Usage.MaxBytes
 	}

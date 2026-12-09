@@ -62,6 +62,8 @@ type fakeMemoryFleet struct {
 	// putLog records every enabled value a PUT /settings carried.
 	putLog   []bool
 	requests int
+	// reqLog is "<METHOD> <path>" for every request, in order.
+	reqLog []string
 	// consent is the stored consent_version ("" answers "v"); reacks records
 	// the raw body of every re-acknowledgement PUT (Fleet f4772414).
 	consent string
@@ -88,6 +90,10 @@ type fakeMemoryFleet struct {
 	// #206): every memory route answers 403 org_paused EXCEPT the
 	// data-rights allowlist (forget-all here).
 	pausedCategory string
+	// orgControlled models org-controlled memory sync (kenaz-fleet
+	// #663-#665): settings carry org_controlled + enabled_reason, and a
+	// member's PUT enabled=false is answered 200 without changing anything.
+	orgControlled bool
 
 	// notice models Fleet's person-view notice registry for the
 	// memory-access family on kenaz-harness (contract-harness-sync §17).
@@ -255,6 +261,22 @@ func (f *fakeMemoryFleet) requestCount() int {
 	return f.requests
 }
 
+// onlySettingsReadsSince reports the requests after the first n that are NOT
+// a GET of the member's own memory settings. A not-opted-in device may read
+// its settings (at most once per memSettingsTTL) to learn whether the org
+// controls memory sync (owner rule 2026-12-08); it must send nothing else.
+func (f *fakeMemoryFleet) onlySettingsReadsSince(n int) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var other []string
+	for _, r := range f.reqLog[n:] {
+		if r != "GET /api/v1/memory/settings" {
+			other = append(other, r)
+		}
+	}
+	return other
+}
+
 func (f *fakeMemoryFleet) forgetAllCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -299,6 +321,7 @@ func (f *fakeMemoryFleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests++
+	f.reqLog = append(f.reqLog, r.Method+" "+r.URL.Path)
 	w.Header().Set("Date", f.now().Add(f.dateOffset).UTC().Format(http.TimeFormat))
 	if f.status429 > 0 {
 		f.status429--
@@ -372,8 +395,10 @@ func (f *fakeMemoryFleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if u.Enabled != nil {
-			f.enabled = *u.Enabled
 			f.putLog = append(f.putLog, *u.Enabled)
+			if !f.orgControlled {
+				f.enabled = *u.Enabled
+			}
 		}
 		if u.ConsentVersion != "" {
 			f.consent = u.ConsentVersion
@@ -429,7 +454,11 @@ func (f *fakeMemoryFleet) settingsLocked() MemorySyncSettings {
 	if cv == "" {
 		cv = "v"
 	}
-	return MemorySyncSettings{Enabled: f.enabled, Scopes: sc, ConsentVersion: cv}
+	out := MemorySyncSettings{Enabled: f.enabled, Scopes: sc, ConsentVersion: cv}
+	if f.orgControlled {
+		out.OrgControlled, out.EnabledReason = true, "org_policy"
+	}
+	return out
 }
 
 // fakeCursor mirrors fleet service/memory ParseCursorFull (#191): "" or

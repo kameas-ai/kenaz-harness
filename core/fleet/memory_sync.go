@@ -91,6 +91,11 @@ type MemoryDisclosureAck struct {
 // lane is not wired (no store / no fleet client).
 var ErrMemorySyncUnavailable = errors.New("fleet: memory sync unavailable")
 
+// ErrMemorySyncOrgControlled is returned by Disable (without
+// delete-from-Fleet) while the member's org sets memory sync: members have no
+// say (owner rule 2026-12-08). Nothing is changed on this device or on Fleet.
+var ErrMemorySyncOrgControlled = errors.New("fleet: memory sync is set by your organization")
+
 // ErrMemoryConfirmRequired is returned by ForgetAll without the exact
 // confirmation string.
 var ErrMemoryConfirmRequired = errors.New(`fleet: forget-all requires confirm "forget-all"`)
@@ -199,6 +204,14 @@ type MemorySyncSettings struct {
 	ConsentVersion string          `json:"consent_version"`
 	OptedInAt      string          `json:"opted_in_at"`
 	Usage          MemorySyncUsage `json:"usage"`
+	// OrgControlled: the member's org sets memory sync and the member has
+	// no say (kenaz-fleet #663-#665, owner rule 2026-12-08). Fleet's Enabled
+	// then wins on this device too. Optional: an older Fleet omits it (false,
+	// today's behaviour). A personal account never gets it.
+	OrgControlled bool `json:"org_controlled,omitempty"`
+	// EnabledReason is why Enabled has its value ("org_policy" under org
+	// control). Optional; informational.
+	EnabledReason string `json:"enabled_reason,omitempty"`
 }
 
 type memSettingsUpdate struct {
@@ -300,6 +313,10 @@ type memSyncAccountState struct {
 	// DisclosureReackPending: the ack has not reached Fleet yet. The lane
 	// retries it until Fleet answers (sendDisclosureReack).
 	DisclosureReackPending bool `json:"disclosure_reack_pending,omitempty"`
+	// OrgControlled: the last settings read from Fleet said this account's
+	// org sets memory sync. Persisted so Disable can refuse, and the panel
+	// say why, while Fleet can't be reached.
+	OrgControlled bool `json:"org_controlled,omitempty"`
 }
 
 // MemorySyncStatePath is the canonical state-file location under dataDir.
@@ -346,6 +363,10 @@ type MemorySync struct {
 	// reackRetryAt holds off the lane's re-acknowledgement retry after a
 	// failure, so a Fleet fault on that one PUT doesn't repeat every cycle.
 	reackRetryAt time.Time
+	// orgCheckRetryAt holds off followOrgControl's settings read after it
+	// failed, so a locally-off device that can't read its settings asks at
+	// most once per memSettingsTTL, not on every tick.
+	orgCheckRetryAt time.Time
 	// pausedHold: the current backoff was set by a 403 org_paused, so the
 	// OnOrgUnpaused fan-out may clear it (ResumeAfterOrgUnpause).
 	pausedHold bool
@@ -621,16 +642,21 @@ func (m *MemorySync) RunOnce(ctx context.Context) {
 		return
 	}
 	if st := m.state(); !st.Enabled {
-		if st.DisablePending || st.ForgetAllPending {
-			// Finish the user's opt-out (and delete-from-Fleet) that Fleet
-			// has not confirmed. These are the only requests a disabled
-			// device makes, and they can only turn sync OFF / erase.
-			if _, err := m.finishDisable(ctx); err != nil {
-				logging.L().Warn("fleet.memory_sync.disable_retry_failed", "err", err.Error())
+		// Under org control the device follows the org (followOrgControl);
+		// otherwise it stays off until its user turns sync on.
+		if on, handled := m.followOrgControl(ctx); !on {
+			if st := m.state(); !handled && (st.DisablePending || st.ForgetAllPending) {
+				// Finish the user's opt-out (and delete-from-Fleet) that Fleet
+				// has not confirmed. Apart from the settings read above, these
+				// are the only requests a disabled device makes, and they can
+				// only turn sync OFF / erase.
+				if _, err := m.finishDisable(ctx); err != nil {
+					logging.L().Warn("fleet.memory_sync.disable_retry_failed", "err", err.Error())
+				}
 			}
+			m.lanes().RecordOff(LaneMemorySync, "not_opted_in")
+			return
 		}
-		m.lanes().RecordOff(LaneMemorySync, "not_opted_in")
-		return
 	}
 	m.mu.Lock()
 	wait := m.nextAttempt
@@ -757,7 +783,73 @@ func (m *MemorySync) cycle(ctx context.Context) error {
 	// D168(2): while Fleet serves a memory-access notice this org has not
 	// seen, upserts wait on this device. Forgets still go. With nothing
 	// registered (404) this is always false and push is unchanged.
-	return m.push(ctx, set, m.memoryNoticeHeld(ctx))
+	// Under org control (kenaz-fleet #663-#665) acks no longer gate what the
+	// org sees: a notice may still be shown and acked, but never blocks.
+	return m.push(ctx, set, !set.OrgControlled && m.memoryNoticeHeld(ctx))
+}
+
+// followOrgControl turns sync on for a locally-off device when Fleet says the
+// org sets memory sync and has it on (owner rule 2026-12-08: members have no
+// say, and the device follows the org). It reports whether sync is now on.
+// The caller holds cycleMu.
+//
+// It reads Fleet's settings (cached for memSettingsTTL; a failed read is not
+// retried before the TTL either), so an entitled device that is off asks
+// Fleet at most once per TTL. That read is the only change for a device
+// without org control: it still never starts uploading again without its
+// user looking (F11).
+//
+// handled reports that it already worked on a pending delete-from-Fleet this
+// tick, so the caller must not retry it a second time.
+//
+// A pending opt-out (DisablePending) is dropped — the org's setting wins and
+// no PUT enabled=false is sent. A pending delete-from-Fleet
+// (ForgetAllPending) is NOT dropped: it is a data right, so it is finished
+// first (forget-all, then this device's erase), and sync stays off until it
+// has completed. Status reports ForgetAllPending so the panel can say so.
+func (m *MemorySync) followOrgControl(ctx context.Context) (on, handled bool) {
+	m.mu.Lock()
+	wait := m.orgCheckRetryAt
+	m.mu.Unlock()
+	if m.now().Before(wait) {
+		return false, false
+	}
+	set, err := m.currentSettings(ctx, false)
+	if err != nil {
+		m.mu.Lock()
+		m.orgCheckRetryAt = m.now().Add(memSettingsTTL)
+		m.mu.Unlock()
+		return false, false
+	}
+	if !set.OrgControlled {
+		return false, false
+	}
+	if m.state().DisablePending {
+		logging.L().Info("fleet.memory_sync.org_controlled_opt_out_dropped")
+		if err := m.update(func(s *memSyncState) { s.DisablePending = false }); err != nil {
+			return false, false
+		}
+	}
+	if m.state().ForgetAllPending {
+		handled = true
+		if _, err := m.finishDisable(ctx); err != nil {
+			logging.L().Warn("fleet.memory_sync.disable_retry_failed", "err", err.Error())
+			return false, handled
+		}
+	}
+	if st := m.state(); st.ForgetAllPending || st.LocalErasePending != "" || !set.Enabled {
+		return false, handled
+	}
+	account := m.state().Account
+	if err := m.update(func(s *memSyncState) {
+		if s.Account == account {
+			s.Enabled, s.Scopes = true, set.Scopes
+		}
+	}); err != nil {
+		return false, handled
+	}
+	logging.L().Info("fleet.memory_sync.org_controlled_enabled")
+	return m.state().Enabled, handled
 }
 
 // ── HTTP helpers ────────────────────────────────────────────────────────────
@@ -834,11 +926,22 @@ func (m *MemorySync) currentSettings(ctx context.Context, force bool) (MemorySyn
 		return MemorySyncSettings{}, err
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.st.Account != account {
+		m.mu.Unlock()
 		return MemorySyncSettings{}, errNoAccount // the answer is the previous account's
 	}
 	m.settings, m.settingsAt = &s, m.now()
+	changed := m.st.OrgControlled != s.OrgControlled
+	if changed {
+		m.st.OrgControlled = s.OrgControlled
+		if err := m.saveStateLocked(); err != nil {
+			logging.L().Warn("fleet.memory_sync.org_controlled_persist_failed", "err", err.Error())
+		}
+	}
+	m.mu.Unlock()
+	if changed {
+		logging.L().Info("fleet.memory_sync.org_controlled", "org_controlled", s.OrgControlled)
+	}
 	return s, nil
 }
 
@@ -1522,7 +1625,14 @@ type MemorySyncStatus struct {
 	// MemoryDisclosureRevision on this device. Informational only: it never
 	// gates sync.
 	DisclosureAcked bool
-	Lane            LaneSnapshot
+	// OrgControlled: the org sets memory sync for this account (Fleet's
+	// answer when it was read, else the last one persisted). The panel hides
+	// the member's off switch.
+	OrgControlled bool
+	// ForgetAllPending: a delete-from-Fleet the member asked for has not
+	// finished yet. Under org control sync stays off until it has.
+	ForgetAllPending bool
+	Lane             LaneSnapshot
 }
 
 // Status reads the local state, the lane, and (when entitled) Fleet's
@@ -1545,6 +1655,8 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 		out.Lane = LaneSnapshot{Status: LaneOff, Reason: "signed_out", LastSuccessAt: out.Lane.LastSuccessAt}
 	}
 	out.LocalErasePending = current && st.LocalErasePending != ""
+	out.OrgControlled = current && st.OrgControlled
+	out.ForgetAllPending = current && st.ForgetAllPending
 	out.DisclosureAcked = current && st.DisclosureAck.covers(MemoryDisclosureRevision)
 	if current {
 		out.NoticeHold, out.NoticeHoldReason = m.noticeHoldFor(st.Account)
@@ -1603,6 +1715,11 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 		return out
 	}
 	out.Fleet = &set
+	out.OrgControlled = set.OrgControlled
+	if set.OrgControlled {
+		// Acks never block under org control (cycle skips the hold).
+		out.NoticeHold, out.NoticeHoldReason = false, ""
+	}
 	fleetScopes := enabledScopes(set)
 	countOlder(func(kind string) bool { return fleetScopes[kind] })
 	// Fleet's opt-in is user-level. A disable elsewhere reaches this device
@@ -1613,10 +1730,19 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 	// An unconfirmed local opt-out (DisablePending) is never undone here.
 	// Nor an unfinished erase: sync must stay off until it has run, or a later
 	// plain "Turn off" would run it, and erase this device, unasked.
-	if cur := m.state(); set.Enabled != out.LocalEnabled && !cur.DisablePending && !cur.ForgetAllPending {
+	//
+	// Under org control (owner rule 2026-12-08) Fleet's setting wins: an
+	// unconfirmed local opt-out is dropped. A pending erase still holds sync
+	// off until it has run (followOrgControl finishes it).
+	cur := m.state()
+	orgWins := set.OrgControlled && !cur.ForgetAllPending && cur.LocalErasePending == ""
+	if set.Enabled != out.LocalEnabled && (orgWins || (!cur.DisablePending && !cur.ForgetAllPending)) {
 		_ = m.update(func(s *memSyncState) {
 			if s.Account == st.Account { // the account may have changed during the read
 				s.Enabled, s.Scopes = set.Enabled, set.Scopes
+				if orgWins {
+					s.DisablePending = false
+				}
 				// Turned back on from another device: the same as turning it
 				// on here, or the line would return if they turn it off later.
 				s.InheritedOptOut = s.InheritedOptOut && !(set.Enabled && s.Account == s.LegacyOwner)
@@ -1724,12 +1850,21 @@ func (m *MemorySync) Disable(ctx context.Context, deleteFromFleet bool, confirm 
 	if acctErr != nil && deleteFromFleet {
 		return 0, acctErr
 	}
+	// Org control (owner rule 2026-12-08): the org sets memory sync, so a
+	// plain turn-off is refused and nothing changes. Delete-from-Fleet is a
+	// data right and still runs: sync pauses on this device for the erase
+	// (no opt-out PUT is sent, the org's setting stands) and follows the org
+	// again once the erase has finished (followOrgControl).
+	orgControlled := m.state().OrgControlled
+	if orgControlled && !deleteFromFleet {
+		return 0, ErrMemorySyncOrgControlled
+	}
 	var cutoff string
 	if deleteFromFleet {
 		cutoff = m.cfg.Clock.Tick()
 	}
 	if err := m.update(func(s *memSyncState) {
-		s.Enabled, s.DisablePending = false, true
+		s.Enabled, s.DisablePending = false, !orgControlled
 		s.ForgetAllPending = s.ForgetAllPending || deleteFromFleet
 		if deleteFromFleet {
 			s.EraseCutoff = cutoff

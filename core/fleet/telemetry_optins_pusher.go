@@ -68,6 +68,10 @@ type TelemetryOptInPusher struct {
 	path       string
 	clientFunc func() *Client
 	onPushed   func([]TelemetryOptInItem)
+	// onServerState receives Fleet's own state after a PUT Fleet answered
+	// with org control (ignored_classes): the member's vector was not
+	// applied, so it must not reach the lanes.
+	onServerState func(TelemetryOptInsState)
 }
 
 // NewTelemetryOptInPusher constructs a pusher backed by
@@ -99,6 +103,16 @@ func (p *TelemetryOptInPusher) SetOnPushed(fn func([]TelemetryOptInItem)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.onPushed = fn
+}
+
+// SetOnServerState registers a callback invoked with Fleet's state (re-read
+// with GET) after a PUT that Fleet answered with org control. The org's
+// vector, not the member's, is what export must then follow. When unset, the
+// re-read vector goes to the SetOnPushed callback instead.
+func (p *TelemetryOptInPusher) SetOnServerState(fn func(TelemetryOptInsState)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onServerState = fn
 }
 
 // Push derives TierOptInUpdates(level) and PUTs it to the fleet store.
@@ -142,7 +156,8 @@ func (p *TelemetryOptInPusher) PushWithNotice(ctx context.Context, level Consent
 		}
 	}
 	updates := TierOptInUpdates(level)
-	if err := client.PutTelemetryOptInsWithNotice(ctx, updates, noticeVersion); err != nil {
+	res, err := client.PutTelemetryOptInsWithNoticeResult(ctx, updates, noticeVersion)
+	if err != nil {
 		return err
 	}
 	if err := p.persistConfirmed(level); err != nil {
@@ -154,8 +169,35 @@ func (p *TelemetryOptInPusher) PushWithNotice(ctx context.Context, level Consent
 		// actually stale/corrupt.
 		return fmt.Errorf("fleet: telemetry opt-ins pushed but failed to persist confirmation marker: %w", err)
 	}
+	if res.OrgControlled() {
+		// Org control (owner rule 2026-12-08): Fleet answered 200 and did not
+		// apply the member's classes. That is a success — confirmed above, so
+		// nothing retries — but the member's vector is not what Fleet holds,
+		// so it must not narrow the lanes. Adopt Fleet's own state instead.
+		// If the re-read fails, nothing is adopted: the previous snapshot
+		// stays until the next refresh.
+		logging.L().Info("fleet.telemetry_optins.org_controlled", "ignored_classes", len(res.IgnoredClasses))
+		st, gerr := client.GetTelemetryOptInsState(ctx)
+		if gerr != nil {
+			logging.L().Info("fleet.telemetry_optins.org_state_refresh_failed", "err", gerr.Error())
+			return nil
+		}
+		p.fireOnServerState(st)
+		return nil
+	}
 	p.fireOnPushed(updates)
 	return nil
+}
+
+func (p *TelemetryOptInPusher) fireOnServerState(st TelemetryOptInsState) {
+	p.mu.Lock()
+	fn := p.onServerState
+	p.mu.Unlock()
+	if fn != nil {
+		fn(st)
+		return
+	}
+	p.fireOnPushed(st.OptIns)
 }
 
 // Reconcile compares wantLevel (the caller's current source of truth —

@@ -10,6 +10,12 @@
  * memory_sync capability is present; it is off until the user accepts the
  * disclosure. Disabling keeps Fleet's copy unless the user also asks to
  * delete it, which needs the literal confirmation "forget-all".
+ *
+ * Org control (owner rule 2026-12-08): when Fleet says the org sets memory
+ * sync (status.orgControlled), the member has no say. The turn-on flow and
+ * the off switch are hidden and the panel says the organization sets it; the
+ * device follows Fleet. An erase the member already asked for still finishes
+ * (a data right), and the panel says so while it is pending.
  */
 import { computed, onMounted, ref } from 'vue';
 import { useHarnessClient } from '@/lib/useHarnessAPI';
@@ -45,6 +51,7 @@ onMounted(refresh);
 // stays visible: it shows the paused state and keeps the data-rights
 // actions (turn off, delete from Fleet) — forget-all stays open while paused.
 const paused = computed(() => !!status.value?.orgPaused);
+const orgControlled = computed(() => !!status.value?.orgControlled);
 const visible = computed(
   () => !!status.value?.wired && (!!status.value?.entitled || paused.value),
 );
@@ -207,9 +214,21 @@ async function confirmDisable() {
       Your notes were erased from Kameas Fleet but not yet from this device. It will keep trying.
     </p>
 
+    <!-- Org control: the organization sets memory sync; no member switch. -->
+    <p v-if="orgControlled" class="text-small" data-testid="memory-sync-org-controlled">
+      {{ status.enabled ? 'Memory sync is on, set by your organization.' : 'Memory sync is off, set by your organization.' }}
+    </p>
+    <p
+      v-if="orgControlled && status.forgetAllPending"
+      class="text-small text-signal-warn"
+      data-testid="memory-sync-org-erase-pending"
+    >
+      Erasing your notes from Kameas Fleet. Sync follows your organization's setting once that's done.
+    </p>
+
     <!-- Requests an earlier version left unfinished. Wording from legal. -->
     <div
-      v-if="status.inheritedOptOut"
+      v-if="status.inheritedOptOut && !orgControlled"
       class="space-y-2 rounded-sm border border-border-muted p-3 text-small"
       data-testid="memory-sync-inherited-opt-out"
     >
@@ -271,7 +290,7 @@ async function confirmDisable() {
 
     <!-- Off: disclosure + scope choice + consent. Turning sync ON is a paid
          action, so it is not offered while paused. -->
-    <div v-if="!status.enabled && !paused" class="space-y-3" data-testid="memory-sync-off">
+    <div v-if="!status.enabled && !paused && !orgControlled" class="space-y-3" data-testid="memory-sync-off">
       <div class="text-small text-ink-muted space-y-1.5" data-testid="memory-sync-disclosure">
         <p>
           When on, the memories this harness has learned in the scopes you pick are copied to
@@ -340,7 +359,7 @@ async function confirmDisable() {
             {{ point.text }}
           </li>
         </ul>
-        <p class="text-ink-muted">You can turn sync off at any time below.</p>
+        <p v-if="!orgControlled" class="text-ink-muted">You can turn sync off at any time below.</p>
         <button
           type="button"
           class="px-3 py-1.5 rounded-sm border border-border-muted text-caption uppercase tracking-eyebrow hover:bg-surface-2 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -390,7 +409,7 @@ async function confirmDisable() {
       </p>
 
       <button
-        v-if="!confirmingDisable"
+        v-if="!confirmingDisable && !orgControlled"
         type="button"
         class="px-3 py-1.5 rounded-sm border border-border-muted text-caption uppercase tracking-eyebrow hover:bg-surface-2"
         data-testid="memory-sync-disable"
@@ -398,7 +417,11 @@ async function confirmDisable() {
       >
         Turn off memory sync
       </button>
-      <div v-else class="space-y-2 rounded-sm border border-border-muted p-3" data-testid="memory-sync-disable-confirm">
+      <div
+        v-else-if="!orgControlled"
+        class="space-y-2 rounded-sm border border-border-muted p-3"
+        data-testid="memory-sync-disable-confirm"
+      >
         <p>
           Turning this off stops syncing on all your devices. Fleet keeps its copy unless you also
           erase your notes.

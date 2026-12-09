@@ -64,6 +64,11 @@ type reconcileFleet struct {
 	optIns      []fleet.TelemetryOptInItem
 	// optInsStatus, when non-zero, is the status the opt-ins GET answers with.
 	optInsStatus int
+	// orgControlled: the GET carries controlled_by="org" + orgMessage, and a
+	// PUT is answered 200 with ignored_classes and changes nothing.
+	orgControlled bool
+	orgMessage    string
+	optInPuts     int
 }
 
 func newReconcileFleet(t *testing.T) *reconcileFleet {
@@ -96,17 +101,47 @@ func newReconcileFleet(t *testing.T) *reconcileFleet {
 			"user_id": "0e0e0e0e-fleet-internal-user-uuid", "tier": tier,
 		})
 	})
-	mux.HandleFunc("/api/v1/me/telemetry-opt-ins", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/v1/me/telemetry-opt-ins", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut {
+			var req struct {
+				Updates []fleet.TelemetryOptInItem `json:"updates"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			f.mu.Lock()
+			f.optInPuts++
+			org := f.orgControlled
+			if !org {
+				f.optIns = req.Updates
+			}
+			f.mu.Unlock()
+			if !org {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			ignored := []string{}
+			for _, u := range req.Updates {
+				ignored = append(ignored, u.Class)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ignored_classes": ignored})
+			return
+		}
 		f.mu.Lock()
 		items := append([]fleet.TelemetryOptInItem(nil), f.optIns...)
 		status := f.optInsStatus
+		org, msg := f.orgControlled, f.orgMessage
 		f.mu.Unlock()
 		if status != 0 {
 			http.Error(w, `{"code":"unavailable"}`, status)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"opt_ins": items})
+		body := map[string]any{"opt_ins": items}
+		if org {
+			body["controlled_by"] = "org"
+			body["message"] = msg
+		}
+		_ = json.NewEncoder(w).Encode(body)
 	})
 	mux.HandleFunc("/otlp/", func(w http.ResponseWriter, r *http.Request) {
 		var body io.Reader = r.Body

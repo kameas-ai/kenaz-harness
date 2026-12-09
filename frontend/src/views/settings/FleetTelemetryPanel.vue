@@ -7,6 +7,11 @@
  * RPC pair. Shows a live preview of what each tier sends.
  *
  * (fleet-otel-archival-01NDFSEX11 WP06)
+ *
+ * Org control (owner rule 2026-12-08): when Fleet reports that the org sets
+ * telemetry (status.controlled_by === 'org'), the member has no say. The tier
+ * picker, its preview and the notice are hidden and Fleet's message is shown
+ * verbatim; the device follows the org's setting, not the stored tier.
  */
 import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
 import { useHarnessClient } from '@/lib/useHarnessAPI';
@@ -46,6 +51,9 @@ async function refreshStatus() {
   }
 }
 
+/** The org sets telemetry; the member's tier no longer applies. */
+const orgControlled = computed(() => status.value?.controlled_by === 'org');
+
 /**
  * One sentence answering "is this machine reporting, and if not, why".
  * Ordered most-upstream cause first.
@@ -54,9 +62,13 @@ const statusLine = computed<string>(() => {
   const s = status.value;
   if (!s) return '';
   if (!s.wired) return 'Fleet telemetry is not configured in this build.';
-  if (s.stored_consent === 'none') return 'Off — you have not opted in.';
-  if (s.effective_consent === 'none')
-    return `Off — your organization's plan (${s.org_tier}) does not include the "${s.stored_consent}" tier.`;
+  if (orgControlled.value) {
+    if (s.effective_consent === 'none') return 'Off — set by your organization.';
+  } else {
+    if (s.stored_consent === 'none') return 'Off — you have not opted in.';
+    if (s.effective_consent === 'none')
+      return `Off — your organization's plan (${s.org_tier}) does not include the "${s.stored_consent}" tier.`;
+  }
   if (s.enroll && s.enroll.auth_state !== 'signed_in')
     return 'Waiting — sign in to Kenaz on the host. This workbench will pick it up on its own.';
   if (!s.enrolled) {
@@ -65,7 +77,9 @@ const statusLine = computed<string>(() => {
     return 'Not enrolled with Fleet yet — sign in to your Fleet account.';
   }
   if (!s.opted_in_classes || s.opted_in_classes.length === 0)
-    return 'Off — every telemetry class is turned off in your Fleet preferences.';
+    return orgControlled.value
+      ? 'Off — every telemetry class is turned off by your organization.'
+      : 'Off — every telemetry class is turned off in your Fleet preferences.';
   if (!s.pipeline.active) return 'Enrolled, but export is not active. It is re-checked every minute.';
   if (s.pipeline.exports_identity_mismatch > 0 && s.pipeline.exports_ok === 0)
     return 'Paused — the signed-in account changed; re-attributing to the new account.';
@@ -158,9 +172,21 @@ async function saveConsent(level: 'none' | 'aggregate' | 'full') {
       </p>
     </div>
 
+    <!-- Org control: the org sets telemetry. Fleet's message, verbatim. -->
+    <div
+      v-if="orgControlled"
+      class="rounded border border-border-muted p-3 space-y-1"
+      data-testid="telemetry-org-controlled"
+    >
+      <p class="text-xs text-ink whitespace-pre-wrap" data-testid="telemetry-org-message">{{ status?.org_message || 'Set by your organization.' }}</p>
+      <p v-if="status?.org_setting_editable" class="text-xs text-ink-muted" data-testid="telemetry-org-admin-hint">
+        You can change this for your organization in Fleet.
+      </p>
+    </div>
+
     <!-- The Agent Telemetry notice, verbatim, once Fleet serves one. -->
     <div
-      v-if="telemetryNotice"
+      v-if="telemetryNotice && !orgControlled"
       class="rounded border border-border-muted p-3 space-y-1"
       data-testid="telemetry-notice"
     >
@@ -169,8 +195,8 @@ async function saveConsent(level: 'none' | 'aggregate' | 'full') {
       <p class="text-xs text-ink-muted">Choosing a level below records that you've seen this notice.</p>
     </div>
 
-    <!-- Tier picker -->
-    <fieldset class="space-y-2" :disabled="saving">
+    <!-- Tier picker (hidden while the org sets telemetry) -->
+    <fieldset v-if="!orgControlled" class="space-y-2" :disabled="saving" data-testid="telemetry-tier-picker">
       <legend class="text-xs font-medium text-ink-muted uppercase tracking-wide">
         Telemetry level
       </legend>
@@ -229,7 +255,7 @@ async function saveConsent(level: 'none' | 'aggregate' | 'full') {
     </fieldset>
 
     <!-- Live preview -->
-    <div class="rounded border border-border-muted p-3 space-y-1" data-testid="telemetry-preview">
+    <div v-if="!orgControlled" class="rounded border border-border-muted p-3 space-y-1" data-testid="telemetry-preview">
       <p class="text-xs font-semibold text-ink">
         {{ consentLevel === 'none' ? 'Nothing sent' : 'What gets sent:' }}
       </p>
@@ -266,8 +292,13 @@ async function saveConsent(level: 'none' | 'aggregate' | 'full') {
         class="text-xs text-ink-subtle"
         data-testid="telemetry-status-classes"
       >
-        Your preferences (yours, not an organization default; also editable in Fleet, picked up
-        within a minute): {{ status.opted_in_classes.join(', ') }}
+        <template v-if="orgControlled">
+          Set by your organization: {{ status.opted_in_classes.join(', ') }}
+        </template>
+        <template v-else>
+          Your preferences (yours, not an organization default; also editable in Fleet, picked up
+          within a minute): {{ status.opted_in_classes.join(', ') }}
+        </template>
       </p>
       <p v-if="status.pipeline.active" class="text-xs text-ink-subtle">
         Recorded {{ status.pipeline.events_accepted + status.pipeline.counts_recorded }} ·

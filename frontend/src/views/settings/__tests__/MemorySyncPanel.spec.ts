@@ -303,3 +303,42 @@ describe('MemorySyncPanel — corrected disclosure re-acknowledgement', () => {
     expect(wrapper.find(NOTICE).exists()).toBe(false);
   });
 });
+
+// Org control (owner rule 2026-12-08): the org sets memory sync.
+describe('MemorySyncPanel — org-controlled', () => {
+  it('hides the off switch and shows sync as on, set by the organization', async () => {
+    const { wrapper } = mountWith(
+      status({ enabled: true, orgControlled: true, enabledReason: 'org_policy', disclosureAcked: true }),
+    );
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-org-controlled"]').text()).toBe(
+      'Memory sync is on, set by your organization.',
+    );
+    expect(wrapper.find('[data-testid="memory-sync-disable"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="memory-sync-disable-confirm"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="memory-sync-on"]').exists()).toBe(true);
+  });
+
+  it('hides the turn-on flow while the org has sync off', async () => {
+    const { wrapper } = mountWith(status({ enabled: false, orgControlled: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-off"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="memory-sync-enable"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="memory-sync-org-controlled"]').text()).toBe(
+      'Memory sync is off, set by your organization.',
+    );
+  });
+
+  it('says a pending erase is still finishing', async () => {
+    const { wrapper } = mountWith(status({ enabled: false, orgControlled: true, forgetAllPending: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-org-erase-pending"]').exists()).toBe(true);
+  });
+
+  it('without orgControlled the off switch is unchanged', async () => {
+    const { wrapper } = mountWith(status({ enabled: true, disclosureAcked: true }));
+    await flushPromises();
+    expect(wrapper.find('[data-testid="memory-sync-disable"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="memory-sync-org-controlled"]').exists()).toBe(false);
+  });
+});

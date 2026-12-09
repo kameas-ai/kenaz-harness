@@ -142,6 +142,12 @@ type MeML struct {
 	// OPTIONAL, absent = 0). While IncludeAIUsage, a notice ack must echo
 	// it exactly (AckMLNotice) or Fleet answers 409 policy_changed.
 	AIUsageEpoch int `json:"ai_usage_epoch"`
+	// OrgControlled: the org sets Offload for every member and members have
+	// no say (kenaz-fleet #663-#665, owner rule 2026-12-08). Effective is
+	// then Fleet's effective as sent, with no notice ack required, and the
+	// member is never shown an Offload notice or choice. OPTIONAL: an older
+	// Fleet omits it (false, today's behaviour).
+	OrgControlled bool `json:"org_controlled"`
 }
 
 // AckAIUsageEpoch is the ai_usage_epoch a notice ack based on m must echo:
@@ -181,8 +187,14 @@ const (
 // nudges; only the rev-2 kinds are refused until AckedTextRevision >= 2. A
 // notice_VERSION bump (policy or exclusions broadening) still turns effective
 // false, which closes the gate here.
+//
+// Under org control (OrgControlled) Fleet no longer requires the member's
+// ack, so Effective alone decides.
 func (m *MeML) IsEffective() bool {
-	return m != nil && m.Effective && m.NoticeAckedAt != nil
+	if m == nil || !m.Effective {
+		return false
+	}
+	return m.OrgControlled || m.NoticeAckedAt != nil
 }
 
 // AIUsageEffective is the predicate for the rev-2 (AI-usage) kinds such as
@@ -217,6 +229,8 @@ type mlWire struct {
 	AIUsageTermsOK *bool `json:"ai_usage_terms_ok"`
 	AIUsageAllowed *bool `json:"ai_usage_allowed"`
 	AIUsageEpoch   *int  `json:"ai_usage_epoch"`
+	// Optional (kenaz-fleet #663-#665): absent or null decodes as false.
+	OrgControlled *bool `json:"org_controlled"`
 }
 
 // mlExclusionsWire is the exclusions object, one pointer per key.
@@ -428,6 +442,9 @@ func DecodeMeML(raw []byte) (MeML, error) {
 	if w.AIUsageAllowed != nil {
 		m.AIUsageAllowed = *w.AIUsageAllowed
 	}
+	if w.OrgControlled != nil {
+		m.OrgControlled = *w.OrgControlled
+	}
 	if w.AIUsageEpoch != nil {
 		if *w.AIUsageEpoch < 0 {
 			return MeML{}, fmt.Errorf("%w: ai_usage_epoch %d < 0", ErrMLDecode, *w.AIUsageEpoch)
@@ -461,7 +478,9 @@ func DecodeMeML(raw []byte) (MeML, error) {
 	// effective=true with notice_ack_required=true IS consistent since Fleet
 	// #225: a text-revision bump nudges for a re-ack without pausing rev-1
 	// kinds (see IsEffective).
-	if m.Effective && m.NoticeAckedAt == nil {
+	// Under org control Fleet requires no ack, so effective without one is
+	// consistent there.
+	if m.Effective && m.NoticeAckedAt == nil && !m.OrgControlled {
 		return MeML{}, fmt.Errorf("%w: effective=true without a current notice ack", ErrMLDecode)
 	}
 	return m, nil

@@ -765,3 +765,51 @@ describe('CloudMLPanel — local activity', () => {
     expect(text).not.toMatch(/nothing is being kept/i);
   });
 });
+
+// Org control (owner rule 2026-12-08): no member choice and no notice.
+describe('CloudMLPanel — org-controlled', () => {
+  it('hides the opt-in and every notice and says the organization sets it', async () => {
+    const { wrapper } = mountWith(
+      status({
+        orgControlled: true,
+        orgOffloadEnabled: true,
+        orgPolicy: 'member_choice',
+        effective: true,
+        noticeAckRequired: false,
+        noticeText: '',
+      }),
+    );
+    await flushPromises();
+    expect(q(wrapper, 'cloud-ml-org-controlled').text()).toBe('Set by your organization.');
+    expect(q(wrapper, 'cloud-ml-optin').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-optin-state').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-notice').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-notice-status').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-notice-dashboard').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-effective').text()).toContain('On');
+  });
+
+  it('never shows a notice even if one slips through the view', async () => {
+    const { wrapper } = mountWith(
+      status({
+        orgControlled: true,
+        orgOffloadEnabled: true,
+        noticeAckRequired: true,
+        noticeFromHub: true,
+        noticeText: 'a notice',
+        noticeNeedsDashboard: true,
+      }),
+    );
+    await flushPromises();
+    expect(q(wrapper, 'cloud-ml-notice').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-ack').exists()).toBe(false);
+    expect(q(wrapper, 'cloud-ml-notice-dashboard').exists()).toBe(false);
+  });
+
+  it('without orgControlled the member choice is unchanged', async () => {
+    const { wrapper } = mountWith(status({ orgOffloadEnabled: true, orgPolicy: 'member_choice' }));
+    await flushPromises();
+    expect(q(wrapper, 'cloud-ml-optin').exists()).toBe(true);
+    expect(q(wrapper, 'cloud-ml-org-controlled').exists()).toBe(false);
+  });
+});

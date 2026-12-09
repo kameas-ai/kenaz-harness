@@ -1,0 +1,232 @@
+package fleet
+
+// Org-controlled memory sync (owner rule 2026-12-08; kenaz-fleet #663-#665):
+// Fleet's settings carry org_controlled; the org's Enabled then wins on the
+// device too, a member's plain turn-off is refused, and a member's pending
+// erase still finishes.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/kameas-ai/kenaz-harness/core/memory"
+)
+
+// setOrgControlled turns org control on in the fake Fleet and moves the wall
+// past the settings cache (memSettingsTTL), as a device would see it in time.
+func setOrgControlled(w *memWorld, enabled bool) {
+	w.fleet.mu.Lock()
+	w.fleet.orgControlled, w.fleet.enabled = true, enabled
+	w.fleet.mu.Unlock()
+	w.wall.advance(memSettingsTTL + 1)
+}
+
+func putLog(w *memWorld) []bool {
+	w.fleet.mu.Lock()
+	defer w.fleet.mu.Unlock()
+	return slices.Clone(w.fleet.putLog)
+}
+
+func TestMemorySyncSettings_DecodeOrgControlled(t *testing.T) {
+	var got MemorySyncSettings
+	if err := json.Unmarshal([]byte(`{"enabled":true,"scopes":["global"],"consent_version":"v","opted_in_at":"",
+		"usage":{},"org_controlled":true,"enabled_reason":"org_policy"}`), &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.OrgControlled || got.EnabledReason != "org_policy" {
+		t.Fatalf("present: %+v", got)
+	}
+	got = MemorySyncSettings{}
+	if err := json.Unmarshal([]byte(`{"enabled":true,"scopes":["global"],"consent_version":"v","opted_in_at":"","usage":{}}`), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.OrgControlled || got.EnabledReason != "" {
+		t.Fatalf("absent must mean member-controlled: %+v", got)
+	}
+}
+
+// A member's plain turn-off is refused under org control, with a typed error,
+// and nothing changes on the device or on Fleet.
+func TestMemorySync_OrgControlled_DisableRefused(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	setOrgControlled(w, true)
+	if st := d.ms.Status(ctx); !st.OrgControlled || !st.LocalEnabled {
+		t.Fatalf("status under org control: %+v", st)
+	}
+	before := putLog(w)
+	_, err := d.ms.Disable(ctx, false, "")
+	if !errors.Is(err, ErrMemorySyncOrgControlled) {
+		t.Fatalf("Disable under org control: err = %v, want ErrMemorySyncOrgControlled", err)
+	}
+	if st := d.ms.state(); !st.Enabled || st.DisablePending {
+		t.Fatalf("a refused turn-off changed local state: %+v", st.memSyncAccountState)
+	}
+	if got := putLog(w); len(got) != len(before) {
+		t.Fatalf("a refused turn-off sent a PUT: %v", got)
+	}
+	d.sync()
+}
+
+// The org's setting wins over an unconfirmed local opt-out: the device turns
+// sync on, sends no PUT enabled=false, and pushes.
+func TestMemorySync_OrgControlled_PendingOptOutDropped(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	if err := d.ms.update(func(s *memSyncState) { s.Enabled, s.DisablePending = false, true }); err != nil {
+		t.Fatal(err)
+	}
+	setOrgControlled(w, true)
+	before := len(putLog(w))
+	d.add("m1", memory.ScopeKindLongTerm, "made while the opt-out was pending")
+	d.sync()
+	if st := d.ms.state(); !st.Enabled || st.DisablePending {
+		t.Fatalf("org control must win: %+v", st.memSyncAccountState)
+	}
+	if got := putLog(w); slices.Contains(got[before:], false) {
+		t.Fatalf("a PUT enabled=false was sent under org control: %v", got[before:])
+	}
+	if !upsertedIDs(w.fleet)["m1"] {
+		t.Fatal("the device did not sync after following the org")
+	}
+	if st := d.ms.Status(ctx); !st.OrgControlled || !st.LocalEnabled {
+		t.Fatalf("status: %+v", st)
+	}
+}
+
+// A device whose member never turned sync on follows the org.
+func TestMemorySync_OrgControlled_NeverOptedInDeviceFollowsOrg(t *testing.T) {
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	setOrgControlled(w, true)
+	d.add("m1", memory.ScopeKindGlobal, "x")
+	d.sync()
+	if !d.ms.state().Enabled {
+		t.Fatal("device did not follow the org's setting")
+	}
+	if !upsertedIDs(w.fleet)["m1"] {
+		t.Fatal("nothing pushed after following the org")
+	}
+}
+
+// Org control with the org's sync OFF leaves the device off.
+func TestMemorySync_OrgControlled_OrgOffStaysOff(t *testing.T) {
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	setOrgControlled(w, false)
+	d.ms.RunOnce(context.Background())
+	if d.ms.state().Enabled {
+		t.Fatal("device turned on while the org has sync off")
+	}
+	if s := d.lanes.Snapshot(LaneMemorySync); s.Status != LaneOff {
+		t.Fatalf("lane = %+v", s)
+	}
+}
+
+// A pending delete-from-Fleet is never dropped by org control: it finishes
+// first, then sync follows the org.
+func TestMemorySync_OrgControlled_PendingEraseFinishesFirst(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	d.add("old", memory.ScopeKindLongTerm, "synced")
+	d.sync()
+	cutoff := d.clock.Tick()
+	if err := d.ms.update(func(s *memSyncState) {
+		s.Enabled, s.DisablePending, s.ForgetAllPending, s.EraseCutoff = false, true, true, cutoff
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if st := d.ms.Status(ctx); !st.ForgetAllPending {
+		t.Fatalf("pending erase not reported: %+v", st)
+	}
+	setOrgControlled(w, true)
+	d.ms.RunOnce(ctx)
+	if n := w.fleet.forgetAllCount(); n != 1 {
+		t.Fatalf("forget-all sent %d times, want 1", n)
+	}
+	st := d.ms.state()
+	if st.ForgetAllPending || st.LocalErasePending != "" {
+		t.Fatalf("erase did not finish: %+v", st.memSyncAccountState)
+	}
+	if !st.Enabled {
+		t.Fatal("sync did not follow the org after the erase")
+	}
+	if _, ok := d.chunks()["old"]; ok {
+		t.Fatal("the erase did not reach this device")
+	}
+}
+
+// Delete-from-Fleet stays available under org control (a data right); no
+// opt-out PUT is sent, and sync follows the org again afterwards.
+func TestMemorySync_OrgControlled_DisableWithEraseRuns(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	d.add("old", memory.ScopeKindLongTerm, "synced")
+	d.sync()
+	setOrgControlled(w, true)
+	_ = d.ms.Status(ctx)
+	before := len(putLog(w))
+	if _, err := d.ms.Disable(ctx, true, "forget-all"); err != nil {
+		t.Fatalf("erase under org control: %v", err)
+	}
+	if n := w.fleet.forgetAllCount(); n != 1 {
+		t.Fatalf("forget-all sent %d times, want 1", n)
+	}
+	if got := putLog(w); slices.Contains(got[before:], false) {
+		t.Fatalf("an opt-out PUT was sent under org control: %v", got[before:])
+	}
+	d.ms.RunOnce(ctx)
+	if !d.ms.state().Enabled {
+		t.Fatal("sync did not follow the org after the erase")
+	}
+}
+
+// Under org control the memory-access notice never holds uploads.
+func TestMemorySync_OrgControlled_NoticeNeverHolds(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	w.fleet.setNotice(testMemoryNotice())
+	setOrgControlled(w, true)
+	d := w.device("devA", 0)
+	d.add("n", memory.ScopeKindLongTerm, "x")
+	d.sync()
+	if !upsertedIDs(w.fleet)["n"] {
+		t.Fatal("an unread notice held uploads under org control")
+	}
+	if st := d.ms.Status(ctx); st.NoticeHold {
+		t.Fatalf("status reports a hold under org control: %+v", st)
+	}
+}
+
+// Without org_controlled (an older Fleet) nothing changes: an unconfirmed
+// opt-out keeps winning and is retried.
+func TestMemorySync_NoOrgControl_PendingOptOutStillWins(t *testing.T) {
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	if err := d.ms.update(func(s *memSyncState) { s.Enabled, s.DisablePending = false, true }); err != nil {
+		t.Fatal(err)
+	}
+	before := len(putLog(w))
+	d.ms.RunOnce(context.Background())
+	if st := d.ms.state(); st.Enabled || st.DisablePending {
+		t.Fatalf("absent org control changed opt-out handling: %+v", st.memSyncAccountState)
+	}
+	if got := putLog(w); !slices.Contains(got[before:], false) {
+		t.Fatalf("the opt-out PUT was not retried: %v", got[before:])
+	}
+	if _, err := d.ms.Disable(context.Background(), false, ""); err != nil {
+		t.Fatalf("Disable without org control: %v", err)
+	}
+}
