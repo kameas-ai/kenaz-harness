@@ -265,3 +265,45 @@ describe('FleetTelemetryPanel — status line explains why nothing is reporting'
     expect(w.find('[data-testid="fleet-telemetry-panel"]').exists()).toBe(true);
   });
 });
+
+// Org control (owner rule 2026-12-08): the org sets telemetry; members have no say.
+describe('FleetTelemetryPanel — org-controlled', () => {
+  const MSG = 'Your organization manages telemetry for every member.\nAsk an admin to change it.';
+
+  it('hides the tier picker and preview and shows Fleet\'s message verbatim', async () => {
+    const st = await statusWith({
+      controlled_by: 'org',
+      org_message: MSG,
+      stored_consent: 'none',
+      effective_consent: 'full',
+      enrolled: true,
+    });
+    const w = await mountPanel(makeClient({ getTelemetryStatus: async () => st }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-tier-picker"]').exists()).toBe(false);
+    expect(w.find('input[name="fleet-telemetry-level"]').exists()).toBe(false);
+    expect(w.find('[data-testid="telemetry-preview"]').exists()).toBe(false);
+    const msg = w.find('[data-testid="telemetry-org-message"]');
+    expect(msg.exists()).toBe(true);
+    expect((msg.element as HTMLElement).textContent).toBe(MSG);
+    // Never blames the member's own (ignored) tier.
+    expect(w.find('[data-testid="telemetry-status-line"]').text()).not.toContain('you have not opted in');
+    expect(w.find('[data-testid="telemetry-org-admin-hint"]').exists()).toBe(false);
+  });
+
+  it('shows the admin hint only when Fleet says the viewer can edit the org setting', async () => {
+    const st = await statusWith({ controlled_by: 'org', org_message: MSG, org_setting_editable: true });
+    const w = await mountPanel(makeClient({ getTelemetryStatus: async () => st }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-org-admin-hint"]').exists()).toBe(true);
+    expect(w.find('[data-testid="telemetry-tier-picker"]').exists()).toBe(false);
+  });
+
+  it('without controlled_by the member picker is unchanged', async () => {
+    const st = await statusWith({});
+    const w = await mountPanel(makeClient({ getTelemetryStatus: async () => st }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-tier-picker"]').exists()).toBe(true);
+    expect(w.find('[data-testid="telemetry-org-controlled"]').exists()).toBe(false);
+  });
+});

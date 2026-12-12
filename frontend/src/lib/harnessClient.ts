@@ -4088,6 +4088,15 @@ export interface FleetTelemetryStatus {
     model_calls_exported?: number;
     model_calls_withheld?: number;
   };
+  /**
+   * "org" while the org sets telemetry for every member (owner rule
+   * 2026-12-08): hide the tier picker and show `org_message` verbatim.
+   */
+  controlled_by?: string;
+  /** Fleet's message for the member, shown verbatim. */
+  org_message?: string;
+  /** The viewer is an admin who could change the org setting in Fleet (a hint only). */
+  org_setting_editable?: boolean;
   /** Served mode only: the enroll supervisor. */
   enroll?: {
     auth_state: string;

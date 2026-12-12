@@ -13,6 +13,10 @@
  *   - "Share model-call telemetry with Fleet" (default off, separate from
  *     the Fleet Telemetry level above) — what is sent is spelled out, and
  *     that content never is.
+ *
+ * Org control (owner rule 2026-12-08): when the org sets telemetry, the org's
+ * model_call_telemetry opt-in decides on the device and the member switch is
+ * hidden; Fleet's message is shown verbatim with whether the org shares.
  */
 import { onMounted, ref } from 'vue';
 import { useHarnessClient } from '@/lib/useHarnessAPI';
@@ -33,12 +37,18 @@ const statsPullEnabled = ref(true);
 const shareWithFleet = ref(false);
 const retentionInput = ref<string | number>(''); // v-model on type=number yields a number
 const effectiveRetentionDays = ref(30);
+const orgControlled = ref(false);
+const orgShares = ref(false);
+const orgMessage = ref('');
 
 function apply(mc: ModelCallTelemetrySettings) {
   statsPullEnabled.value = mc.statsPullEnabled;
   shareWithFleet.value = mc.shareWithFleet;
   retentionInput.value = mc.retentionDays > 0 ? String(mc.retentionDays) : '';
   effectiveRetentionDays.value = mc.effectiveRetentionDays;
+  orgControlled.value = !!mc.orgControlled;
+  orgShares.value = !!mc.orgShares;
+  orgMessage.value = mc.orgMessage ?? '';
 }
 
 onMounted(async () => {
@@ -119,7 +129,18 @@ async function save() {
         </span>
       </label>
 
-      <label class="flex items-start gap-2 cursor-pointer">
+      <div
+        v-if="orgControlled"
+        class="rounded border border-border-muted p-3 space-y-1"
+        data-testid="model-call-share-org-controlled"
+      >
+        <p class="text-sm text-ink font-medium">Share model-call telemetry with Fleet</p>
+        <p class="text-xs text-ink whitespace-pre-wrap" data-testid="model-call-share-org-message">{{ orgMessage || 'Set by your organization.' }}</p>
+        <p class="text-xs text-ink-muted" data-testid="model-call-share-org-state">
+          {{ orgShares ? 'Your organization shares model-call telemetry from this device.' : 'Your organization does not share model-call telemetry from this device.' }}
+        </p>
+      </div>
+      <label v-else class="flex items-start gap-2 cursor-pointer">
         <input
           v-model="shareWithFleet"
           type="checkbox"

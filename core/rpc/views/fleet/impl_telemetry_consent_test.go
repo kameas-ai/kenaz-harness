@@ -181,3 +181,38 @@ func TestImpl_SetTelemetryConsentWithNotice_PassesTheShownEdition(t *testing.T) 
 		t.Fatalf("editions = %q", got)
 	}
 }
+
+// Org control (owner rule 2026-12-08): a member tier choice is a no-op — the
+// local tier stays as it was, nothing is pushed, export is not re-reconciled,
+// and it is not an error.
+func TestImpl_SetTelemetryConsent_OrgControlledIsNoOp(t *testing.T) {
+	tc := newEnterpriseConsent(t)
+	if err := tc.SetLevel(corefleet.ConsentAggregate); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.SetOrgControl(corefleet.NewTelemetryOrgControl(corefleet.TelemetryOptInsState{
+		ControlledBy: "org", OptIns: corefleet.TierOptInUpdates(corefleet.ConsentNone),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeOptInPusher{}
+	reconciled := 0
+	impl := &Impl{Consent: tc, OptIns: fake, OnConsentChanged: func(context.Context) { reconciled++ }}
+
+	if err := impl.SetTelemetryConsent(context.Background(), "full"); err != nil {
+		t.Fatalf("SetTelemetryConsent under org control: %v", err)
+	}
+	if calls := fake.snapshot(); len(calls) != 0 {
+		t.Fatalf("pushed %v under org control", calls)
+	}
+	if got := tc.Level(); got != corefleet.ConsentAggregate {
+		t.Fatalf("local tier = %q, want the untouched aggregate", got)
+	}
+	if reconciled != 0 {
+		t.Fatalf("reconciled %d times for a no-op", reconciled)
+	}
+	// An invalid level is still refused.
+	if err := impl.SetTelemetryConsent(context.Background(), "bogus"); err == nil {
+		t.Fatal("invalid level accepted under org control")
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -490,6 +491,10 @@ func (a *API) SetFleetOTLPPipeline(
 	a.fleet.telemetryRes = startupRes
 	a.fleet.tpFunc = tpFunc
 	a.fleet.consent = consent
+	// A persisted org-control snapshot decides model-call sharing from boot.
+	if p != nil {
+		p.SetModelCallOrgControl(modelCallOrgControl(consent))
+	}
 
 	// The usage lifecycle: one emitter (consent-routed, closed vocabulary)
 	// and one tracker over it. A nil pipeline or consent yields a nil
@@ -600,6 +605,9 @@ func (a *API) FleetSessionEnded(ctx context.Context) {
 	if pipeline != nil {
 		pipeline.SetTelemetryOptIns(nil)
 	}
+	// Signed out: the org's telemetry setting belonged to that session's
+	// org. If the same account comes back, its first refresh restores it.
+	a.clearTelemetryOrgControl()
 	a.ReconcileTelemetry(ctx) // not enrolled ⇒ DropAll + Deactivate
 	a.publishFleetSession("served_session_ended")
 }
@@ -696,7 +704,14 @@ func (a *API) FleetTelemetryStatus(_ context.Context) (FleetTelemetryStatusView,
 	consent := a.fleet.consent
 	tracker := a.fleet.usageTracker
 	view.Enrolled = a.fleet.enrolled
+	orgControlled := consent != nil && consent.OrgControlled()
 	for _, item := range a.fleet.telemetryOptIns {
+		// Under org control the list is labelled "set by your organization",
+		// but workflow_events is the member's own Offload opt-in row, not the
+		// org's (Fleet, 2026-12-08), so it is left out there.
+		if orgControlled && item.Class == fleet.TelemetryClassWorkflowEvents {
+			continue
+		}
 		if item.OptedIn {
 			view.OptedInClasses = append(view.OptedInClasses, item.Class)
 		}
@@ -709,6 +724,11 @@ func (a *API) FleetTelemetryStatus(_ context.Context) (FleetTelemetryStatusView,
 	if consent != nil {
 		view.EffectiveConsent = string(consent.EffectiveLevel())
 		view.StoredConsent = string(consent.Level())
+		if oc := consent.OrgControl(); oc != nil {
+			view.ControlledBy = fleet.TelemetryControlledByOrg
+			view.OrgMessage = oc.Message
+			view.OrgSettingEditable = oc.OrgSettingEditable
+		}
 	}
 	view.OrgTier = a.FleetOrgTier()
 	if pipeline != nil {
@@ -732,6 +752,15 @@ type FleetTelemetryStatusView struct {
 	OptedInClasses       []string `json:"opted_in_classes"`
 	PreferencesFetchedAt string   `json:"preferences_fetched_at,omitempty"`
 	Pipeline          fleet.PipelineStatus `json:"pipeline"`
+	// ControlledBy is "org" while the org sets telemetry for every member
+	// (owner rule 2026-12-08): the panel hides the member's tier picker and
+	// shows OrgMessage verbatim. "" means the member's own tier applies.
+	ControlledBy string `json:"controlled_by,omitempty"`
+	// OrgMessage is Fleet's text for the member, shown verbatim.
+	OrgMessage string `json:"org_message,omitempty"`
+	// OrgSettingEditable: the viewer is an admin who could change the org
+	// setting in Fleet. Only a hint; never a reason to show member toggles.
+	OrgSettingEditable bool `json:"org_setting_editable,omitempty"`
 }
 
 // SetTelemetryOptInPusher wires the tier→opt-ins pusher (fleet telemetry
@@ -773,6 +802,94 @@ func (a *API) AdoptTelemetryOptIns(items []fleet.TelemetryOptInItem) {
 	}
 }
 
+// AdoptTelemetryOptInsState adopts Fleet's whole opt-in state — the org-control
+// fields and the per-class vector — without a GET. TelemetryOptInPusher calls
+// it after a PUT Fleet answered with org control, then export is reconciled
+// so the gate follows the org at once.
+func (a *API) AdoptTelemetryOptInsState(ctx context.Context, st fleet.TelemetryOptInsState) {
+	if a == nil || a.fleet == nil {
+		return
+	}
+	a.applyTelemetryOrgControl(ctx, st)
+	a.AdoptTelemetryOptIns(st.OptIns)
+	a.ReconcileTelemetry(ctx)
+}
+
+// applyTelemetryOrgControl records whether the org sets telemetry, from a
+// successful Fleet read (owner rule 2026-12-08). While it does, the consent
+// gate follows the org's vector and the member's own tier is ignored; when a
+// read no longer reports org control (or comes from an older Fleet), the
+// member's tier applies again.
+//
+// When org control ends, the pusher's confirmed marker is cleared and the
+// member's own tier is re-sent: while the org was in control Fleet held the
+// org's setting, not the member's.
+func (a *API) applyTelemetryOrgControl(ctx context.Context, st fleet.TelemetryOptInsState) {
+	a.fleet.mu.RLock()
+	consent := a.fleet.consent
+	pusher := a.fleet.optInPusher
+	a.fleet.mu.RUnlock()
+	if consent == nil {
+		return
+	}
+	was := consent.OrgControlled()
+	if err := consent.SetOrgControl(fleet.NewTelemetryOrgControl(st)); err != nil {
+		logging.L().Warn("fleet.telemetry_org_control.persist_failed", "err", err.Error())
+	}
+	a.syncModelCallOrgControl()
+	now := st.OrgControlled()
+	if now != was {
+		logging.L().Info("fleet.telemetry_org_control.changed", "org_controlled", now)
+	}
+	if was && !now && pusher != nil {
+		if err := pusher.ClearConfirmed(); err != nil {
+			logging.L().Warn("fleet.telemetry_org_control.clear_confirmed_failed", "err", err.Error())
+		}
+		a.retryPendingTelemetryOptInPush(ctx)
+	}
+}
+
+// modelCallOrgControl reads, from the org-control snapshot, whether the org
+// decides model-call sharing and whether its vector opts
+// model_call_telemetry in (Fleet: source org_policy, per org and tier).
+func modelCallOrgControl(consent *fleet.TelemetryConsent) (controlled, optedIn bool) {
+	oc := consent.OrgControl()
+	if oc == nil {
+		return false, false
+	}
+	return true, slices.Contains(oc.OptedInClasses, fleet.ModelCallTelemetryClass)
+}
+
+// syncModelCallOrgControl hands model-call sharing to the org, or back to the
+// member's switch, on the live span lane.
+func (a *API) syncModelCallOrgControl() {
+	a.fleet.mu.RLock()
+	consent := a.fleet.consent
+	pipeline := a.fleet.otlpPipeline
+	a.fleet.mu.RUnlock()
+	if pipeline != nil {
+		pipeline.SetModelCallOrgControl(modelCallOrgControl(consent))
+	}
+}
+
+// clearTelemetryOrgControl forgets the org-control snapshot (sign-out: the
+// next account must not inherit this org's setting).
+func (a *API) clearTelemetryOrgControl() {
+	if a == nil || a.fleet == nil {
+		return
+	}
+	a.fleet.mu.RLock()
+	consent := a.fleet.consent
+	a.fleet.mu.RUnlock()
+	if consent == nil {
+		return
+	}
+	if err := consent.SetOrgControl(nil); err != nil {
+		logging.L().Warn("fleet.telemetry_org_control.clear_failed", "err", err.Error())
+	}
+	a.syncModelCallOrgControl()
+}
+
 // retryPendingTelemetryOptInPush re-attempts a tier-implied opt-in push that
 // failed (or was skipped, e.g. fleet unreachable) in a previous session —
 // the "next app start" half of TelemetryOptInPusher's retry contract. Called
@@ -787,6 +904,11 @@ func (a *API) retryPendingTelemetryOptInPush(ctx context.Context) {
 	consent := a.fleet.consent
 	a.fleet.mu.RUnlock()
 	if pusher == nil || consent == nil {
+		return
+	}
+	if consent.OrgControlled() {
+		// The org sets telemetry: Fleet would ignore the member's vector, so
+		// there is nothing to retry.
 		return
 	}
 	if err := pusher.Reconcile(ctx, consent.Level()); err != nil {
@@ -1276,6 +1398,8 @@ func (a *API) FleetSignOut(ctx context.Context) error {
 	// Stop pollers + watcher + clear caches before removing tokens so
 	// in-flight requests have a chance to complete.
 	a.StopFleetBackground()
+	// The org's telemetry setting belonged to this account's org.
+	a.clearTelemetryOrgControl()
 	a.clearToolExposurePins("sign_out")
 	// Fleet-delivered provider keys go while the token still says whose
 	// they are (provider-credentials-client-01PCCLI01 WP04).
@@ -1359,6 +1483,8 @@ func (a *API) handleNodeRemoved() {
 		logging.L().Warn("fleet.node_removed.mark_failed", "err", err.Error())
 	}
 	a.StopFleetBackground()
+	// This device was removed from the org: its telemetry setting no longer applies.
+	a.clearTelemetryOrgControl()
 	a.clearToolExposurePins("node_removed")
 	purgeFleetCredentialsForSignOut("node_removed")
 	if err := fleet.ClearTokens(); err != nil {
@@ -1593,15 +1719,19 @@ func (a *API) refreshTelemetryOptIns(ctx context.Context) {
 	if c == nil {
 		return
 	}
-	items, err := c.GetTelemetryOptIns(ctx)
+	st, err := c.GetTelemetryOptInsState(ctx)
 	if err != nil {
 		// Unentitled / offline / signed-out → keep whatever is cached. Not fatal.
+		// The org-control snapshot is kept too: a failed read never hands
+		// the gate back to the member's own tier.
 		logging.L().Debug("fleet.telemetry_optins.refresh.skipped", "err", err.Error())
 		return
 	}
 	if a.fleet == nil {
 		return
 	}
+	a.applyTelemetryOrgControl(ctx, st)
+	items := st.OptIns
 	a.fleet.mu.Lock()
 	a.fleet.telemetryOptIns = items
 	a.fleet.optInsFetchedAt = time.Now()

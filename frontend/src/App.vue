@@ -192,7 +192,28 @@ onMounted(async () => {
   // (fleet-otel-archival-01NDFSEX11 WP06)
   if (settingsSnapshot) {
     if (!settingsSnapshot.hasSeenFleetTelemetryOnboarding) {
-      telemetryOnboardingOpen.value = true;
+      // Org control (owner rule 2026-12-08): the org sets telemetry and the
+      // member has no say, so the tier choice is not offered. Mark it seen
+      // so it doesn't appear if the org later hands control back.
+      let orgControlled = false;
+      try {
+        orgControlled = (await client.fleet.getTelemetryStatus()).controlled_by === 'org';
+      } catch {
+        orgControlled = false; // status unavailable: today's behaviour
+      }
+      if (orgControlled) {
+        try {
+          const s = await client.settings.get();
+          s.hasSeenFleetTelemetryOnboarding = true;
+          await client.settings.set(s);
+        } catch (err) {
+          logEvent('warn', 'app.boot.telemetry_onboarding_mark_seen_failed', {
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      } else {
+        telemetryOnboardingOpen.value = true;
+      }
     }
   } else {
     // settingsSnapshot is only null when the hoisted fetch above already

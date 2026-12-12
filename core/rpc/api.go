@@ -4347,6 +4347,12 @@ func New(c *core.Core, opts ...Option) *API {
 			optInPusher.SetOnPushed(func(items []corefleet.TelemetryOptInItem) {
 				settingsImpl.AdoptTelemetryOptIns(items)
 			})
+			// Org control (owner rule 2026-12-08): a PUT Fleet answered with
+			// ignored_classes did not apply the member's vector, so the
+			// pusher re-reads Fleet and the org's state is adopted instead.
+			optInPusher.SetOnServerState(func(st corefleet.TelemetryOptInsState) {
+				settingsImpl.AdoptTelemetryOptInsState(context.Background(), st)
+			})
 		}
 
 		// Wire the fleet OTLP export pipeline (harness-fleet-otlp-export-01NTLMEX01).

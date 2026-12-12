@@ -35,6 +35,12 @@
  * With the hub, the item's title (`noticeTitle`) is the heading above its
  * verbatim body_text (Fleet's rev-2 notice keeps the heading out of it).
  *
+ * Org control (owner rule 2026-12-08): when Fleet says the org sets Offload
+ * (status.orgControlled), the member has no say and is never shown an
+ * Offload notice: the opt-in, every notice and the dashboard routing are
+ * hidden, and the panel says the organization sets it. "Sending" is Fleet's
+ * effective, with no ack needed.
+ *
  * Hidden when signed out or without the hosted_inference capability.
  *
  * WP11 (spec §12 A-16, local-first): below it, ALWAYS shown (signed in or
@@ -144,8 +150,15 @@ async function deleteLocal() {
 
 const visible = computed(() => !!status.value?.signedIn && !!status.value?.entitled);
 const loaded = computed(() => !!status.value?.loaded);
+/** The org sets Offload: no member choice, no notice. */
+const orgControlled = computed(() => loaded.value && !!status.value?.orgControlled);
+const ORG_CONTROLLED_LINE = 'Set by your organization.';
 const showOptIn = computed(
-  () => loaded.value && !!status.value?.orgOffloadEnabled && status.value?.orgPolicy === 'member_choice',
+  () =>
+    loaded.value &&
+    !orgControlled.value &&
+    !!status.value?.orgOffloadEnabled &&
+    status.value?.orgPolicy === 'member_choice',
 );
 /**
  * kenaz-fleet PR 225: an ack is owed for a notice text NEWER than the one this
@@ -156,7 +169,9 @@ const showOptIn = computed(
 const DASHBOARD_NOTICE =
   'An updated notice is waiting for your approval. Open your Kenaz Fleet dashboard to review and ' +
   'approve it; uploads from this device stay off until you do.';
-const needsDashboard = computed(() => loaded.value && !!status.value?.noticeNeedsDashboard);
+const needsDashboard = computed(
+  () => loaded.value && !orgControlled.value && !!status.value?.noticeNeedsDashboard,
+);
 const dashboardUrl = computed(() => status.value?.noticeDashboardUrl ?? '');
 /** "Not now" closes the fallback notice for this visit; no request is made. */
 const dismissed = ref(false);
@@ -177,6 +192,7 @@ const memberChoicePrompt = computed(
 const showNotice = computed(
   () =>
     loaded.value &&
+    !orgControlled.value &&
     !needsDashboard.value &&
     !dismissed.value &&
     (!!status.value?.noticeAckRequired || memberChoicePrompt.value),
@@ -333,12 +349,14 @@ function onOptInChange(ev: Event) {
           <dd data-testid="cloud-ml-offload">{{ status.orgOffloadEnabled ? 'On' : 'Off' }}</dd>
           <dt class="text-ink-muted">Organization policy</dt>
           <dd data-testid="cloud-ml-policy">{{ policyLabel(status.orgPolicy) }}</dd>
-          <dt class="text-ink-muted">Your opt-in</dt>
-          <dd data-testid="cloud-ml-optin-state">
-            {{ status.userWorkflowEventsOptedIn ? 'Opted in' : 'Not opted in' }}
-          </dd>
-          <dt class="text-ink-muted">Notice</dt>
-          <dd data-testid="cloud-ml-notice-status">{{ noticeLine }}</dd>
+          <template v-if="!orgControlled">
+            <dt class="text-ink-muted">Your opt-in</dt>
+            <dd data-testid="cloud-ml-optin-state">
+              {{ status.userWorkflowEventsOptedIn ? 'Opted in' : 'Not opted in' }}
+            </dd>
+            <dt class="text-ink-muted">Notice</dt>
+            <dd data-testid="cloud-ml-notice-status">{{ noticeLine }}</dd>
+          </template>
           <dt class="text-ink-muted">Sending</dt>
           <dd data-testid="cloud-ml-effective">
             {{ status.effective ? 'On — agent activity is sent to Fleet' : 'Off — nothing is sent' }}
@@ -346,6 +364,8 @@ function onOptInChange(ev: Event) {
           <dt class="text-ink-muted">Retention</dt>
           <dd data-testid="cloud-ml-retention">{{ status.retentionDays }} days</dd>
         </dl>
+
+        <p v-if="orgControlled" class="text-small" data-testid="cloud-ml-org-controlled">{{ ORG_CONTROLLED_LINE }}</p>
 
         <label v-if="showOptIn" class="flex items-start gap-2 text-small" data-testid="cloud-ml-optin">
           <input

@@ -100,3 +100,33 @@ describe('ModelCallTelemetryPanel', () => {
     expect(set).toHaveBeenLastCalledWith(expect.objectContaining({ retentionDays: 0 }));
   });
 });
+
+// Org control (owner rule 2026-12-08): the member switch is hidden and the
+// org's setting and message are shown.
+describe('ModelCallTelemetryPanel — org-controlled', () => {
+  const MSG = 'Your organization manages telemetry for every member.';
+
+  it('hides the member switch and shows the org message verbatim and the org state', async () => {
+    const { w } = setup({ orgControlled: true, orgShares: true, orgMessage: MSG });
+    await flushPromises();
+    expect(w.find('[data-testid="model-call-share-fleet"]').exists()).toBe(false);
+    expect(w.find('[data-testid="model-call-share-explainer"]').exists()).toBe(false);
+    expect((w.find('[data-testid="model-call-share-org-message"]').element as HTMLElement).textContent).toBe(MSG);
+    expect(w.find('[data-testid="model-call-share-org-state"]').text()).toContain('shares model-call telemetry');
+    // Local-only settings stay editable.
+    expect(w.find('[data-testid="model-call-stats-pull"]').exists()).toBe(true);
+  });
+
+  it('says so when the org does not share', async () => {
+    const { w } = setup({ orgControlled: true, orgShares: false, orgMessage: MSG });
+    await flushPromises();
+    expect(w.find('[data-testid="model-call-share-org-state"]').text()).toContain('does not share');
+  });
+
+  it('without org control the member switch is unchanged', async () => {
+    const { w } = setup();
+    await flushPromises();
+    expect(w.find('[data-testid="model-call-share-fleet"]').exists()).toBe(true);
+    expect(w.find('[data-testid="model-call-share-org-controlled"]').exists()).toBe(false);
+  });
+});

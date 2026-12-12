@@ -268,10 +268,18 @@ func TestMemorySync_NoRequestWithoutCapabilityOrOptIn(t *testing.T) {
 	w := newMemWorld(t)
 	a := w.device("devA", 0)
 	a.add("mem-1", "global", "hello")
-	// Not opted in: idle.
+	// Not opted in: idle, apart from reading its own settings to learn
+	// whether the org controls memory sync (owner rule 2026-12-08).
 	a.ms.RunOnce(context.Background())
-	if n := w.fleet.requestCount(); n != 0 {
-		t.Fatalf("not opted in: %d requests", n)
+	if other := w.fleet.onlySettingsReadsSince(0); len(other) != 0 {
+		t.Fatalf("not opted in: sent %v", other)
+	}
+	if n := w.fleet.requestCount(); n > 1 {
+		t.Fatalf("not opted in: %d requests, want at most one settings read", n)
+	}
+	a.ms.RunOnce(context.Background())
+	if n := w.fleet.requestCount(); n > 1 {
+		t.Fatalf("not opted in: the settings read is not cached (%d requests)", n)
 	}
 	if s := a.lanes.Snapshot(LaneMemorySync); s.Status != LaneOff || s.Reason != "not_opted_in" {
 		t.Fatalf("lane = %+v", s)

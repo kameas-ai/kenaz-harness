@@ -408,6 +408,11 @@ type MLStatusView struct {
 	// shows nothing of its own (the served body_text carries it).
 	ExclusionsSummary string `json:"exclusionsSummary"`
 
+	// OrgControlled: the org sets Offload for every member (owner rule
+	// 2026-12-08). The panel hides the member's choice and every notice and
+	// says the setting is the organization's; Effective is Fleet's effective.
+	OrgControlled bool `json:"orgControlled"`
+
 	// FleetError is the last /me/ml read error ("" on success).
 	FleetError string `json:"fleetError,omitempty"`
 
@@ -428,6 +433,7 @@ func mlFill(v *MLStatusView, m fleet.MeML, fleetBaseURL string) {
 	v.UserWorkflowEventsOptedIn = m.UserWorkflowEventsOptedIn
 	v.NoticeAckRequired = m.NoticeAckRequired
 	v.Effective = m.IsEffective()
+	v.OrgControlled = m.OrgControlled
 	v.NoticeVersion = m.NoticeVersion
 	v.NoticeAckedAt = ""
 	if m.NoticeAckedAt != nil {
@@ -459,6 +465,16 @@ func mlFill(v *MLStatusView, m fleet.MeML, fleetBaseURL string) {
 	v.LegacyExclusionNotes = append([]string{}, m.LegacyExclusionNotes...)
 	v.ExclusionsSummary = MLExclusionsSummary(v.ExclusionPaths, v.ExclusionCommands, v.ExcludeBrowser,
 		v.LegacyExclusionNotes)
+	if m.OrgControlled {
+		// Org control (owner rule 2026-12-08): members are never shown an
+		// Offload notice, so no notice text, no ack prompt and no dashboard
+		// routing reach any client.
+		v.NoticeAckRequired = false
+		v.NoticeNeedsDashboard = false
+		v.NoticeDashboardURL = ""
+		v.Notice = nil
+		v.NoticeText = ""
+	}
 }
 
 // mlNoticeReack reports whether a member_choice notice is a
@@ -528,7 +544,7 @@ func (a *API) FleetMLStatus(ctx context.Context) (MLStatusView, error) {
 		return v, nil
 	}
 	mlFill(&v, m, c.Profile().FleetBaseURL)
-	if m.NoticeAckRequired {
+	if m.NoticeAckRequired && !m.OrgControlled {
 		if item, ok := hubMLNotice(ctx, c); ok {
 			applyHubNotice(&v, item)
 		}
@@ -577,7 +593,9 @@ func (a *API) FleetMLAckNotice(ctx context.Context, noticeVersion int, button st
 	}
 	base := v
 	mlFill(&base, cur, c.Profile().FleetBaseURL)
-	if base.NoticeNeedsDashboard {
+	if base.NoticeNeedsDashboard || cur.OrgControlled {
+		// Under org control no notice is shown, so there is nothing to
+		// acknowledge: an ack is recorded only for a text the member saw.
 		return base, nil
 	}
 	textRevision := 0

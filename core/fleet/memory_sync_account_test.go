@@ -95,8 +95,8 @@ func TestAccountGuard_NewAccountStartsWithSyncOffAndAnEmptyCursor(t *testing.T) 
 	if st.Enabled || st.Cursor != "" || st.Account != AccountKey(accountB) {
 		t.Fatalf("B's state = %+v", st)
 	}
-	if n := w.fleet.requestCount(); n != before {
-		t.Fatalf("B hasn't opted in here, but the lane made %d requests", n-before)
+	if other := w.fleet.onlySettingsReadsSince(before); len(other) != 0 {
+		t.Fatalf("B hasn't opted in here, but the lane sent %v", other)
 	}
 
 	// A returns to their own opt-in and cursor.
@@ -158,8 +158,8 @@ func TestAccountGuard_PendingForgetAllIsNeverSentUnderAnotherAccount(t *testing.
 	d.signIn(accountB)
 	before := w.fleet.requestCount()
 	d.ms.RunOnce(context.Background())
-	if n := w.fleet.requestCount(); n != before {
-		t.Fatalf("A's unfinished forget-all made %d requests under B", n-before)
+	if other := w.fleet.onlySettingsReadsSince(before); len(other) != 0 {
+		t.Fatalf("A's unfinished forget-all sent %v under B", other)
 	}
 	if w.fleet.live("a-note") == nil {
 		t.Fatal("forget-all ran under the wrong account")

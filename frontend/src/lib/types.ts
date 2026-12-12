@@ -212,6 +212,14 @@ export interface ModelCallTelemetrySettings {
   effectiveRetentionDays: number;
   /** "Share model-call telemetry with Fleet" — default false. */
   shareWithFleet: boolean;
+  /**
+   * Read-only. The org sets telemetry, including model-call sharing (owner
+   * rule 2026-12-08): the member switch decides nothing and is hidden;
+   * `orgShares` is what applies and `orgMessage` is Fleet's text, verbatim.
+   */
+  orgControlled?: boolean;
+  orgShares?: boolean;
+  orgMessage?: string;
 }
 
 /**
@@ -5074,6 +5082,15 @@ export interface MemorySyncStatus {
   disclosureAcked?: boolean;
   /** The disclosure revision this build shows (for example "2026-11-14"). */
   disclosureRevision?: string;
+  /**
+   * The org sets memory sync for this member (owner rule 2026-12-08): hide
+   * the member's on/off controls and say the organization sets it.
+   */
+  orgControlled?: boolean;
+  /** Fleet's reason for `enabled` ("org_policy" under org control). */
+  enabledReason?: string;
+  /** A delete-from-Fleet the member asked for has not finished yet. */
+  forgetAllPending?: boolean;
 }
 
 /**
@@ -5216,6 +5233,11 @@ export interface MLStatus {
    * notice; never on the hub path (body_text carries it).
    */
   exclusionsSummary?: string;
+  /**
+   * The org sets Offload for every member (owner rule 2026-12-08): no member
+   * choice and no notice are shown; `effective` is Fleet's.
+   */
+  orgControlled?: boolean;
   fleetError?: string;
   /** Absent until the ML shipper is wired. */
   shipping?: MLShippingStatus;

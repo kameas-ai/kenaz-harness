@@ -159,3 +159,39 @@ describe('App.vue — telemetry onboarding modal account-tier wiring', () => {
     expect(document.querySelector('[data-testid="full-gate-badge"]')).toBeNull();
   });
 });
+
+// Org control (owner rule 2026-12-08): members are never offered the tier choice.
+describe('App.vue — telemetry onboarding under org control', () => {
+  beforeEach(() => {
+    setConnectionState('ready');
+    document.body.innerHTML = '';
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.innerHTML = '';
+  });
+
+  it('skips the modal and marks it seen when Fleet says the org controls telemetry', async () => {
+    const client = createFakeHarnessClient();
+    const base = await client.fleet.getTelemetryStatus();
+    vi.spyOn(client.fleet, 'getTelemetryStatus').mockResolvedValue({ ...base, controlled_by: 'org' });
+    const setSpy = vi.spyOn(client.settings, 'set');
+    const consentSpy = vi.spyOn(client.fleet, 'setTelemetryConsent');
+
+    mountApp(client);
+    await flushAll(12);
+
+    expect(document.querySelector('[data-testid="aggregate-radio"]')).toBeNull();
+    expect(setSpy).toHaveBeenCalled();
+    const saved = setSpy.mock.calls.at(-1)![0] as { hasSeenFleetTelemetryOnboarding?: boolean };
+    expect(saved.hasSeenFleetTelemetryOnboarding).toBe(true);
+    expect(consentSpy).not.toHaveBeenCalled();
+  });
+
+  it('still shows the modal without org control', async () => {
+    const client = createFakeHarnessClient();
+    mountApp(client);
+    await flushAll(12);
+    expect(document.querySelector('[data-testid="aggregate-radio"]')).not.toBeNull();
+  });
+});

@@ -68,6 +68,10 @@ type TelemetryOptInPusher struct {
 	path       string
 	clientFunc func() *Client
 	onPushed   func([]TelemetryOptInItem)
+	// onServerState receives Fleet's own state after a PUT Fleet answered
+	// with org control (ignored_classes): the member's vector was not
+	// applied, so it must not reach the lanes.
+	onServerState func(TelemetryOptInsState)
 }
 
 // NewTelemetryOptInPusher constructs a pusher backed by
@@ -99,6 +103,16 @@ func (p *TelemetryOptInPusher) SetOnPushed(fn func([]TelemetryOptInItem)) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.onPushed = fn
+}
+
+// SetOnServerState registers a callback invoked with Fleet's state (re-read
+// with GET) after a PUT that Fleet answered with org control. The org's
+// vector, not the member's, is what export must then follow. When unset, the
+// re-read vector goes to the SetOnPushed callback instead.
+func (p *TelemetryOptInPusher) SetOnServerState(fn func(TelemetryOptInsState)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.onServerState = fn
 }
 
 // Push derives TierOptInUpdates(level) and PUTs it to the fleet store.
@@ -142,8 +156,30 @@ func (p *TelemetryOptInPusher) PushWithNotice(ctx context.Context, level Consent
 		}
 	}
 	updates := TierOptInUpdates(level)
-	if err := client.PutTelemetryOptInsWithNotice(ctx, updates, noticeVersion); err != nil {
+	res, err := client.PutTelemetryOptInsWithNoticeResult(ctx, updates, noticeVersion)
+	if err != nil {
 		return err
+	}
+	if res.OrgControlled() {
+		// Org control (owner rule 2026-12-08): Fleet answered 200 and did not
+		// apply the member's classes. Not an error (no "save failed"), but
+		// also NOT confirmed: Fleet does not hold the member's tier, so the
+		// marker keeps whatever was last really applied. Nothing retries
+		// while the org is in control (the settings layer skips Reconcile
+		// then); when control ends it clears the marker (ClearConfirmed) so
+		// the member's own tier is sent again.
+		//
+		// The member's vector must not narrow the lanes either: adopt Fleet's
+		// own state instead. If the re-read fails, nothing is adopted and the
+		// previous snapshot stays until the next refresh.
+		logging.L().Info("fleet.telemetry_optins.org_controlled", "ignored_classes", len(res.IgnoredClasses))
+		st, gerr := client.GetTelemetryOptInsState(ctx)
+		if gerr != nil {
+			logging.L().Info("fleet.telemetry_optins.org_state_refresh_failed", "err", gerr.Error())
+			return nil
+		}
+		p.fireOnServerState(st)
+		return nil
 	}
 	if err := p.persistConfirmed(level); err != nil {
 		// The push itself succeeded server-side; only the local durability
@@ -156,6 +192,17 @@ func (p *TelemetryOptInPusher) PushWithNotice(ctx context.Context, level Consent
 	}
 	p.fireOnPushed(updates)
 	return nil
+}
+
+func (p *TelemetryOptInPusher) fireOnServerState(st TelemetryOptInsState) {
+	p.mu.Lock()
+	fn := p.onServerState
+	p.mu.Unlock()
+	if fn != nil {
+		fn(st)
+		return
+	}
+	p.fireOnPushed(st.OptIns)
 }
 
 // Reconcile compares wantLevel (the caller's current source of truth —
@@ -182,6 +229,25 @@ func (p *TelemetryOptInPusher) Pending(wantLevel ConsentLevel) bool {
 // confirmed pushed to the fleet store. Empty means never confirmed.
 func (p *TelemetryOptInPusher) ConfirmedLevel() ConsentLevel {
 	return p.confirmedLevel()
+}
+
+// ClearConfirmed forgets the confirmed level, so the next Reconcile pushes
+// the member's tier whatever it is. Called when Fleet stops reporting org
+// control: what Fleet held for this member while the org was in control was
+// the org's setting, not the member's.
+func (p *TelemetryOptInPusher) ClearConfirmed() error {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.path == "" {
+		return nil
+	}
+	if err := os.Remove(p.path); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func (p *TelemetryOptInPusher) client() *Client {
