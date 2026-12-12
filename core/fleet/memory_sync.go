@@ -913,6 +913,11 @@ func (m *MemorySync) noteServerDate(resp *http.Response) {
 
 const memSettingsTTL = 10 * time.Minute
 
+// disableOrgReadTimeout bounds Disable's fresh org-control read, so a slow
+// Fleet never holds a member's turn-off behind the client's 30s-per-attempt
+// retries.
+const disableOrgReadTimeout = 5 * time.Second
+
 func (m *MemorySync) currentSettings(ctx context.Context, force bool) (MemorySyncSettings, error) {
 	m.mu.Lock()
 	if !force && m.settings != nil && m.now().Sub(m.settingsAt) < memSettingsTTL {
@@ -1827,7 +1832,9 @@ func (m *MemorySync) Enable(ctx context.Context, scopes []string, consentVersion
 //
 //  1. local Enabled=false (+ DisablePending) is persisted BEFORE any
 //     request, so whatever fails below, this device never syncs again
-//     until the user re-enables;
+//     until the user re-enables (the one exception: when the persisted
+//     answer is that the org controls sync, a turn-off is expected to be
+//     refused, so a short fresh read comes first; see below);
 //  2. queued forgets are flushed (deleting is always allowed, and a forget
 //     left queued while off would never be sent);
 //  3. PUT enabled=false — a failure returns the error and leaves
@@ -1858,13 +1865,30 @@ func (m *MemorySync) Disable(ctx context.Context, deleteFromFleet bool, confirm 
 	// (no opt-out PUT is sent, the org's setting stands) and follows the org
 	// again once the erase has finished (followOrgControl).
 	//
-	// Org control is read fresh from Fleet (the cached or persisted answer may
-	// be stale in either direction); only if that read fails does the last
-	// persisted answer decide.
-	orgControlled := m.state().OrgControlled
-	if acctErr == nil && m.cfg.Client != nil && !m.cfg.Client.IsNop() {
-		if set, err := m.currentSettings(ctx, true); err == nil {
-			orgControlled = set.OrgControlled
+	// A member's opt-out is never delayed by the network (step 1 above):
+	//   - persisted answer "member-controlled" (every org that doesn't use org
+	//     control): the off is persisted FIRST, then org control is read
+	//     fresh. If Fleet now says the org controls sync, a plain turn-off is
+	//     rolled back and refused; an erase keeps going with no opt-out PUT.
+	//   - persisted answer "org-controlled": nothing is persisted until a
+	//     fresh read (bounded by disableOrgReadTimeout) confirms it, because
+	//     the expected outcome is a refusal; if the read fails or times out,
+	//     the persisted answer decides.
+	prev := m.state()
+	orgControlled := prev.OrgControlled
+	canAsk := acctErr == nil && m.cfg.Client != nil && !m.cfg.Client.IsNop()
+	readOrgControl := func() (bool, bool) {
+		rctx, cancel := context.WithTimeout(ctx, disableOrgReadTimeout)
+		defer cancel()
+		set, err := m.currentSettings(rctx, true)
+		if err != nil {
+			return false, false
+		}
+		return set.OrgControlled, true
+	}
+	if orgControlled && canAsk {
+		if fresh, ok := readOrgControl(); ok {
+			orgControlled = fresh
 		}
 	}
 	if orgControlled && !deleteFromFleet {
@@ -1882,6 +1906,23 @@ func (m *MemorySync) Disable(ctx context.Context, deleteFromFleet bool, confirm 
 		}
 	}); err != nil {
 		return 0, err
+	}
+	if !orgControlled && canAsk {
+		if fresh, ok := readOrgControl(); ok && fresh {
+			// The org took control since this device last asked.
+			if !deleteFromFleet {
+				if err := m.update(func(s *memSyncState) {
+					s.Enabled, s.DisablePending = prev.Enabled, prev.DisablePending
+				}); err != nil {
+					return 0, err
+				}
+				return 0, ErrMemorySyncOrgControlled
+			}
+			// The erase still runs; the org's setting stands, so no opt-out PUT.
+			if err := m.update(func(s *memSyncState) { s.DisablePending = false }); err != nil {
+				return 0, err
+			}
+		}
 	}
 	m.invalidateSettings()
 	m.lanes().RecordOff(LaneMemorySync, "not_opted_in")
