@@ -341,9 +341,26 @@ type modelCallShare struct {
 	// fleetDenied: Fleet's opt-in snapshot lists ModelCallTelemetryClass
 	// opted out.
 	fleetDenied atomic.Bool
+	// orgControlled: the org sets telemetry (owner rule 2026-12-08; Fleet
+	// confirmed model_call_telemetry is in the org's vector, source
+	// org_policy). While set, the member's "Share model-call telemetry"
+	// switch (sinceNS) decides nothing: orgSinceNS does. orgSinceNS is 0
+	// while the org has the class off; while on, the instant it was turned
+	// on, so the org's switch never back-fills either.
+	orgControlled atomic.Bool
+	orgSinceNS    atomic.Int64
 
 	exported atomic.Uint64
 	withheld atomic.Uint64
+}
+
+// sharing reports whether model-call spans are being shared now: the org's
+// setting under org control, otherwise the member's switch.
+func (m *modelCallShare) sharing() bool {
+	if m.orgControlled.Load() {
+		return m.orgSinceNS.Load() != 0
+	}
+	return m.sinceNS.Load() != 0
 }
 
 // admits reports whether s, a model-call span, may leave for Fleet.
@@ -352,6 +369,9 @@ func (m *modelCallShare) admits(s sdktrace.ReadOnlySpan) bool {
 		return false
 	}
 	since := m.sinceNS.Load()
+	if m.orgControlled.Load() {
+		since = m.orgSinceNS.Load()
+	}
 	return since != 0 && !m.fleetDenied.Load() && s.StartTime().UnixNano() >= since
 }
 
@@ -410,6 +430,23 @@ func (p *FleetOTLPPipeline) SetModelCallSharing(on bool) {
 		return
 	}
 	p.modelCalls.sinceNS.CompareAndSwap(0, time.Now().UnixNano())
+}
+
+// SetModelCallOrgControl hands model-call sharing to the org (controlled
+// true) or back to the member's own switch (false). Under org control
+// orgOptedIn is the org vector's model_call_telemetry opted_in: turning it on
+// records "now" (no back-fill), turning it off stops export at the next
+// batch. The member's switch is left as it was underneath.
+func (p *FleetOTLPPipeline) SetModelCallOrgControl(controlled, orgOptedIn bool) {
+	if p == nil {
+		return
+	}
+	if !controlled || !orgOptedIn {
+		p.modelCalls.orgSinceNS.Store(0)
+	} else {
+		p.modelCalls.orgSinceNS.CompareAndSwap(0, time.Now().UnixNano())
+	}
+	p.modelCalls.orgControlled.Store(controlled)
 }
 
 // ModelCallSharing reports whether the opt-in is on.
@@ -698,7 +735,7 @@ func (p *FleetOTLPPipeline) Status() PipelineStatus {
 		ExportsFailed:         p.stats.exportsFailed.Load(),
 		ExportsUnauthorized:   p.stats.exportsUnauthorized.Load(),
 		ExportsIdentityMism:   p.stats.exportsIdentityMism.Load(),
-		ModelCallsShared:      p.modelCalls.sinceNS.Load() != 0,
+		ModelCallsShared:      p.modelCalls.sharing(),
 		ModelCallsExported:    p.modelCalls.exported.Load(),
 		ModelCallsWithheld:    p.modelCalls.withheld.Load(),
 	}

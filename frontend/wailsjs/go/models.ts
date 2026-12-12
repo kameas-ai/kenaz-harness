@@ -8790,6 +8790,9 @@ export namespace settings {
 	    retentionDays: number;
 	    effectiveRetentionDays: number;
 	    shareWithFleet: boolean;
+	    orgControlled?: boolean;
+	    orgShares?: boolean;
+	    orgMessage?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelCallTelemetrySettings(source);
@@ -8801,6 +8804,9 @@ export namespace settings {
 	        this.retentionDays = source["retentionDays"];
 	        this.effectiveRetentionDays = source["effectiveRetentionDays"];
 	        this.shareWithFleet = source["shareWithFleet"];
+	        this.orgControlled = source["orgControlled"];
+	        this.orgShares = source["orgShares"];
+	        this.orgMessage = source["orgMessage"];
 	    }
 	}
 	export class PendingApprovalView {

@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1781,7 +1782,18 @@ func (a *API) GetModelCallTelemetry(_ context.Context) (ModelCallTelemetrySettin
 	if err != nil {
 		return ModelCallTelemetrySettings{}, err
 	}
-	return s.modelCallTelemetry(), nil
+	mc := s.modelCallTelemetry()
+	if a.fleet != nil {
+		a.fleet.mu.RLock()
+		consent := a.fleet.consent
+		a.fleet.mu.RUnlock()
+		if oc := consent.OrgControl(); oc != nil {
+			mc.OrgControlled = true
+			mc.OrgShares = slices.Contains(oc.OptedInClasses, fleet.ModelCallTelemetryClass)
+			mc.OrgMessage = oc.Message
+		}
+	}
+	return mc, nil
 }
 
 // SetModelCallTelemetry validates and persists the three model-call

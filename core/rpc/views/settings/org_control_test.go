@@ -321,3 +321,62 @@ func TestFleetMLStatus_NoOrgControl_NoticeUnchanged(t *testing.T) {
 		t.Errorf("hub = %d items, RequiredCount %d; want 2 and 2", len(h.Items), h.RequiredCount)
 	}
 }
+
+// Model-call sharing under org control (owner rule 2026-12-08; Fleet:
+// model_call_telemetry is in the org's vector, source org_policy): the org's
+// opted_in decides on the device — from a persisted snapshot at boot, and
+// when Fleet's state changes — and the member's switch decides nothing.
+func TestOrgControl_ModelCallSharingFollowsOrg(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := NewFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	consent, err := fleet.NewTelemetryConsent(t.TempDir(), fleet.TierReaderFunc(func() string { return "enterprise" }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	orgOn := append(fleet.TierOptInUpdates(fleet.ConsentFull),
+		fleet.TelemetryOptInItem{Class: fleet.ModelCallTelemetryClass, OptedIn: true})
+	// Persisted org snapshot (model calls on) before the pipeline is wired: boot.
+	if err := consent.SetOrgControl(fleet.NewTelemetryOrgControl(fleet.TelemetryOptInsState{
+		ControlledBy: "org", OptIns: orgOn, Message: orgTelemetryMessage,
+	})); err != nil {
+		t.Fatal(err)
+	}
+	a := NewAPI(store)
+	p := fleet.NewFleetOTLPPipeline(nil)
+	a.SetFleetOTLPPipeline(p, nil, nil, consent)
+	if !p.Status().ModelCallsShared {
+		t.Fatal("org opts model calls in, member switch off: not shared at boot")
+	}
+	mc, err := a.GetModelCallTelemetry(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mc.OrgControlled || !mc.OrgShares || mc.OrgMessage != orgTelemetryMessage || mc.ShareWithFleet {
+		t.Fatalf("view = %+v", mc)
+	}
+
+	// Member turns the switch on; the org turns model calls off: not shared.
+	mc.ShareWithFleet = true
+	if err := a.SetModelCallTelemetry(ctx, mc); err != nil {
+		t.Fatal(err)
+	}
+	orgOff := append(fleet.TierOptInUpdates(fleet.ConsentFull),
+		fleet.TelemetryOptInItem{Class: fleet.ModelCallTelemetryClass, OptedIn: false})
+	a.AdoptTelemetryOptInsState(ctx, fleet.TelemetryOptInsState{ControlledBy: "org", OptIns: orgOff})
+	if p.Status().ModelCallsShared {
+		t.Fatal("org has model calls off, but the member's switch still shares them")
+	}
+
+	// Org releases control: the member's own (on) switch applies again.
+	a.AdoptTelemetryOptInsState(ctx, fleet.TelemetryOptInsState{OptIns: orgOff})
+	if !p.Status().ModelCallsShared {
+		t.Fatal("after release the member's switch is not back in charge")
+	}
+	if mc, _ := a.GetModelCallTelemetry(ctx); mc.OrgControlled || mc.OrgShares || mc.OrgMessage != "" {
+		t.Fatalf("view after release = %+v", mc)
+	}
+}

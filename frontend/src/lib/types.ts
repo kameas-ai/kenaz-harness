@@ -212,6 +212,14 @@ export interface ModelCallTelemetrySettings {
   effectiveRetentionDays: number;
   /** "Share model-call telemetry with Fleet" — default false. */
   shareWithFleet: boolean;
+  /**
+   * Read-only. The org sets telemetry, including model-call sharing (owner
+   * rule 2026-12-08): the member switch decides nothing and is hidden;
+   * `orgShares` is what applies and `orgMessage` is Fleet's text, verbatim.
+   */
+  orgControlled?: boolean;
+  orgShares?: boolean;
+  orgMessage?: string;
 }
 
 /**

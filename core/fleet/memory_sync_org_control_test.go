@@ -192,9 +192,9 @@ func TestMemorySync_OrgControlled_DisableWithEraseRuns(t *testing.T) {
 	}
 }
 
-// The memory-access notice hold (D168(2)) still applies under org control:
-// the owner has not ruled on that notice for org-controlled sync.
-func TestMemorySync_OrgControlled_NoticeStillHolds(t *testing.T) {
+// Owner ruling 2026-12-08 (org control): under org control uploads never
+// wait for the memory-access notice (D168(2)); it is information only.
+func TestMemorySync_OrgControlled_NoticeNeverHolds(t *testing.T) {
 	ctx := context.Background()
 	w := newMemWorld(t)
 	w.fleet.setNotice(testMemoryNotice())
@@ -202,19 +202,51 @@ func TestMemorySync_OrgControlled_NoticeStillHolds(t *testing.T) {
 	d := w.device("devA", 0)
 	d.add("n", memory.ScopeKindLongTerm, "x")
 	d.sync()
-	if !d.ms.state().Enabled {
-		t.Fatal("setup: the device did not follow the org")
+	if !upsertedIDs(w.fleet)["n"] {
+		t.Fatal("an unread memory-access notice held uploads under org control")
 	}
+	if st := d.ms.Status(ctx); st.NoticeHold || st.NoticeHoldReason != "" {
+		t.Fatalf("status reports a hold under org control: hold %v reason %q", st.NoticeHold, st.NoticeHoldReason)
+	}
+}
+
+// A device already held (member-controlled, notice unread) is released the
+// moment the org takes control: Status reports no hold and the note uploads.
+func TestMemorySync_OrgControlTakesOver_HoldReleased(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	w.fleet.setNotice(testMemoryNotice())
+	d := w.device("devA", 0)
+	d.enable()
+	d.add("n", memory.ScopeKindLongTerm, "x")
+	d.sync()
+	if st := d.ms.Status(ctx); !st.NoticeHold {
+		t.Fatal("setup: not held without org control")
+	}
+	setOrgControlled(w, true)
+	if st := d.ms.Status(ctx); st.NoticeHold || st.NoticeHoldReason != "" {
+		t.Fatalf("status still reports the hold under org control: hold %v reason %q", st.NoticeHold, st.NoticeHoldReason)
+	}
+	d.sync()
+	if !upsertedIDs(w.fleet)["n"] {
+		t.Fatal("the held note did not upload once the org took control")
+	}
+}
+
+// Without org control the hold still applies, unchanged.
+func TestMemorySync_NoOrgControl_NoticeStillHolds(t *testing.T) {
+	ctx := context.Background()
+	w := newMemWorld(t)
+	w.fleet.setNotice(testMemoryNotice())
+	d := w.device("devA", 0)
+	d.enable()
+	d.add("n", memory.ScopeKindLongTerm, "x")
+	d.sync()
 	if upsertedIDs(w.fleet)["n"] {
-		t.Fatal("an unread memory-access notice did not hold uploads under org control")
+		t.Fatal("an unread memory-access notice did not hold uploads without org control")
 	}
 	if st := d.ms.Status(ctx); !st.NoticeHold || st.NoticeHoldReason != NoticeHoldUnread {
 		t.Fatalf("status = hold %v reason %q", st.NoticeHold, st.NoticeHoldReason)
-	}
-	ackAs(t, d, NoticeActionAck)
-	d.sync()
-	if !upsertedIDs(w.fleet)["n"] {
-		t.Fatal("after the ack the held note must push")
 	}
 }
 

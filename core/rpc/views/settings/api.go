@@ -1062,6 +1062,14 @@ type ModelCallTelemetrySettings struct {
 	// ShareWithFleet is "Share model-call telemetry with Fleet" (default
 	// false).
 	ShareWithFleet bool `json:"shareWithFleet"`
+	// OrgControlled: the org sets telemetry, including model-call sharing
+	// (owner rule 2026-12-08). ShareWithFleet then decides nothing and the
+	// panel hides it; OrgShares is what applies. Read-only (ignored on Set).
+	OrgControlled bool `json:"orgControlled,omitempty"`
+	// OrgShares is the org vector's model_call_telemetry opted_in.
+	OrgShares bool `json:"orgShares,omitempty"`
+	// OrgMessage is Fleet's telemetry message, shown verbatim.
+	OrgMessage string `json:"orgMessage,omitempty"`
 }
 
 // FleetDeviceNameSettings is the wire shape of Settings › Account › Device

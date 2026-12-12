@@ -783,9 +783,10 @@ func (m *MemorySync) cycle(ctx context.Context) error {
 	// D168(2): while Fleet serves a memory-access notice this org has not
 	// seen, upserts wait on this device. Forgets still go. With nothing
 	// registered (404) this is always false and push is unchanged.
-	// The hold applies under org control too: the owner has not ruled on
-	// the memory-access notice (D168(2)) for org-controlled sync.
-	return m.push(ctx, set, m.memoryNoticeHeld(ctx))
+	// Owner ruling 2026-12-08 (org control): under org control the
+	// memory-access notice (D168(2)) never holds uploads. It may still be
+	// shown, and an ack recorded, for information only.
+	return m.push(ctx, set, !set.OrgControlled && m.memoryNoticeHeld(ctx))
 }
 
 // followOrgControl turns sync on for a locally-off device when Fleet says the
@@ -1716,6 +1717,11 @@ func (m *MemorySync) Status(ctx context.Context) MemorySyncStatus {
 	}
 	out.Fleet = &set
 	out.OrgControlled = set.OrgControlled
+	if set.OrgControlled {
+		// Owner ruling 2026-12-08 (org control): the memory-access notice
+		// never gates under org control, so no hold is reported.
+		out.NoticeHold, out.NoticeHoldReason = false, ""
+	}
 	fleetScopes := enabledScopes(set)
 	countOlder(func(kind string) bool { return fleetScopes[kind] })
 	// Fleet's opt-in is user-level. A disable elsewhere reaches this device

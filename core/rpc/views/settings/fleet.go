@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"sync"
 	"testing"
@@ -490,6 +491,10 @@ func (a *API) SetFleetOTLPPipeline(
 	a.fleet.telemetryRes = startupRes
 	a.fleet.tpFunc = tpFunc
 	a.fleet.consent = consent
+	// A persisted org-control snapshot decides model-call sharing from boot.
+	if p != nil {
+		p.SetModelCallOrgControl(modelCallOrgControl(consent))
+	}
 
 	// The usage lifecycle: one emitter (consent-routed, closed vocabulary)
 	// and one tracker over it. A nil pipeline or consent yields a nil
@@ -831,6 +836,7 @@ func (a *API) applyTelemetryOrgControl(ctx context.Context, st fleet.TelemetryOp
 	if err := consent.SetOrgControl(fleet.NewTelemetryOrgControl(st)); err != nil {
 		logging.L().Warn("fleet.telemetry_org_control.persist_failed", "err", err.Error())
 	}
+	a.syncModelCallOrgControl()
 	now := st.OrgControlled()
 	if now != was {
 		logging.L().Info("fleet.telemetry_org_control.changed", "org_controlled", now)
@@ -840,6 +846,29 @@ func (a *API) applyTelemetryOrgControl(ctx context.Context, st fleet.TelemetryOp
 			logging.L().Warn("fleet.telemetry_org_control.clear_confirmed_failed", "err", err.Error())
 		}
 		a.retryPendingTelemetryOptInPush(ctx)
+	}
+}
+
+// modelCallOrgControl reads, from the org-control snapshot, whether the org
+// decides model-call sharing and whether its vector opts
+// model_call_telemetry in (Fleet: source org_policy, per org and tier).
+func modelCallOrgControl(consent *fleet.TelemetryConsent) (controlled, optedIn bool) {
+	oc := consent.OrgControl()
+	if oc == nil {
+		return false, false
+	}
+	return true, slices.Contains(oc.OptedInClasses, fleet.ModelCallTelemetryClass)
+}
+
+// syncModelCallOrgControl hands model-call sharing to the org, or back to the
+// member's switch, on the live span lane.
+func (a *API) syncModelCallOrgControl() {
+	a.fleet.mu.RLock()
+	consent := a.fleet.consent
+	pipeline := a.fleet.otlpPipeline
+	a.fleet.mu.RUnlock()
+	if pipeline != nil {
+		pipeline.SetModelCallOrgControl(modelCallOrgControl(consent))
 	}
 }
 
@@ -858,6 +887,7 @@ func (a *API) clearTelemetryOrgControl() {
 	if err := consent.SetOrgControl(nil); err != nil {
 		logging.L().Warn("fleet.telemetry_org_control.clear_failed", "err", err.Error())
 	}
+	a.syncModelCallOrgControl()
 }
 
 // retryPendingTelemetryOptInPush re-attempts a tier-implied opt-in push that
