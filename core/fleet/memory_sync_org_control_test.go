@@ -9,8 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"slices"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kameas-ai/kenaz-harness/core/memory"
 )
@@ -337,6 +340,100 @@ func TestMemorySync_DisableReadsOrgControlFresh(t *testing.T) {
 			t.Fatalf("err = %v, want ErrMemorySyncOrgControlled from the persisted answer", err)
 		}
 	})
+}
+
+// A member's opt-out is persisted before any request when the persisted
+// answer is member-controlled: with the org-control read held in flight, the
+// state on disk is already off, so quitting the app in that window cannot
+// lose the opt-out.
+func TestMemorySync_DisablePersistsOffBeforeAnyRequest(t *testing.T) {
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	w.fleet.mu.Lock()
+	w.fleet.onSettingsGet = func() {
+		once.Do(func() { close(entered) })
+		<-release
+	}
+	w.fleet.mu.Unlock()
+	reqsBefore := func() int { w.fleet.mu.Lock(); defer w.fleet.mu.Unlock(); return w.fleet.requests }()
+	done := make(chan error, 1)
+	go func() {
+		_, err := d.ms.Disable(context.Background(), false, "")
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("Disable returned (%v) without reading org control", err)
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("Disable never reached Fleet")
+	}
+	raw, err := os.ReadFile(MemorySyncStatePath(d.dir))
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	var onDisk memSyncState
+	if err := json.Unmarshal(raw, &onDisk); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	if onDisk.Enabled || !onDisk.DisablePending {
+		close(release)
+		t.Fatalf("opt-out not persisted before the first request: %+v", onDisk.memSyncAccountState)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	w.fleet.mu.Lock()
+	reqs := w.fleet.reqLog[reqsBefore:]
+	w.fleet.onSettingsGet = nil
+	w.fleet.mu.Unlock()
+	if len(reqs) == 0 || reqs[0] != "GET /api/v1/memory/settings" {
+		t.Fatalf("first request = %v, want the org-control read", reqs)
+	}
+	if st := d.ms.state(); st.Enabled || st.DisablePending {
+		t.Fatalf("after Disable: %+v", st.memSyncAccountState)
+	}
+	if got := putLog(w); !slices.Contains(got, false) {
+		t.Fatalf("no PUT enabled=false: %v", got)
+	}
+}
+
+// The persisted answer is org-controlled and Fleet never answers: Disable
+// gives up on the fresh read after disableOrgReadTimeout and the persisted
+// answer decides, instead of waiting out the client's retries.
+func TestMemorySync_DisableOrgReadBounded(t *testing.T) {
+	w := newMemWorld(t)
+	d := w.device("devA", 0)
+	d.enable()
+	if err := d.ms.update(func(s *memSyncState) { s.OrgControlled = true }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	release := make(chan struct{})
+	w.fleet.mu.Lock()
+	w.fleet.onSettingsGet = func() { <-release }
+	w.fleet.mu.Unlock()
+	start := time.Now()
+	_, err := d.ms.Disable(ctx, false, "")
+	elapsed := time.Since(start)
+	close(release)
+	if !errors.Is(err, ErrMemorySyncOrgControlled) {
+		t.Fatalf("err = %v, want ErrMemorySyncOrgControlled from the persisted answer", err)
+	}
+	if elapsed > disableOrgReadTimeout+3*time.Second {
+		t.Fatalf("Disable took %v; the org-control read is not bounded", elapsed)
+	}
+	if !d.ms.state().Enabled {
+		t.Fatal("refused turn-off changed state")
+	}
 }
 
 // Without org_controlled (an older Fleet) nothing changes: an unconfirmed

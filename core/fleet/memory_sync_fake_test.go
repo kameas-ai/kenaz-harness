@@ -94,6 +94,10 @@ type fakeMemoryFleet struct {
 	// #663-#665): settings carry org_controlled + enabled_reason, and a
 	// member's PUT enabled=false is answered 200 without changing anything.
 	orgControlled bool
+	// onSettingsGet, when set, runs on every GET /settings before it is
+	// answered (with the fake's lock held); a test can block it to hold the
+	// request in flight.
+	onSettingsGet func()
 
 	// notice models Fleet's person-view notice registry for the
 	// memory-access family on kenaz-harness (contract-harness-sync §17).
@@ -353,6 +357,9 @@ func (f *fakeMemoryFleet) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/v1/memory/settings":
+		if f.onSettingsGet != nil {
+			f.onSettingsGet()
+		}
 		writeJSON(w, 200, f.settingsLocked())
 	case r.Method == http.MethodPut && r.URL.Path == "/api/v1/memory/settings" && f.failPut > 0:
 		f.failPut--
