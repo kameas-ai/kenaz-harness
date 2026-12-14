@@ -83,7 +83,9 @@ type RunResult struct {
 // (legacy path; used by unit tests that drive Run directly).
 //
 // ExitCode reflects the OS exit status: 0 on success, the program's
-// exit status on failure, or -1 if the process could not be started.
+// exit status on failure, or -1 on cancellation, startup or capture failure.
+// On Unix a surviving pipe writer gets one second after the leader exits
+// before Run closes the pipes and reports an incomplete capture.
 func Run(ctx context.Context, opts RunOpts) (RunResult, error) {
 	if opts.CommandLine == "" && len(opts.Argv) == 0 {
 		return RunResult{}, errors.New("bash: Run: empty argv")
@@ -109,6 +111,7 @@ func Run(ctx context.Context, opts RunOpts) (RunResult, error) {
 	} else {
 		cmd = exec.CommandContext(ctx, opts.Argv[0], opts.Argv[1:]...)
 	}
+	configureForeground(cmd)
 	cmd.Dir = opts.Cwd
 	// nil opts.Env inherits the process env; either way the per-session
 	// secrets (childenv.Denied) are removed.
@@ -122,42 +125,40 @@ func Run(ctx context.Context, opts RunOpts) (RunResult, error) {
 	err := cmd.Run()
 	duration := time.Since(start)
 
-	exitCode := 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			// Includes context-cancellation, shell not found, etc.
-			// Caller surfaces these as failed runs with exit -1.
-			//
-			// The label uses LogCommandLine (pre-substitution) in
-			// preference to CommandLine (which may carry resolved
-			// @secret: plaintext) — see the LogCommandLine doc comment.
-			label := opts.LogCommandLine
-			if label == "" {
-				label = opts.CommandLine
-			}
-			if label == "" && len(opts.Argv) > 0 {
-				label = opts.Argv[0]
-			}
-			return RunResult{
-				Stdout:    stdout.bytes(),
-				Stderr:    stderr.bytes(),
-				ExitCode:  -1,
-				Truncated: stdout.truncated || stderr.truncated,
-				Duration:  duration,
-			}, fmt.Errorf("bash: run %q: %w", label, err)
-		}
-	}
-
-	return RunResult{
+	result := RunResult{
 		Stdout:    stdout.bytes(),
 		Stderr:    stderr.bytes(),
-		ExitCode:  exitCode,
 		Truncated: stdout.truncated || stderr.truncated,
 		Duration:  duration,
-	}, nil
+	}
+	// The leader can exit successfully before the deadline while its
+	// output pipes are still draining. Check the context even on success.
+	if cause := ctx.Err(); cause != nil {
+		result.ExitCode = -1
+		return result, cause
+	}
+	if err == nil {
+		return result, nil
+	}
+	result.ExitCode = -1
+	if errors.Is(err, exec.ErrWaitDelay) {
+		return result, err
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		result.ExitCode = exitErr.ExitCode()
+		return result, nil
+	}
+
+	// Prefer the pre-substitution label so errors never echo resolved secrets.
+	label := opts.LogCommandLine
+	if label == "" {
+		label = opts.CommandLine
+	}
+	if label == "" && len(opts.Argv) > 0 {
+		label = opts.Argv[0]
+	}
+	return result, fmt.Errorf("bash: run %q: %w", label, err)
 }
 
 // capWriter is an io.Writer that buffers up to max bytes and drops
