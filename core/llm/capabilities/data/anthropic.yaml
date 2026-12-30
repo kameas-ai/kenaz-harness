@@ -59,6 +59,10 @@ tiers:
     tier: medium
   - match: "claude-opus-*"
     tier: large
+  - match: "claude-fable-*"
+    tier: large
+  - match: "claude-mythos-*"
+    tier: large
   - match: "claude-3-5-haiku*"
     tier: small
   - match: "claude-3-5-sonnet*"
@@ -70,7 +74,22 @@ tiers:
   - match: "claude-3-opus*"
     tier: large
 models:
-  - match: "claude-sonnet-*"
+  # Request shape by model (adaptive_thinking), checked 2026-12-30 against
+  # platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration:
+  #   ""        manual thinking (budget_tokens), sampling knobs, forced
+  #             tool_choice. Claude 4.6 and earlier.
+  #   "opt_in"  adaptive thinking only, off unless requested. Opus 4.7 / 4.8.
+  #   "default" adaptive thinking only, on even when not requested.
+  #             Claude 5 and later.
+  # Both adaptive modes reject budget_tokens and sampling knobs; the newest
+  # models also reject a forced tool_choice. First match wins: the older
+  # families are named and the family catch-all gets the newest shape, so a
+  # model released after this file is sent the request current models accept.
+  # reasoning_style stays token_budget: that is the unit of the reasoning
+  # dial, and the Anthropic adapter turns the budget into an effort level.
+  # context_window stays at 200000 although these models take 1M: raising it
+  # moves the point where compaction starts, which is its own decision.
+  - match: "claude-sonnet-3*"
     streaming: true
     tool_calling: true
     vision: true
@@ -91,7 +110,100 @@ models:
     max_document_bytes: 33554432
     max_image_count_per_message: 100
     max_document_pages: 100
-  - match: "claude-opus-*"
+  - match: "claude-sonnet-4*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 64000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+  - match: "claude-sonnet-*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+    adaptive_thinking: "default"
+    top_k: false
+    top_p: false
+  - match: "claude-opus-4-7*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+    adaptive_thinking: "opt_in"
+    top_k: false
+    top_p: false
+  - match: "claude-opus-4-8*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+    adaptive_thinking: "opt_in"
+    top_k: false
+    top_p: false
+  - match: "claude-opus-3*"
     streaming: true
     tool_calling: true
     vision: true
@@ -112,7 +224,52 @@ models:
     max_document_bytes: 33554432
     max_image_count_per_message: 100
     max_document_pages: 100
-  - match: "claude-haiku-*"
+  - match: "claude-opus-4*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 32000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+  - match: "claude-opus-*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+    adaptive_thinking: "default"
+    top_k: false
+    top_p: false
+  - match: "claude-haiku-3*"
     streaming: true
     tool_calling: true
     vision: true
@@ -127,6 +284,89 @@ models:
     document_input: false
     max_image_bytes: 5242880
     max_image_count_per_message: 20
+  - match: "claude-haiku-4*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: false
+    json_mode: true
+    reasoning: false
+    cancellation: true
+    usage_reporting: true
+    context_window: 200000
+    max_output_tokens: 16000
+    image_input: true
+    document_input: false
+    max_image_bytes: 5242880
+    max_image_count_per_message: 20
+  - match: "claude-haiku-*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: false
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    structured_output: true
+    cancellation: true
+    usage_reporting: true
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: false
+    max_image_bytes: 5242880
+    max_image_count_per_message: 20
+    adaptive_thinking: "default"
+    top_k: false
+    top_p: false
+  - match: "claude-fable-*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+    adaptive_thinking: "default"
+    top_k: false
+    top_p: false
+  - match: "claude-mythos-*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: true
+    json_mode: true
+    reasoning: true
+    reasoning_style: "token_budget"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 200000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: true
+    max_image_bytes: 5242880
+    max_document_bytes: 33554432
+    max_image_count_per_message: 100
+    max_document_pages: 100
+    adaptive_thinking: "default"
+    top_k: false
+    top_p: false
   - match: "claude-3-5-sonnet*"
     streaming: true
     tool_calling: true

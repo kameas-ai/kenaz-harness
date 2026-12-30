@@ -276,6 +276,9 @@ func (a *Adapter) ApplyResponseFormat(req *llm.GenerationRequest, wireBody map[s
 			wireBody["system"] = strings.TrimPrefix(jsonInstruction, "\n\n")
 		}
 	case "json_schema":
+		if model, _ := wireBody["model"].(string); adaptiveThinking(model) != capabilities.AdaptiveThinkingNone {
+			return applySchemaUnforced(wireBody, rf.Schema, "_structured_output")
+		}
 		// Parse the schema; default to open object schema if nil.
 		var schema any = map[string]any{"type": "object"}
 		if len(rf.Schema) > 0 {
@@ -490,12 +493,17 @@ func buildRequestBodyAt(req llm.GenerationRequest, prof llm.ProviderProfile, lev
 	}
 	out["max_tokens"] = maxTokens
 
-	// Optional sampling knobs surfaced through Params.
-	for _, key := range []string{"temperature", "top_p", "top_k"} {
-		if v, ok := req.Params[key]; ok {
-			out[key] = v
-		} else if v, ok := prof.Defaults[key]; ok {
-			out[key] = v
+	adaptive := adaptiveThinking(prof.Model)
+
+	// Optional sampling knobs surfaced through Params. Adaptive-thinking
+	// models reject them.
+	if adaptive == capabilities.AdaptiveThinkingNone {
+		for _, key := range []string{"temperature", "top_p", "top_k"} {
+			if v, ok := req.Params[key]; ok {
+				out[key] = v
+			} else if v, ok := prof.Defaults[key]; ok {
+				out[key] = v
+			}
 		}
 	}
 
@@ -513,8 +521,11 @@ func buildRequestBodyAt(req llm.GenerationRequest, prof llm.ProviderProfile, lev
 	// refuses the request before the adapter is ever called when the
 	// model's capability record has reasoning=false — mirroring how
 	// azure/adapter.go and gemini/wire.go wire req.Reasoning without an
-	// inline capability check of their own.
-	if req.Reasoning != nil && req.Reasoning.Enabled && req.Reasoning.BudgetTokens > 0 {
+	// inline capability check of their own. Models that only take adaptive
+	// thinking go through applyAdaptiveThinking instead.
+	if adaptive != capabilities.AdaptiveThinkingNone {
+		applyAdaptiveThinking(out, req.Reasoning, adaptive, maxTokens, modelMaxOutput(prof.Model))
+	} else if req.Reasoning != nil && req.Reasoning.Enabled && req.Reasoning.BudgetTokens > 0 {
 		budget, mt := thinkingBudget(req.Reasoning.BudgetTokens, maxTokens, modelMaxOutput(prof.Model))
 		if budget > 0 {
 			maxTokens = mt
@@ -727,6 +738,9 @@ func applyJSONModeAnthropic(jm *llm.JSONModeSpec, wireBody map[string]any) error
 	toolName := "_structured_output"
 	if jm.Name != "" {
 		toolName = "_" + jm.Name
+	}
+	if model, _ := wireBody["model"].(string); adaptiveThinking(model) != capabilities.AdaptiveThinkingNone {
+		return applySchemaUnforced(wireBody, jm.Schema, toolName)
 	}
 	syntheticTool := map[string]any{
 		"name":         toolName,
