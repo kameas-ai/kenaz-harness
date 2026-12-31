@@ -158,11 +158,19 @@ func walkDirHandle(dir *os.File, dirPath string, skip func(*os.File, string) boo
 // through. The rename is atomic on POSIX (same directory); Windows has
 // weaker rename semantics but is still better than truncate+write.
 func atomicWrite(path string, data []byte, mode fs.FileMode) error {
+	return atomicWriteVersion(path, data, mode, nil)
+}
+
+// Only unconditional writes may create missing parent directories.
+func atomicWriteVersion(path string, data []byte, mode fs.FileMode, expected *editVersion) error {
 	path = filepath.Clean(path)
-	dir, err := openDirNoFollow(filepath.Dir(path), true)
+	dir, err := openDirNoFollow(filepath.Dir(path), expected == nil)
 	if err != nil {
 		if errors.Is(err, ErrPathChanged) {
 			return err
+		}
+		if expected != nil {
+			return errEditConflict
 		}
 		return fmt.Errorf("mkdir: %w", err)
 	}
@@ -208,6 +216,12 @@ func atomicWrite(path string, data []byte, mode fs.FileMode) error {
 	}
 	if beforeRename != nil {
 		beforeRename()
+	}
+	lock := commitLock(path)
+	lock.Lock()
+	defer lock.Unlock()
+	if expected != nil && !expected.matches(dir, base) {
+		return errEditConflict
 	}
 	if err := renameInDir(dir, tmpName, base); err != nil {
 		if errors.Is(err, ErrPathChanged) {
