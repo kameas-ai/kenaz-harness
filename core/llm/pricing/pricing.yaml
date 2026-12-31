@@ -27,6 +27,94 @@ entries:
     cached_input_per_1m_usd: 0.50
     cached_input_write_per_1m_usd: 6.25
 
+  # Claude 4.7 and later: platform.claude.com/docs/en/about-claude/pricing,
+  # read 2026-12-30. First match wins, so point releases precede the family
+  # row. Haiku 5.5 costs five times as much on prompts over 100,000 tokens;
+  # this table has one rate per model and carries the lower one.
+  - provider_kind: anthropic
+    model_pattern: "claude-opus-4-7*"
+    input_per_1m_usd: 5.00
+    output_per_1m_usd: 25.00
+    cached_input_per_1m_usd: 0.50
+    cached_input_write_per_1m_usd: 6.25
+
+  - provider_kind: anthropic
+    model_pattern: "claude-opus-4-8*"
+    input_per_1m_usd: 5.00
+    output_per_1m_usd: 25.00
+    cached_input_per_1m_usd: 0.50
+    cached_input_write_per_1m_usd: 6.25
+
+  - provider_kind: anthropic
+    model_pattern: "claude-opus-5-5*"
+    input_per_1m_usd: 4.00
+    output_per_1m_usd: 20.00
+    cached_input_per_1m_usd: 0.20
+    cached_input_write_per_1m_usd: 5.00
+
+  - provider_kind: anthropic
+    model_pattern: "claude-opus-5-6*"
+    input_per_1m_usd: 4.00
+    output_per_1m_usd: 20.00
+    cached_input_per_1m_usd: 0.20
+    cached_input_write_per_1m_usd: 5.00
+
+  - provider_kind: anthropic
+    model_pattern: "claude-opus-5*"
+    input_per_1m_usd: 5.00
+    output_per_1m_usd: 25.00
+    cached_input_per_1m_usd: 0.50
+    cached_input_write_per_1m_usd: 6.25
+
+  - provider_kind: anthropic
+    model_pattern: "claude-sonnet-5-5*"
+    input_per_1m_usd: 2.00
+    output_per_1m_usd: 10.00
+    cached_input_per_1m_usd: 0.10
+    cached_input_write_per_1m_usd: 2.50
+
+  - provider_kind: anthropic
+    model_pattern: "claude-sonnet-5-6*"
+    input_per_1m_usd: 2.00
+    output_per_1m_usd: 10.00
+    cached_input_per_1m_usd: 0.10
+    cached_input_write_per_1m_usd: 2.50
+
+  - provider_kind: anthropic
+    model_pattern: "claude-sonnet-5*"
+    input_per_1m_usd: 2.00
+    output_per_1m_usd: 10.00
+    cached_input_per_1m_usd: 0.20
+    cached_input_write_per_1m_usd: 2.50
+
+  - provider_kind: anthropic
+    model_pattern: "claude-haiku-5-5*"
+    input_per_1m_usd: 0.10
+    output_per_1m_usd: 0.50
+    cached_input_per_1m_usd: 0.01
+    cached_input_write_per_1m_usd: 0.125
+
+  - provider_kind: anthropic
+    model_pattern: "claude-fable-5-2*"
+    input_per_1m_usd: 8.00
+    output_per_1m_usd: 40.00
+    cached_input_per_1m_usd: 0.20
+    cached_input_write_per_1m_usd: 10.00
+
+  - provider_kind: anthropic
+    model_pattern: "claude-fable-5-1*"
+    input_per_1m_usd: 10.00
+    output_per_1m_usd: 50.00
+    cached_input_per_1m_usd: 0.25
+    cached_input_write_per_1m_usd: 12.50
+
+  - provider_kind: anthropic
+    model_pattern: "claude-fable-5*"
+    input_per_1m_usd: 10.00
+    output_per_1m_usd: 50.00
+    cached_input_per_1m_usd: 1.00
+    cached_input_write_per_1m_usd: 12.50
+
   - provider_kind: anthropic
     model_pattern: "claude-haiku-4-5*"
     input_per_1m_usd: 1.00

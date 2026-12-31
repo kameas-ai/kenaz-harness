@@ -113,6 +113,10 @@ type modelEntry struct {
 	// "" | "none" | "effort_string" | "token_budget" | "both". Empty string
 	// means "row doesn't override" — inherit the provider-level default.
 	ReasoningStyle string `yaml:"reasoning_style"`
+	// AdaptiveThinking is how the model takes thinking on Anthropic's
+	// Messages API: AdaptiveThinkingNone, AdaptiveThinkingOptIn or
+	// AdaptiveThinkingDefault. See Catalog.AdaptiveThinking.
+	AdaptiveThinking string `yaml:"adaptive_thinking"`
 
 	// Attachment limits (multimodal-io-01KQ8TDF FR-005).
 	// 0 / nil / empty means "use provider default".
@@ -441,6 +445,31 @@ func (c *Catalog) MaxOutputTokens(provider, model string) int {
 		}
 	}
 	return 0
+}
+
+// Values of the adaptive_thinking capability row.
+const (
+	// AdaptiveThinkingNone: the model takes a manual thinking budget.
+	AdaptiveThinkingNone = ""
+	// AdaptiveThinkingOptIn: adaptive only, off unless the request asks.
+	AdaptiveThinkingOptIn = "opt_in"
+	// AdaptiveThinkingDefault: adaptive only, on when the request is silent.
+	AdaptiveThinkingDefault = "default"
+)
+
+// AdaptiveThinking returns the adaptive_thinking value of the first row
+// matching (provider, model), or AdaptiveThinkingNone when none matches.
+func (c *Catalog) AdaptiveThinking(provider, model string) string {
+	spec, ok := c.specs[resolveProvider(provider)]
+	if !ok {
+		return AdaptiveThinkingNone
+	}
+	for _, m := range spec.Models {
+		if matchGlob(m.Match, model) {
+			return m.AdaptiveThinking
+		}
+	}
+	return AdaptiveThinkingNone
 }
 
 // Tier returns the curated size-tier ("small" | "medium" | "large") for

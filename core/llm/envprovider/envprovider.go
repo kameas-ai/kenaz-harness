@@ -101,9 +101,10 @@ var Detections = []Detection{
 // OpenRouter moved from anthropic/claude-sonnet-4.5 to
 // anthropic/claude-sonnet-4.6 on 2026-12-01: Anthropic retired Sonnet 4.5
 // on 2026-11-30, and the 4.6 id was confirmed on openrouter.ai's model page
-// that day. Both kinds use Sonnet 4.6 rather than 5.5 because the Anthropic
-// adapter still sends budget_tokens, sampling params and forced
-// tool_choice, which 4.6 accepts and 5.5 rejects.
+// that day. Both kinds stay on Sonnet 4.6, which Anthropic may retire from
+// 2027-02-17. The Anthropic adapter can now send the request Claude 5 models
+// accept (core/llm/anthropic/adaptive.go); moving the default waits for a
+// live run against one.
 //
 // OpenAI moved from gpt-4o to gpt-6-luna on 2026-12-05 (HARNESSBE-005):
 // OpenAI's deprecations page lists every gpt-4o snapshot for shutdown on
