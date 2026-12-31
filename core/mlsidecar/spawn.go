@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // RootEnvVar is the environment variable the harness sets on the engine
@@ -135,7 +137,7 @@ func (p ProcessSpawner) Spawn(_ context.Context, exePath string, port int) (int,
 	}
 	cmd := exec.Command(exePath, args...)
 	cmd.Dir = filepath.Dir(exePath)
-	cmd.Env = p.Env(os.Environ())
+	cmd.Env = p.Env(childenv.Environ())
 	cmd.Stdin = nil
 	cmd.Stdout = logf
 	cmd.Stderr = logf

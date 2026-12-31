@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -58,20 +59,46 @@ func NewProber(httpc *http.Client) *Prober {
 }
 
 const probeStepTimeout = 5 * time.Second
-const probeModel = "gpt-3.5-turbo" // fallback when ProbeRequest.Model is empty
+
+// ErrProbeModelRequired means the probe had no model to test with: none was
+// given and the endpoint's /models listed none (HARNESSBE-007). The probe
+// used to fall back to "gpt-3.5-turbo", which OpenAI shut down on
+// 2026-10-23 and most OpenAI-compatible servers never served, so every
+// capability came back false or unknown for a reason that had nothing to
+// do with the endpoint.
+var ErrProbeModelRequired = errors.New("custom-openai probe: no model to probe with; enter a model id (the endpoint's /models listed none)")
+
+// probeModelFor returns req.Model, or the first model the endpoint lists.
+func (p *Prober) probeModelFor(ctx context.Context, req ProbeRequest) (string, error) {
+	if m := strings.TrimSpace(req.Model); m != "" {
+		return m, nil
+	}
+	lctx, cancel := context.WithTimeout(ctx, probeStepTimeout)
+	defer cancel()
+	models, err := (&Adapter{httpc: p.httpc}).ListModelsForEndpoint(lctx, req.BaseURL, req.AuthScheme, req.AuthHeader, req.Cred)
+	var authErr *llm.ErrAuth
+	if errors.As(err, &authErr) {
+		// A rejected credential is the answer, not a missing model.
+		return "", fmt.Errorf("custom-openai probe: auth failed (status=%d)", authErr.Status)
+	}
+	if err != nil || len(models) == 0 {
+		return "", ErrProbeModelRequired
+	}
+	return models[0].ID, nil
+}
 
 // Probe executes the full three-step probe and returns a ProbeResult.
 // The ctx should have a deadline of at most 15s.
 func (p *Prober) Probe(ctx context.Context, req ProbeRequest) ProbeResult {
 	matrix := NewCapabilityMatrix(req.BaseURL)
 
-	model := req.Model
-	if model == "" {
-		model = probeModel
-	}
 	chatURL, err := ChatEndpoint(req.BaseURL)
 	if err != nil {
 		return ProbeResult{Matrix: matrix, Err: fmt.Errorf("custom-openai probe: %w", err)}
+	}
+	model, err := p.probeModelFor(ctx, req)
+	if err != nil {
+		return ProbeResult{Matrix: matrix, Err: err}
 	}
 
 	// Step 1: Auth + streaming check.

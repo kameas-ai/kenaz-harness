@@ -81,7 +81,7 @@ watch(
 // ── formatting helpers ─────────────────────────────────────────────────
 
 function statusPillClass(status: RunState['status']): string {
-  if (status === 'running') return 'bg-accent-glow text-accent';
+  if (status === 'running') return 'bg-accent-glow text-accent-text';
   if (status === 'done')    return 'bg-surface-2 text-signal-ok';
   return 'bg-surface-2 text-signal-danger';
 }
@@ -92,10 +92,10 @@ function statusPillLabel(status: RunState['status']): string {
 }
 
 function stepStatusClass(status: StepProgress['status']): string {
-  if (status === 'running') return 'text-accent';
+  if (status === 'running') return 'text-accent-text';
   if (status === 'done')    return 'text-signal-ok';
   if (status === 'failed')  return 'text-signal-danger';
-  if (status === 'skipped') return 'text-ink-dim';
+  if (status === 'skipped') return 'text-ink-subtle';
   return 'text-ink-muted';
 }
 
@@ -131,7 +131,7 @@ function fmtAbsolute(iso: string): string {
     <!-- ── Execution history section ─────────────────────────────── -->
     <section class="mb-8" data-testid="runs-history-section">
       <h3
-        class="font-ui text-[11px] uppercase tracking-[0.18em] text-ink-subtle mb-3"
+        class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle mb-3"
         data-testid="runs-history-heading"
       >
         Execution History
@@ -176,7 +176,7 @@ function fmtAbsolute(iso: string): string {
                   {{ run.workflowName }}
                 </span>
                 <span
-                  class="font-mono text-xs text-ink-dim truncate block mt-0.5"
+                  class="font-mono text-xs text-ink-subtle truncate block mt-0.5"
                   :data-testid="`runs-history-runid-${run.runId}`"
                 >
                   {{ run.runId }}
@@ -186,14 +186,14 @@ function fmtAbsolute(iso: string): string {
               <!-- Status pill + started-at (FR-001) -->
               <div class="flex items-center gap-3 shrink-0">
                 <span
-                  class="font-ui text-xs text-ink-dim"
+                  class="font-ui text-xs text-ink-subtle"
                   :title="fmtAbsolute(run.startedAt)"
                   :data-testid="`runs-history-started-${run.runId}`"
                 >
                   {{ startedAgo(run.startedAt) }}
                 </span>
                 <span
-                  class="rounded-sm px-1.5 py-0.5 font-ui text-[11px] uppercase tracking-[0.14em]"
+                  class="rounded-sm px-1.5 py-0.5 font-ui text-caption uppercase tracking-eyebrow"
                   :class="statusPillClass(run.status)"
                   :data-testid="`runs-history-pill-${run.runId}`"
                 >
@@ -246,7 +246,7 @@ function fmtAbsolute(iso: string): string {
                     <span class="font-ui text-xs text-ink-muted">({{ step.kind }})</span>
                   </span>
                   <span
-                    class="font-ui text-xs uppercase tracking-[0.14em]"
+                    class="font-ui text-xs uppercase tracking-eyebrow"
                     :class="stepStatusClass(step.status)"
                     :data-testid="`runs-history-step-status-${run.runId}-${step.name}`"
                   >
@@ -264,7 +264,7 @@ function fmtAbsolute(iso: string): string {
                 <!-- Timing -->
                 <div
                   v-if="step.startedAt"
-                  class="mt-0.5 font-ui text-[10px] text-ink-dim"
+                  class="mt-0.5 font-ui text-eyebrow text-ink-subtle"
                 >
                   {{ startedAgo(step.startedAt) }}
                   <span v-if="step.finishedAt">
@@ -281,7 +281,7 @@ function fmtAbsolute(iso: string): string {
     <!-- ── Scheduled subsection (FR-003) ─────────────────────────── -->
     <section data-testid="runs-scheduled-section">
       <h3
-        class="font-ui text-[11px] uppercase tracking-[0.18em] text-ink-subtle mb-3"
+        class="font-ui text-caption uppercase tracking-eyebrow text-ink-subtle mb-3"
         data-testid="runs-scheduled-heading"
       >
         Scheduled

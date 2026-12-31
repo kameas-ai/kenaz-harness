@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // osRelauncher is the production Relauncher: fork-execs target,
@@ -16,6 +18,7 @@ func NewOSRelauncher() Relauncher { return osRelauncher{} }
 
 func (osRelauncher) Relaunch(target string, args []string) error {
 	cmd := exec.Command(target, args...)
+	cmd.Env = childenv.Environ()
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

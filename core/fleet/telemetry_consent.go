@@ -84,6 +84,10 @@ type TelemetryConsent struct {
 	level   ConsentLevel
 	path    string
 	orgTier OrgTierReader
+	// orgControl, when non-nil, is the org-controlled snapshot from Fleet
+	// (telemetry_org_control.go): it replaces the member's stored level in
+	// EffectiveLevel. nil ⇒ the member's own tier applies.
+	orgControl *TelemetryOrgControl
 }
 
 // NewTelemetryConsent loads the persisted consent from
@@ -110,6 +114,7 @@ func NewTelemetryConsent(dataDir string, orgTier OrgTierReader) (*TelemetryConse
 	if err := c.load(); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("fleet/consent: load: %w", err)
 	}
+	c.loadOrgControl()
 	return c, nil
 }
 
@@ -155,7 +160,8 @@ func (c *TelemetryConsent) SetLevel(level ConsentLevel) error {
 }
 
 // EffectiveLevel returns the effective consent level, clamped down to what the
-// current org tier permits. This is the safe read for the OTLP export
+// current org tier permits. While the org controls telemetry (SetOrgControl),
+// the level comes from the org's vector, not the member's stored tier. This is the safe read for the OTLP export
 // pipeline (FleetOTLPPipeline.Activate): even
 // if a stored level is too high for the current tier (e.g. after a downgrade),
 // the exporter sees the clamped value.
@@ -163,6 +169,9 @@ func (c *TelemetryConsent) EffectiveLevel() ConsentLevel {
 	tier := c.currentTier()
 	c.mu.RLock()
 	stored := c.level
+	if c.orgControl != nil {
+		stored = c.orgControl.Level
+	}
 	c.mu.RUnlock()
 
 	switch stored {

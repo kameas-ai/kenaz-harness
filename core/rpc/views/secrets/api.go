@@ -30,6 +30,9 @@ type SecretRow struct {
 	Scope string `json:"scope"`
 	// ExposedAt is the RFC3339 UTC timestamp when the secret was exposed.
 	ExposedAt time.Time `json:"exposedAt"`
+	// AllowedHosts are the destination hosts the secret may be sent to.
+	// Empty = not bound: web_fetch refuses to send it anywhere.
+	AllowedHosts []string `json:"allowedHosts"`
 }
 
 // ExposeRequest is the wire shape for Secrets_Expose.
@@ -45,6 +48,10 @@ type ExposeRequest struct {
 	// Plaintext is the secret value. Zeroed server-side immediately after
 	// being handed to the ExposureIndex.
 	Plaintext string `json:"plaintext"`
+	// AllowedHosts binds the secret to the destination hosts it may be sent
+	// to: exact hosts ("api.github.com") or "*.example.com" for subdomains.
+	// web_fetch refuses a secret for any host not listed (HARNESSBE-003).
+	AllowedHosts []string `json:"allowedHosts"`
 }
 
 // SecretsAPI is the view-scoped surface backing the Model-Accessible

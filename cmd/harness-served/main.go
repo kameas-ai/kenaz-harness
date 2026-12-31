@@ -23,8 +23,9 @@
 //
 // The --serve flag is accepted-and-ignored for CLI compatibility with the
 // root binary's --serve flag. The --listen flag (or HARNESS_SERVE_LISTEN env
-// var) controls the bind address. Token auth is enabled when
-// HARNESS_SERVE_TOKEN is set.
+// var) controls the bind address. Token auth is always on: the token is
+// HARNESS_SERVE_TOKEN, or a per-process one minted at start (core/serve
+// guard.go says who may receive it).
 //
 // This binary has zero dependency on github.com/wailsapp/wails — it does NOT
 // import or link against webkit2gtk, so it runs on headless aarch64-linux
@@ -98,7 +99,7 @@ func main() {
 	// binary's --serve flag. This binary is ALWAYS in serve mode.
 	_ = flag.Bool("serve", false, "accepted for arg compatibility; always true in this binary")
 	listenAddr := flag.String("listen", "",
-		"address to listen on (default 0.0.0.0:7880 or HARNESS_SERVE_LISTEN env)")
+		"address to listen on (default 127.0.0.1:7880 or HARNESS_SERVE_LISTEN env)")
 	flag.Parse()
 
 	// UNIT-8: an unrecognised non-flag argument is now a hard error instead
@@ -130,6 +131,23 @@ func main() {
 	}
 	log.Info("harness-served.boot", "pid", os.Getpid(), "version", Version, "data_dir", dataDir)
 
+	// HARNESSBE-001: take the bearer token out of the environment before
+	// anything can spawn a child (MCP stdio servers start during core boot,
+	// tools inherit os.Environ()), and make this process non-dumpable so its
+	// same-uid tool subprocesses cannot read the token from /proc. Both
+	// served entry points must agree.
+	token := serve.TakeTokenFromEnv()
+	// R2 (2026-12-05): the host auth-broker credentials are read here, once,
+	// and removed from the environment with the other session secrets.
+	// authCfg is the only copy from now on: the renewal Session, the
+	// connector-token client and the fleet enroll supervisor all take it.
+	authCfg := authbroker.TakeConfigFromEnv()
+	serve.ScrubGuestSessionSecrets()
+	if herr := serve.HardenProcess(); herr != nil {
+		log.Error("harness-served: cannot make the process non-dumpable; refusing to serve", "err", herr)
+		os.Exit(1)
+	}
+
 	// Spec 091 FR-004: served mode inverts the host-mode allow-all MCP
 	// default. The whitelist (KENAZ_MCP_ALLOWLIST) is parsed and applied
 	// BEFORE core boot so no recipe load can precede it; absent/empty/
@@ -153,12 +171,11 @@ func main() {
 	// the Connectors_List / Connectors_Status read RPCs (spec 091 D11).
 	// Ledger events (FR-014) ride the reporter ingest socket when the
 	// image provides one.
-	// KENAZ_AUTH_* is read here (pure env read) so the connector-token
-	// client exists before rpc.New; the renewal Session is still created
-	// after core start, below. Spec 091 D8: whitelisted OAuth connectors
+	// KENAZ_AUTH_* was taken out of the environment above (authCfg) so the
+	// connector-token client exists before rpc.New; the renewal Session is
+	// still created after core start, below. Spec 091 D8: whitelisted OAuth connectors
 	// authenticate with host-brokered short-lived tokens — the refresh
 	// token never crosses into the VM.
-	authCfg := authbroker.ReadConfig(os.Getenv)
 	connTokens := authbroker.NewConnectorTokens(authCfg, log)
 	// Named so the same emitter also backs authbroker.WithLedgerEmit below
 	// (fleet-enforcement-truth-01PMZ505 WP14) — one reporter-ingest-socket
@@ -227,7 +244,17 @@ func main() {
 	api := rpc.New(c,
 		rpc.WithHostProviders(serve.ProbeHostProviders(context.Background(), credref.New(secrets.NewMemoryBackend()), serve.HostProviders(os.Getenv, log), log)),
 		rpc.WithServedConnectors(connSup),
-		rpc.WithConnectorTokens(connTokens))
+		rpc.WithConnectorTokens(connTokens),
+		// Bash in workbenches is on by default and an org fleet Cedar
+		// forbid (use_tool on Tool::"kenaz__bash") turns it off (D-h); the
+		// desktop Settings toggle the served UI cannot reach has no say. Both served
+		// entry points must agree (Spec 078 precedent).
+		rpc.WithFleetGatedBash(),
+		// B11: host-supplied model-slot defaults (kenaz-meta.env) and
+		// worktree isolation for sub-agents under the /workspace grant.
+		// Both served entry points must agree (Spec 078 precedent).
+		rpc.WithHostModelDefaults(serve.HostModelDefaults(os.Getenv, log)),
+		rpc.WithWorktreeIsolation())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -265,7 +292,6 @@ func main() {
 	// host was already signed in at boot and never retried.
 	fleetEnroll := servedfleet.Start(ctx, api, authCfg, authSession, log)
 
-	token := os.Getenv(serve.EnvToken)
 	addr := *listenAddr
 	if addr == "" {
 		addr = os.Getenv(serve.EnvListenAddr)

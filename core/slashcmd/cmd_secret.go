@@ -146,9 +146,11 @@ func secretAdd(ctx context.Context, env Env, args []string) (Result, error) {
 			"To expose @secret:%s with kind=%s:\n"+
 				"  Open Settings → Secrets → Expose secret\n"+
 				"  Locator: %s\n"+
-				"  Kind: %s\n\n"+
+				"  Kind: %s\n"+
+				"  Allowed hosts: the hosts web_fetch may send it to\n\n"+
 				"The plaintext is zeroed immediately after being stored.\n"+
-				"Once exposed, use @secret:%s in tool arguments (e.g. web_fetch headers).",
+				"Once exposed, use @secret:%s in tool arguments (e.g. web_fetch headers).\n"+
+				"web_fetch refuses it for any host not in its allowed hosts.",
 			locator, kind, locator, kind, locator,
 		),
 		Metadata: map[string]any{

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	"github.com/kameas-ai/kenaz-harness/core/logging"
 )
 
@@ -40,6 +41,7 @@ type realHelperSpawner struct{}
 // helper architecture.
 func (realHelperSpawner) Spawn(helperPath string, args []string) error {
 	cmd := exec.Command(helperPath, args...)
+	cmd.Env = childenv.Environ()
 	// Don't tie stdio to the parent: the parent is about to exit and
 	// the helper writes its diagnostics to <DataDir>/update/updater.log.
 	cmd.Stdin = nil

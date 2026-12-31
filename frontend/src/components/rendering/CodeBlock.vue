@@ -13,7 +13,8 @@
  * directly in templates.
  */
 import { computed, ref } from 'vue';
-import { Copy, Check, BookmarkPlus } from 'lucide-vue-next';
+import { BookmarkPlus } from 'lucide-vue-next';
+import { Clipboard as Copy, Check } from '@/shell/icons';
 
 const props = defineProps<{
   lang: string;
@@ -310,7 +311,7 @@ async function saveAsArtifact() {
   background: var(--surface-3);
   border: 0;
   border-top: 1px solid var(--border-muted);
-  color: var(--accent);
+  color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 0.8em;
   text-align: left;

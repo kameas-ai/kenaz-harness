@@ -1297,6 +1297,8 @@ export namespace cedar {
 	    working_dir?: string;
 	    dangerous: boolean;
 	    allow_always_unavailable?: boolean;
+	    command?: string;
+	    chained?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new BashPromptSurface(source);
@@ -1309,6 +1311,8 @@ export namespace cedar {
 	        this.working_dir = source["working_dir"];
 	        this.dangerous = source["dangerous"];
 	        this.allow_always_unavailable = source["allow_always_unavailable"];
+	        this.command = source["command"];
+	        this.chained = source["chained"];
 	    }
 	}
 	export class CredPromptSurface {
@@ -1372,6 +1376,9 @@ export namespace cedar {
 	    op: string;
 	    canonical_path: string;
 	    dangerous: boolean;
+	    parent_missing?: boolean;
+	    privileged?: string;
+	    resolved_path?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new FSPromptSurface(source);
@@ -1382,6 +1389,9 @@ export namespace cedar {
 	        this.op = source["op"];
 	        this.canonical_path = source["canonical_path"];
 	        this.dangerous = source["dangerous"];
+	        this.parent_missing = source["parent_missing"];
+	        this.privileged = source["privileged"];
+	        this.resolved_path = source["resolved_path"];
 	    }
 	}
 	export class PolicyEvalError {
@@ -1810,6 +1820,7 @@ export namespace compliance {
 	    chainBreak: boolean;
 	    retentionDays: number;
 	    enabled: boolean;
+	    archiveWithheld?: boolean;
 	    archiverRunning: boolean;
 	    stoppedReason?: string;
 	    pausedReason?: string;
@@ -1826,6 +1837,7 @@ export namespace compliance {
 	        this.chainBreak = source["chainBreak"];
 	        this.retentionDays = source["retentionDays"];
 	        this.enabled = source["enabled"];
+	        this.archiveWithheld = source["archiveWithheld"];
 	        this.archiverRunning = source["archiverRunning"];
 	        this.stoppedReason = source["stoppedReason"];
 	        this.pausedReason = source["pausedReason"];
@@ -1980,6 +1992,7 @@ export namespace contexts {
 	export class ContextPromoteResult {
 	    updated_node_id: string;
 	    new_classification: string;
+	    status: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ContextPromoteResult(source);
@@ -1989,6 +2002,7 @@ export namespace contexts {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.updated_node_id = source["updated_node_id"];
 	        this.new_classification = source["new_classification"];
+	        this.status = source["status"];
 	    }
 	}
 	export class ContextPublishRequest {
@@ -2020,6 +2034,12 @@ export namespace contexts {
 	    accepted_edges: number;
 	    conflicts: fleet.ContextPushConflict[];
 	    effective_layer: string;
+	    audience?: string;
+	    status: string;
+	    merge_request_id?: string;
+	    superseded_merge_request_id?: string;
+	    reason?: string;
+	    reason_text?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ContextPublishResult(source);
@@ -2031,6 +2051,12 @@ export namespace contexts {
 	        this.accepted_edges = source["accepted_edges"];
 	        this.conflicts = this.convertValues(source["conflicts"], fleet.ContextPushConflict);
 	        this.effective_layer = source["effective_layer"];
+	        this.audience = source["audience"];
+	        this.status = source["status"];
+	        this.merge_request_id = source["merge_request_id"];
+	        this.superseded_merge_request_id = source["superseded_merge_request_id"];
+	        this.reason = source["reason"];
+	        this.reason_text = source["reason_text"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2069,6 +2095,24 @@ export namespace contexts {
 	        this.classification = source["classification"];
 	        this.snippet = source["snippet"];
 	        this.rank = source["rank"];
+	    }
+	}
+	export class ContextShareStateView {
+	    node_id: string;
+	    layer: string;
+	    team_id?: string;
+	    pending_merge_request_id?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ContextShareStateView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.node_id = source["node_id"];
+	        this.layer = source["layer"];
+	        this.team_id = source["team_id"];
+	        this.pending_merge_request_id = source["pending_merge_request_id"];
 	    }
 	}
 	export class ContextSyncStatusView {
@@ -2152,6 +2196,8 @@ export namespace contexts {
 	    // Go type: time
 	    modified?: any;
 	    children?: Node[];
+	    audience?: string;
+	    governed?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Node(source);
@@ -2165,6 +2211,8 @@ export namespace contexts {
 	        this.size = source["size"];
 	        this.modified = this.convertValues(source["modified"], null);
 	        this.children = this.convertValues(source["children"], Node);
+	        this.audience = source["audience"];
+	        this.governed = source["governed"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -6615,6 +6663,22 @@ export namespace risk {
 
 export namespace rpc {
 	
+	export class PolicyDefaultView {
+	    mode: string;
+	    noticeSeen: boolean;
+	    upgraded: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PolicyDefaultView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.noticeSeen = source["noticeSeen"];
+	        this.upgraded = source["upgraded"];
+	    }
+	}
 	export class WindowSize {
 	    width: number;
 	    height: number;
@@ -6731,6 +6795,20 @@ export namespace rpc {
 	        this.permissionsInitError = source["permissionsInitError"];
 	    }
 	}
+	export class BootstrapSource {
+	    id: string;
+	    label: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BootstrapSource(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	    }
+	}
 	export class CompactionOverheadInfo {
 	    total: number;
 	    currency?: string;
@@ -6812,6 +6890,7 @@ export namespace rpc {
 	    surface: cedar.PromptSurface;
 	    issued_at: string;
 	    deadline_at: string;
+	    remaining_ms: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new FlatPermissionRequest(source);
@@ -6831,6 +6910,7 @@ export namespace rpc {
 	        this.surface = this.convertValues(source["surface"], cedar.PromptSurface);
 	        this.issued_at = source["issued_at"];
 	        this.deadline_at = source["deadline_at"];
+	        this.remaining_ms = source["remaining_ms"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -7280,6 +7360,7 @@ export namespace secrets {
 	    description: string;
 	    kind: string;
 	    plaintext: string;
+	    allowedHosts: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ExposeRequest(source);
@@ -7291,6 +7372,7 @@ export namespace secrets {
 	        this.description = source["description"];
 	        this.kind = source["kind"];
 	        this.plaintext = source["plaintext"];
+	        this.allowedHosts = source["allowedHosts"];
 	    }
 	}
 	export class SecretRow {
@@ -7301,6 +7383,7 @@ export namespace secrets {
 	    scope: string;
 	    // Go type: time
 	    exposedAt: any;
+	    allowedHosts: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SecretRow(source);
@@ -7314,6 +7397,7 @@ export namespace secrets {
 	        this.kind = source["kind"];
 	        this.scope = source["scope"];
 	        this.exposedAt = this.convertValues(source["exposedAt"], null);
+	        this.allowedHosts = source["allowedHosts"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -7912,6 +7996,20 @@ export namespace settings {
 	        this.source = source["source"];
 	    }
 	}
+	export class FleetUnenforceableSettingView {
+	    name: string;
+	    minVersion: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetUnenforceableSettingView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.minVersion = source["minVersion"];
+	    }
+	}
 	export class FleetConfigPullStatusView {
 	    lastAppliedId: number;
 	    lastAppliedAt: string;
@@ -7919,6 +8017,14 @@ export namespace settings {
 	    source: string;
 	    bundleChecksum: string;
 	    configDistributionEnabled: boolean;
+	    updateRequired: boolean;
+	    unknownSettingsCount: number;
+	    unknownSettings: string[];
+	    unenforceableSettings: FleetUnenforceableSettingView[];
+	    fleetRulesActive: boolean;
+	    fleetCedarRules: string[];
+	    mcpAllowlistActive: boolean;
+	    mcpRecipesBlocked: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new FleetConfigPullStatusView(source);
@@ -7932,7 +8038,33 @@ export namespace settings {
 	        this.source = source["source"];
 	        this.bundleChecksum = source["bundleChecksum"];
 	        this.configDistributionEnabled = source["configDistributionEnabled"];
+	        this.updateRequired = source["updateRequired"];
+	        this.unknownSettingsCount = source["unknownSettingsCount"];
+	        this.unknownSettings = source["unknownSettings"];
+	        this.unenforceableSettings = this.convertValues(source["unenforceableSettings"], FleetUnenforceableSettingView);
+	        this.fleetRulesActive = source["fleetRulesActive"];
+	        this.fleetCedarRules = source["fleetCedarRules"];
+	        this.mcpAllowlistActive = source["mcpAllowlistActive"];
+	        this.mcpRecipesBlocked = source["mcpRecipesBlocked"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class FleetDeviceKeysView {
 	    status: string;
@@ -7950,11 +8082,44 @@ export namespace settings {
 	        this.handoffFingerprint = source["handoffFingerprint"];
 	    }
 	}
+	export class FleetDeviceNameSettings {
+	    share: boolean;
+	    useComputerName: boolean;
+	    useNeutralName: boolean;
+	    customName: string;
+	    computerName: string;
+	    defaultName: string;
+	    effectiveName: string;
+	    maxLength: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetDeviceNameSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.share = source["share"];
+	        this.useComputerName = source["useComputerName"];
+	        this.useNeutralName = source["useNeutralName"];
+	        this.customName = source["customName"];
+	        this.computerName = source["computerName"];
+	        this.defaultName = source["defaultName"];
+	        this.effectiveName = source["effectiveName"];
+	        this.maxLength = source["maxLength"];
+	    }
+	}
 	export class FleetHealthView {
 	    configDistributionEnabled: boolean;
 	    configSource: string;
 	    configLastError: string;
+	    configDenyReason: string;
 	    signedIn: boolean;
+	    lastAppliedId: number;
+	    lastAppliedAt: string;
+	    fleetRulesActive: boolean;
+	    fleetCedarRules: string[];
+	    mcpAllowlistActive: boolean;
+	    mcpRecipesBlocked: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new FleetHealthView(source);
@@ -7965,7 +8130,14 @@ export namespace settings {
 	        this.configDistributionEnabled = source["configDistributionEnabled"];
 	        this.configSource = source["configSource"];
 	        this.configLastError = source["configLastError"];
+	        this.configDenyReason = source["configDenyReason"];
 	        this.signedIn = source["signedIn"];
+	        this.lastAppliedId = source["lastAppliedId"];
+	        this.lastAppliedAt = source["lastAppliedAt"];
+	        this.fleetRulesActive = source["fleetRulesActive"];
+	        this.fleetCedarRules = source["fleetCedarRules"];
+	        this.mcpAllowlistActive = source["mcpAllowlistActive"];
+	        this.mcpRecipesBlocked = source["mcpRecipesBlocked"];
 	    }
 	}
 	export class FleetIdentity {
@@ -8201,6 +8373,32 @@ export namespace settings {
 	
 	
 	
+	export class FleetTeamView {
+	    id: string;
+	    name: string;
+	    is_default: boolean;
+	    role?: string;
+	    parent_team_id?: string;
+	    tree_depth: number;
+	    slug?: string;
+	    membership?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetTeamView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.is_default = source["is_default"];
+	        this.role = source["role"];
+	        this.parent_team_id = source["parent_team_id"];
+	        this.tree_depth = source["tree_depth"];
+	        this.slug = source["slug"];
+	        this.membership = source["membership"];
+	    }
+	}
 	export class FleetTelemetryStatusView {
 	    wired: boolean;
 	    enrolled: boolean;
@@ -8211,6 +8409,9 @@ export namespace settings {
 	    opted_in_classes: string[];
 	    preferences_fetched_at?: string;
 	    pipeline: fleet.PipelineStatus;
+	    controlled_by?: string;
+	    org_message?: string;
+	    org_setting_editable?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new FleetTelemetryStatusView(source);
@@ -8227,6 +8428,9 @@ export namespace settings {
 	        this.opted_in_classes = source["opted_in_classes"];
 	        this.preferences_fetched_at = source["preferences_fetched_at"];
 	        this.pipeline = this.convertValues(source["pipeline"], fleet.PipelineStatus);
+	        this.controlled_by = source["controlled_by"];
+	        this.org_message = source["org_message"];
+	        this.org_setting_editable = source["org_setting_editable"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -8369,6 +8573,7 @@ export namespace settings {
 	    exclusionsVersion: number;
 	    legacyExclusionNotes: string[];
 	    exclusionsSummary: string;
+	    orgControlled: boolean;
 	    fleetError?: string;
 	    shipping?: MLShippingStatusView;
 	
@@ -8409,8 +8614,69 @@ export namespace settings {
 	        this.exclusionsVersion = source["exclusionsVersion"];
 	        this.legacyExclusionNotes = source["legacyExclusionNotes"];
 	        this.exclusionsSummary = source["exclusionsSummary"];
+	        this.orgControlled = source["orgControlled"];
 	        this.fleetError = source["fleetError"];
 	        this.shipping = this.convertValues(source["shipping"], MLShippingStatusView);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MemberNoticeView {
+	    family: string;
+	    edition: string;
+	    text: string;
+	    textHash: string;
+	    action: string;
+	    rowEdition: string;
+	    acked: boolean;
+	    actedAt: string;
+	    ackedSince: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MemberNoticeView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.family = source["family"];
+	        this.edition = source["edition"];
+	        this.text = source["text"];
+	        this.textHash = source["textHash"];
+	        this.action = source["action"];
+	        this.rowEdition = source["rowEdition"];
+	        this.acked = source["acked"];
+	        this.actedAt = source["actedAt"];
+	        this.ackedSince = source["ackedSince"];
+	    }
+	}
+	export class MemberNoticesView {
+	    notices: MemberNoticeView[];
+	    stateError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MemberNoticesView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.notices = this.convertValues(source["notices"], MemberNoticeView);
+	        this.stateError = source["stateError"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -8445,10 +8711,23 @@ export namespace settings {
 	    maxBytes: number;
 	    blockedCount: number;
 	    pendingCount: number;
+	    olderNotes: number;
+	    olderNotesAccount?: string;
+	    localErasePending?: boolean;
+	    unresolvedNotes: number;
+	    inheritedErase?: boolean;
+	    inheritedOptOut?: boolean;
 	    fleetError?: string;
 	    lane: FleetSyncLaneView;
 	    orgPaused: boolean;
 	    pausedCategory?: string;
+	    noticeHold: boolean;
+	    noticeHoldReason?: string;
+	    disclosureAcked: boolean;
+	    disclosureRevision: string;
+	    orgControlled: boolean;
+	    enabledReason?: string;
+	    forgetAllPending?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new MemorySyncStatusView(source);
@@ -8469,10 +8748,23 @@ export namespace settings {
 	        this.maxBytes = source["maxBytes"];
 	        this.blockedCount = source["blockedCount"];
 	        this.pendingCount = source["pendingCount"];
+	        this.olderNotes = source["olderNotes"];
+	        this.olderNotesAccount = source["olderNotesAccount"];
+	        this.localErasePending = source["localErasePending"];
+	        this.unresolvedNotes = source["unresolvedNotes"];
+	        this.inheritedErase = source["inheritedErase"];
+	        this.inheritedOptOut = source["inheritedOptOut"];
 	        this.fleetError = source["fleetError"];
 	        this.lane = this.convertValues(source["lane"], FleetSyncLaneView);
 	        this.orgPaused = source["orgPaused"];
 	        this.pausedCategory = source["pausedCategory"];
+	        this.noticeHold = source["noticeHold"];
+	        this.noticeHoldReason = source["noticeHoldReason"];
+	        this.disclosureAcked = source["disclosureAcked"];
+	        this.disclosureRevision = source["disclosureRevision"];
+	        this.orgControlled = source["orgControlled"];
+	        this.enabledReason = source["enabledReason"];
+	        this.forgetAllPending = source["forgetAllPending"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -8498,6 +8790,9 @@ export namespace settings {
 	    retentionDays: number;
 	    effectiveRetentionDays: number;
 	    shareWithFleet: boolean;
+	    orgControlled?: boolean;
+	    orgShares?: boolean;
+	    orgMessage?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ModelCallTelemetrySettings(source);
@@ -8509,6 +8804,9 @@ export namespace settings {
 	        this.retentionDays = source["retentionDays"];
 	        this.effectiveRetentionDays = source["effectiveRetentionDays"];
 	        this.shareWithFleet = source["shareWithFleet"];
+	        this.orgControlled = source["orgControlled"];
+	        this.orgShares = source["orgShares"];
+	        this.orgMessage = source["orgMessage"];
 	    }
 	}
 	export class PendingApprovalView {
@@ -8653,6 +8951,8 @@ export namespace settings {
 	    permissionCacheDangerousOps?: boolean;
 	    bashAllowlistMigrated?: boolean;
 	    permissionsMigrationToastShown?: boolean;
+	    policyDefault?: string;
+	    policyDefaultNoticeSeen?: boolean;
 	    cedarStrictCredentialMode?: boolean;
 	    cedarStrictWorkflowMode?: boolean;
 	    graphAuthoringEnabled?: boolean;
@@ -8666,6 +8966,7 @@ export namespace settings {
 	    branchAdvisorDefaultModel?: ProviderProfileRef;
 	    keyboardShortcuts?: Record<string, string>;
 	    keyboardShortcutsPreset?: string;
+	    markdownExtensions?: string;
 	    fsRequestAccessDisabled?: boolean;
 	    searchDisabled?: boolean;
 	    autonomy?: number[];
@@ -8727,6 +9028,10 @@ export namespace settings {
 	    settingsSyncUploadsConfirmed?: boolean;
 	    settingsSyncEnabledCategories?: string[];
 	    mlLocalActivityRetentionDays?: number;
+	    fleetDeviceNameHidden?: boolean;
+	    fleetDeviceNameUseComputerName?: boolean;
+	    fleetDeviceNameCustom?: string;
+	    fleetDeviceNameNeutral?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -8759,6 +9064,8 @@ export namespace settings {
 	        this.permissionCacheDangerousOps = source["permissionCacheDangerousOps"];
 	        this.bashAllowlistMigrated = source["bashAllowlistMigrated"];
 	        this.permissionsMigrationToastShown = source["permissionsMigrationToastShown"];
+	        this.policyDefault = source["policyDefault"];
+	        this.policyDefaultNoticeSeen = source["policyDefaultNoticeSeen"];
 	        this.cedarStrictCredentialMode = source["cedarStrictCredentialMode"];
 	        this.cedarStrictWorkflowMode = source["cedarStrictWorkflowMode"];
 	        this.graphAuthoringEnabled = source["graphAuthoringEnabled"];
@@ -8772,6 +9079,7 @@ export namespace settings {
 	        this.branchAdvisorDefaultModel = this.convertValues(source["branchAdvisorDefaultModel"], ProviderProfileRef);
 	        this.keyboardShortcuts = source["keyboardShortcuts"];
 	        this.keyboardShortcutsPreset = source["keyboardShortcutsPreset"];
+	        this.markdownExtensions = source["markdownExtensions"];
 	        this.fsRequestAccessDisabled = source["fsRequestAccessDisabled"];
 	        this.searchDisabled = source["searchDisabled"];
 	        this.autonomy = source["autonomy"];
@@ -8833,6 +9141,10 @@ export namespace settings {
 	        this.settingsSyncUploadsConfirmed = source["settingsSyncUploadsConfirmed"];
 	        this.settingsSyncEnabledCategories = source["settingsSyncEnabledCategories"];
 	        this.mlLocalActivityRetentionDays = source["mlLocalActivityRetentionDays"];
+	        this.fleetDeviceNameHidden = source["fleetDeviceNameHidden"];
+	        this.fleetDeviceNameUseComputerName = source["fleetDeviceNameUseComputerName"];
+	        this.fleetDeviceNameCustom = source["fleetDeviceNameCustom"];
+	        this.fleetDeviceNameNeutral = source["fleetDeviceNameNeutral"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -9587,6 +9899,28 @@ export namespace toolexposure {
 
 export namespace toolloop {
 	
+	export class ConfirmArg {
+	    name: string;
+	    kind: string;
+	    value: string;
+	    truncated?: boolean;
+	    redacted?: boolean;
+	    omitted?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ConfirmArg(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.value = source["value"];
+	        this.truncated = source["truncated"];
+	        this.redacted = source["redacted"];
+	        this.omitted = source["omitted"];
+	    }
+	}
 	export class ConfirmRequest {
 	    session_id: string;
 	    call_id: string;
@@ -9594,6 +9928,7 @@ export namespace toolloop {
 	    server: string;
 	    tool: string;
 	    args_summary: string;
+	    args?: ConfirmArg[];
 	    reason?: string;
 	    has_risk_rating?: boolean;
 	    risk_score?: number;
@@ -9613,6 +9948,7 @@ export namespace toolloop {
 	        this.server = source["server"];
 	        this.tool = source["tool"];
 	        this.args_summary = source["args_summary"];
+	        this.args = this.convertValues(source["args"], ConfirmArg);
 	        this.reason = source["reason"];
 	        this.has_risk_rating = source["has_risk_rating"];
 	        this.risk_score = source["risk_score"];
@@ -9620,6 +9956,24 @@ export namespace toolloop {
 	        this.risk_threshold = source["risk_threshold"];
 	        this.risk_rationale = source["risk_rationale"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class permRule {
 	    server: string;

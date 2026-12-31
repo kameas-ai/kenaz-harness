@@ -188,3 +188,52 @@ func TestOTLPPipeline_ModelCallSharing_SeparateFromGeneralConsent(t *testing.T) 
 	}
 	assertNoResponseID(t, fake.combinedBody())
 }
+
+// Org control (owner rule 2026-12-08; Fleet: model_call_telemetry is in the
+// org's vector, source org_policy): the member's switch decides nothing; the
+// org's opted_in does, without back-fill. Released, the member's switch is
+// back in charge.
+//
+// Not parallel: genaitrace emits through the OTel global provider.
+func TestOTLPPipeline_ModelCallSharing_OrgControlDecides(t *testing.T) {
+	p, tp, fake := optInRig(t, true)
+
+	// Member ON, org OFF: nothing leaves.
+	p.SetModelCallSharing(true)
+	p.SetModelCallOrgControl(true, false)
+	time.Sleep(2 * time.Millisecond)
+	modelCall(t, "gen-org-off-0001")()
+	flush(t, tp)
+	if bytes.Contains(fake.combinedBody(), []byte("gen-org-off-0001")) {
+		t.Fatal("the member's switch shared a model call while the org has it off")
+	}
+	if p.Status().ModelCallsShared {
+		t.Fatal("status reports sharing while the org has it off")
+	}
+
+	// Member OFF, org ON: calls started after the org turned it on leave.
+	p.SetModelCallSharing(false)
+	straddle := modelCall(t, "gen-org-straddle-0001") // starts before the org turns it on
+	time.Sleep(2 * time.Millisecond)
+	p.SetModelCallOrgControl(true, true)
+	time.Sleep(2 * time.Millisecond)
+	straddle()
+	modelCall(t, "gen-org-on-0001")()
+	flush(t, tp)
+	body := fake.combinedBody()
+	if !bytes.Contains(body, []byte("gen-org-on-0001")) {
+		t.Fatal("the org's opt-in did not share a model call with the member's switch off")
+	}
+	if bytes.Contains(body, []byte("gen-org-straddle-0001")) {
+		t.Fatal("the org's opt-in back-filled a call that started before it")
+	}
+
+	// Released: the member's (off) switch applies again.
+	p.SetModelCallOrgControl(false, false)
+	modelCall(t, "gen-released-0001")()
+	flush(t, tp)
+	if bytes.Contains(fake.combinedBody(), []byte("gen-released-0001")) {
+		t.Fatal("after release the org's setting still shared a call the member's switch withholds")
+	}
+	assertNoResponseID(t, fake.combinedBody())
+}

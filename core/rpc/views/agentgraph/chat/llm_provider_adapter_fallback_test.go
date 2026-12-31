@@ -76,8 +76,10 @@ func TestGenerate_FallbackChainId_RoutesThroughRunnerOnPrimaryFailure(t *testing
 	if hop.ProfileID != "openrouter" {
 		t.Errorf("hop ProfileID = %q, want %q", hop.ProfileID, "openrouter")
 	}
-	if hop.Model != "openai/gpt-4o" {
-		t.Errorf("hop Model = %q, want %q", hop.Model, "openai/gpt-4o")
+	// The bundled chain's target (HARNESSBE-005: gpt-4o shuts down
+	// 2027-01-14; OpenAI's replacement is gpt-6-luna).
+	if hop.Model != "openai/gpt-6-luna" {
+		t.Errorf("hop Model = %q, want %q", hop.Model, "openai/gpt-6-luna")
 	}
 }
 

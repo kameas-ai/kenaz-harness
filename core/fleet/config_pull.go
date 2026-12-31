@@ -9,7 +9,24 @@
 //   - 200 → verify signature → apply each section → ACK → persist
 //   - Signature failure → hard-reject; previous applied bundle is kept
 //   - Backoff on error: 5 / 15 / 60 min ceiling
-//   - Disk cache: <DataDir>/fleet/bundle.json + bundle_checksum.txt
+//   - Disk cache: <DataDir>/fleet/bundle.json (the last fully-applied
+//     bundle's response body exactly as received, 0600: the v2 signed-bytes
+//     envelope, or a legacy body from an older Fleet) + bundle_id.txt +
+//     bundle_checksum.txt. On Start the cached bundle is re-verified (v2:
+//     the exact signed bytes; legacy: the re-marshal; both against this
+//     build's pinned key set) and re-applied BEFORE the first poll, so a
+//     restart enforces the last fleet policy even when the server answers
+//     304. A cached bundle that no longer verifies is discarded and the
+//     checksum cleared, so the next poll re-fetches.
+//   - v2 transport (signed-bundle-bytes-01SBBYT01): every poll sends
+//     Accept: BundleAcceptV2; a 406 sets UpdateRequired and keeps the last
+//     applied bundle in force.
+//   - Per-org state: bundle_org.txt records the org (token resource-owner
+//     claim) the state belongs to; an org change resets id, checksum, cache
+//     and the applied sections (config_pull_org.go).
+//   - Sign-in wake: a poll that finds no session parks; a token arriving
+//     (NotifyTokensAvailable — sign-in, served-mode token source) wakes it
+//     for an immediate round instead of waiting out the 5-minute tick.
 //
 // (fleet-config-pull-01NDFSEX10 WP02)
 package fleet
@@ -29,10 +46,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/kameas-ai/kenaz-harness/core/logging"
+	"golang.org/x/mod/semver"
 )
 
 // configPollInterval is the normal interval between config bundle fetches.
@@ -90,7 +110,84 @@ type ConfigPollStatus struct {
 	// judges a served bundle differently (a verified bundle, a 304, or a
 	// different hard rejection); transient fetch errors preserve it.
 	SigningKeyUnknown bool `json:"signingKeyUnknown"`
+	// LastErrorKind classifies LastError so a UI can say WHY no bundle is in
+	// force without parsing error text: ErrorKindFetch (no bundle body was
+	// received: transport error, a non-200/304 status, a body read error),
+	// ErrorKindRejected (a served or cached bundle was refused: signature,
+	// key, size or parse), ErrorKindApply (a verified bundle applied only
+	// partly), ErrorKindOrgPaused, or "" when LastError is empty.
+	LastErrorKind string `json:"lastErrorKind"`
+	// AwaitingSignIn is true when the last poll found no fleet session on
+	// this device (nothing was fetched; the poller waits for a token).
+	AwaitingSignIn bool `json:"awaitingSignIn"`
+	// Polled is true once at least one poll round has finished since Start.
+	Polled bool `json:"polled"`
+	// UpdateRequired is true when Fleet's last answer was 406
+	// bundle_format_unsupported (Fleet ruling 4): this build asked for a
+	// bundle form Fleet no longer serves. The last applied bundle stays in
+	// force. Cleared by the next verified bundle, 304, or other rejection.
+	UpdateRequired bool `json:"updateRequired"`
+	// UnknownFieldCount / UnknownFields describe the last verified v2 bundle:
+	// the NAMES (never values) of settings in it this build does not
+	// recognise ("N newer settings from your organization need a Kenaz
+	// update", spec §4.5). Ignoring them never relaxes a restriction this
+	// build knows; restriction-bearing additions are covered by
+	// UnenforceableFields instead (spec §6 R1).
+	UnknownFieldCount int      `json:"unknownFieldCount"`
+	UnknownFields     []string `json:"unknownFields"`
+	// UnenforceableFields lists the min_client_versions entries of the last
+	// verified v2 bundle whose minimum is above this build's version: "this
+	// device can't enforce <name> until it updates" (Fleet ruling 6). All
+	// fields this build knows still apply.
+	UnenforceableFields []UnenforceableField `json:"unenforceableFields"`
 }
+
+// UnenforceableField is one min_client_versions entry this build is too old
+// to enforce.
+type UnenforceableField struct {
+	// Name is the section or field Fleet named ("model_prefs.allow_user_credentials").
+	Name string `json:"name"`
+	// MinVersion is the minimum harness version that can enforce it.
+	MinVersion string `json:"minVersion"`
+}
+
+// unenforceableFields compares a bundle's min_client_versions against this
+// build's version. A build that can't be placed on the release line is
+// treated as current and reports nothing: a non-semver version ("dev", "",
+// a local build) or a dev-channel build (release.yml stamps push-to-main
+// builds v0.0.0-dev.<sha>, built from main, which is newer than any tag). A
+// malformed minimum IS reported — the build cannot show it meets a minimum
+// it cannot read.
+func unenforceableFields(mins map[string]string, buildVersion string) []UnenforceableField {
+	bv := ensureSemverV(buildVersion)
+	if len(mins) == 0 || !semver.IsValid(bv) || strings.HasPrefix(semver.Prerelease(bv), "-dev") {
+		return nil
+	}
+	var out []UnenforceableField
+	for name, minV := range mins {
+		mv := ensureSemverV(minV)
+		if !semver.IsValid(mv) || semver.Compare(bv, mv) < 0 {
+			out = append(out, UnenforceableField{Name: name, MinVersion: minV})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func ensureSemverV(v string) string {
+	if v != "" && v[0] != 'v' {
+		return "v" + v
+	}
+	return v
+}
+
+// LastErrorKind values (ConfigPollStatus.LastErrorKind).
+const (
+	ErrorKindFetch     = "fetch"
+	ErrorKindRejected  = "rejected"
+	ErrorKindApply     = "apply"
+	ErrorKindOrgPaused = "org-paused"
+)
 
 // ConfigPoller polls the fleet config endpoint, verifies bundles, and drives
 // the apply pipeline. Lifecycle mirrors CapabilityPoller.
@@ -105,9 +202,17 @@ type ConfigPoller struct {
 	lastAppliedID int64
 	lastAppliedAt time.Time
 	lastError     string
+	errKind       string // classifies lastError (ErrorKind*); "" when lastError is ""
+	polled        bool   // a poll round finished since Start
 	checksum      string // SHA-256 hex of last-seen bundle JSON (for 304)
 	source        string
 	keyUnknown    bool // last rejection was ErrSigningKeyUnknown
+	// updateRequired: the last answer was 406 bundle_format_unsupported.
+	updateRequired bool
+	// unknownFields / unenforceable: the decode report of the last
+	// verified v2 bundle (WP03); nil for a legacy bundle.
+	unknownFields []string
+	unenforceable []UnenforceableField
 	// orgPaused: the last fetch was refused 403 org_paused (kenaz-fleet
 	// #206) — transient; the last applied bundle stays in force, and
 	// ResumeAfterOrgUnpause clears the "org_paused" lastError it set. The
@@ -116,6 +221,9 @@ type ConfigPoller struct {
 	// wake asks the loop for an immediate round with a reset backoff
 	// (buffered 1; the OnOrgUnpaused fan-out never blocks).
 	wake chan struct{}
+	// awaitingSignIn: the last poll found no session (ErrNotSignedIn); a
+	// NotifyTokensAvailable then wakes the loop.
+	awaitingSignIn bool
 
 	// buildVersion is this binary's version (SetBuildVersion). With
 	// reapplyID it implements review F1's re-apply rule: when the build
@@ -127,10 +235,25 @@ type ConfigPoller struct {
 	buildVersion string
 	reapplyID    int64
 
+	// legacyInForce: the bundle in force (lastAppliedID) was received as a
+	// legacy v1 body, or its form is unknown (state from an older build).
+	// When Fleet switches to v2 it serves that SAME bundle id as an
+	// envelope, because the legacy checksum the client sends never matches
+	// hex(SHA-256(P)). That one transition re-delivery is accepted instead of
+	// being rejected as a replay: the bundle was already accepted here, and
+	// the envelope is re-verified before it is applied.
+	legacyInForce bool
+
 	// afterPoll runs after every poll round, whatever its outcome (the
 	// catalog revocation sweep piggybacks this cadence — no timer of its
 	// own; skill-library-01SKLIB01 WP03). Never affects the poll's backoff.
 	afterPoll func(context.Context)
+
+	// orgID is the org the bundle state (lastAppliedID, checksum, cached
+	// bundle, applied sections) belongs to; "" until known. orgOf returns
+	// the current org (nil = currentTokenOrg). See config_pull_org.go.
+	orgID string
+	orgOf func() string
 
 	cancel context.CancelFunc
 	done   chan struct{}
@@ -198,9 +321,10 @@ func (p *ConfigPoller) SetAfterPoll(fn func(context.Context)) {
 // round is one poll plus the after-poll hook.
 func (p *ConfigPoller) round(ctx context.Context) error {
 	err := p.poll(ctx)
-	p.mu.RLock()
+	p.mu.Lock()
+	p.polled = true
 	fn := p.afterPoll
-	p.mu.RUnlock()
+	p.mu.Unlock()
 	if fn != nil && ctx.Err() == nil {
 		func() {
 			defer func() {
@@ -222,11 +346,16 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 	// never-started from running instead of blocking forever.
 	p.done = make(chan struct{})
 
-	// Restore state from disk cache.
+	// Restore state from disk cache. Only the id/checksum are read here;
+	// the cached bundle itself is re-verified and re-applied on the poller
+	// goroutine (restoreCachedBundle), after syncOrg.
 	if id, cs, err := loadBundleState(p.dataDir); err == nil {
 		p.mu.Lock()
+		p.orgID = loadBundleOrg(p.dataDir)
 		p.lastAppliedID = id
 		p.checksum = cs
+		// Unknown form until restoreCachedBundle verifies a v2 cache.
+		p.legacyInForce = id > 0
 		if id > 0 {
 			p.source = "cache"
 			meta := loadBundleApplyMeta(p.dataDir)
@@ -244,9 +373,12 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 	p.cancel = cancel
 	p.mu.Unlock()
 
+	registerTokenWaker(p)
+
 	go func() {
 		defer close(p.done)
 		defer cancel()
+		defer unregisterTokenWaker(p)
 		// Recover panics from the polling loop (FR-003). The goroutine logs
 		// the panic and exits cleanly rather than crashing the process.
 		defer func() {
@@ -258,6 +390,12 @@ func (p *ConfigPoller) Start(ctx context.Context) {
 				)
 			}
 		}()
+
+		// A cached bundle from another org is not re-enforced: syncOrg
+		// resets the state first (lastAppliedID 0 → restore is a no-op).
+		p.syncOrg(innerCtx)
+		// Re-enforce the last applied bundle before the first fetch.
+		p.restoreCachedBundle(innerCtx)
 
 		// Immediate first poll.
 		if err := p.round(innerCtx); err != nil {
@@ -338,6 +476,17 @@ func (p *ConfigPoller) Status() ConfigPollStatus {
 		Source:            p.source,
 		BundleChecksum:    p.checksum,
 		SigningKeyUnknown: p.keyUnknown,
+		UpdateRequired:    p.updateRequired,
+		UnknownFieldCount: len(p.unknownFields),
+		LastErrorKind:     p.errKind,
+		AwaitingSignIn:    p.awaitingSignIn,
+		Polled:            p.polled,
+	}
+	if len(p.unknownFields) > 0 {
+		s.UnknownFields = append([]string(nil), p.unknownFields...)
+	}
+	if len(p.unenforceable) > 0 {
+		s.UnenforceableFields = append([]UnenforceableField(nil), p.unenforceable...)
 	}
 	if !p.lastAppliedAt.IsZero() {
 		s.LastAppliedAt = p.lastAppliedAt.UTC().Format(time.RFC3339)
@@ -352,6 +501,10 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		return ErrFleetDisabled
 	}
 
+	// Bundle state is per org: reset it when the signed-in org changed
+	// since the state was recorded (config_pull_org.go).
+	p.syncOrg(ctx)
+
 	// Build the URL with machine + checksum query params.
 	nodeID, _ := NodeID(p.dataDir)
 	p.mu.RLock()
@@ -359,13 +512,29 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 	p.mu.RUnlock()
 
 	urlPath := fmt.Sprintf("/api/v1/configs?machine=%s&checksum=%s", url.QueryEscape(nodeID), url.QueryEscape(cs))
+	gen := tokenGeneration()
 
 	// We need to inspect the status code before letting the fleet http.Client
-	// discard non-2xx bodies, so we call Get directly.
-	resp, err := p.client.Get(ctx, urlPath)
+	// discard non-2xx bodies, so we call GetAccept directly. The Accept header
+	// asks for the v2 signed-bytes envelope (Fleet ruling 2); an older Fleet
+	// ignores it and answers with the legacy bundle, which has no "format".
+	resp, err := p.client.GetAccept(ctx, urlPath, BundleAcceptV2)
+	if err == nil || !errors.Is(err, ErrNotSignedIn) {
+		p.mu.Lock()
+		p.awaitingSignIn = false
+		p.mu.Unlock()
+	}
 	if err != nil {
 		if errors.Is(err, ErrNotSignedIn) {
-			// Not signed in — skip silently; don't backoff.
+			// Not signed in — skip silently; don't backoff. Park for a
+			// NotifyTokensAvailable wake; if a token arrived while this
+			// request was failing, wake ourselves (no lost notification).
+			p.mu.Lock()
+			p.awaitingSignIn = true
+			p.mu.Unlock()
+			if tokenGeneration() != gen {
+				p.wakeNow()
+			}
 			return nil
 		}
 		if IsOrgPaused(err) {
@@ -374,6 +543,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 			// bundle body was judged).
 			p.mu.Lock()
 			p.lastError = ReasonOrgPaused
+			p.errKind = ErrorKindOrgPaused
 			p.orgPaused = true
 			p.mu.Unlock()
 			return err
@@ -402,8 +572,34 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		if p.lastAppliedID > 0 {
 			p.source = "fleet"
 		}
+		current := p.lastAppliedID
 		p.mu.Unlock()
+		if checkinRequested(resp.Header) {
+			// An admin pressed "Request check-in" on Fleet's Hosts page.
+			// A 304 carries nothing to apply, so re-ACK the bundle we are
+			// already running: that is what moves the node's last_report.
+			// With nothing applied there is no bundle to ACK; the GET
+			// itself was the check-in.
+			p.ackCurrentBundle(current)
+		}
 		return nil
+	}
+
+	if resp.StatusCode == http.StatusNotAcceptable {
+		// 406 bundle_format_unsupported (Fleet ruling 4): Fleet stopped
+		// serving the form this build asked for. Nothing to verify; the last
+		// applied bundle stays in force; the status says "update required".
+		e := fmt.Errorf("%w: fleet answered 406", ErrBundleFormatUnsupported)
+		p.mu.Lock()
+		p.lastError = "This version of Kenaz can no longer receive your organization's settings. Update Kenaz to keep them current."
+		// No bundle body was received: a fetch-class failure (ErrorKind docs),
+		// with UpdateRequired saying why.
+		p.errKind = ErrorKindFetch
+		p.orgPaused = false
+		p.keyUnknown = false
+		p.updateRequired = true
+		p.mu.Unlock()
+		return e
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -427,8 +623,8 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		return e
 	}
 
-	var b Bundle
-	if err := json.Unmarshal(body, &b); err != nil {
+	format, err := envelopeFormat(body)
+	if err != nil {
 		e := fmt.Errorf("fleet: parse config bundle: %w", err)
 		p.setRejection(e.Error())
 		return e
@@ -443,17 +639,61 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		// (a replay of a bundle this device already accepted is harmless).
 		lastID = p.reapplyID - 1
 	}
+	appliedID, legacyInForce := p.lastAppliedID, p.legacyInForce
 	p.mu.RUnlock()
 
-	if err := VerifyWithKeySet(&b, keys, lastID); err != nil {
+	// Two verification paths during the transition (spec §6 R2):
+	//   v2     — verify the exact signed bytes P, THEN decode leniently;
+	//   legacy — decode, then verify over our re-marshal (no "format": an
+	//            older Fleet). Deleted at cutover (spec §4.6, WP04).
+	var (
+		b           *Bundle
+		vb          *VerifiedBundle
+		newChecksum string
+		verr        error
+	)
+	switch format {
+	case BundleEnvelopeFormatV2:
+		vb, verr = VerifyEnvelopeBytes(body, keys)
+		if verr == nil {
+			guard := lastID
+			if legacyInForce && appliedID > 0 && vb.Bundle.BundleID == appliedID && guard >= appliedID {
+				// The v1→v2 transition re-delivers the bundle in force as an
+				// envelope (see legacyInForce): accept that id once.
+				guard = appliedID - 1
+			}
+			verr = checkBundleIDMonotonic(vb.Bundle.BundleID, guard)
+		}
+		if verr == nil {
+			b = vb.Bundle
+			newChecksum = vb.Checksum() // hex(SHA-256(P)), Fleet ruling 3
+		}
+	case "":
+		var lb Bundle
+		if err := json.Unmarshal(body, &lb); err != nil {
+			e := fmt.Errorf("fleet: parse config bundle: %w", err)
+			p.setRejection(e.Error())
+			return e
+		}
+		verr = VerifyWithKeySet(&lb, keys, lastID)
+		b = &lb
+		newChecksum = hexChecksumOf(body)
+	default:
+		e := fmt.Errorf("fleet: config bundle envelope format %q is not supported by this build", format)
+		p.setRejection(e.Error())
+		return e
+	}
+	if verr != nil {
 		// Hard-reject: do NOT apply; do NOT advance bundle_id; DO set error.
 		// Error text and the unknown-key flag are set under ONE lock so a
 		// concurrent Status() never sees one without the other.
 		p.mu.Lock()
-		p.lastError = fmt.Sprintf("bundle verification failed (hard-reject): %v", err)
-		p.keyUnknown = errors.Is(err, ErrSigningKeyUnknown)
+		p.lastError = fmt.Sprintf("bundle verification failed (hard-reject): %v", verr)
+		p.errKind = ErrorKindRejected
+		p.keyUnknown = errors.Is(verr, ErrSigningKeyUnknown)
+		p.updateRequired = false
 		p.mu.Unlock()
-		return err // also triggers backoff
+		return verr // also triggers backoff
 	}
 
 	// Apply the bundle through the registered applier.
@@ -463,13 +703,10 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		itemStats []MandatedItemStatus
 	)
 	if ia, ok := p.applier.(ConfigItemApplier); ok {
-		applyErrs, itemStats = ia.ApplyBundleItems(ctx, &b)
+		applyErrs, itemStats = ia.ApplyBundleItems(ctx, b)
 	} else {
-		applyErrs = p.applier.ApplyBundle(ctx, &b)
+		applyErrs = p.applier.ApplyBundle(ctx, b)
 	}
-
-	// Compute new checksum of the raw body (for 304 on next poll).
-	newChecksum := hexChecksumOf(body)
 
 	// FR-012: only advance lastAppliedID when the apply is fully clean.
 	// On partial failure the ID stays at the previous value so the bundle is
@@ -477,6 +714,8 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 	// the next GET returns the same bundle (no 304 short-circuit).
 	p.mu.Lock()
 	p.keyUnknown = false // the bundle verified under a pinned key
+	p.updateRequired = false
+	p.setDecodeReportLocked(vb) // nil (legacy) clears it
 	hadRefusals := false
 	for _, st := range itemStats {
 		if st.Status == MandatedStatusRefused {
@@ -484,17 +723,20 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 		}
 	}
 	// tool_exposure entries this build refused (WP07) re-apply the same way.
-	if len(ToolExposureRefusals(&b)) > 0 {
+	if len(ToolExposureRefusals(b)) > 0 {
 		hadRefusals = true
 	}
 	buildVersion := p.buildVersion
+	bundleOrg := p.orgID
 	if len(applyErrs) == 0 {
 		p.lastAppliedID = b.BundleID
 		p.lastAppliedAt = time.Now()
 		p.checksum = newChecksum
 		p.lastError = ""
+		p.errKind = ""
 		p.orgPaused = false
 		p.reapplyID = 0
+		p.legacyInForce = format == ""
 	} else {
 		// Surface the error set but leave ID + checksum untouched.
 		msgs := make([]string, 0, len(applyErrs))
@@ -504,17 +746,30 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 			}
 		}
 		p.lastError = fmt.Sprintf("partial apply failure: %d error(s): %v", len(msgs), msgs)
+		p.errKind = ErrorKindApply
 	}
 	p.source = "fleet"
 	p.mu.Unlock()
 
-	// Persist state to disk only on full success.
+	// Persist state to disk only on full success. bundle.json first, so a
+	// crash between the writes leaves an id/checksum that never names a
+	// bundle newer than the cached one.
 	if len(applyErrs) == 0 {
+		// The cache is the response body exactly as received: the v2
+		// envelope (re-verified and re-applied on Start), or the legacy body
+		// from an older Fleet (read through the legacy decoder, then
+		// replaced by the next successful v2 pull — spec §6 R3).
+		if saveErr := saveBundleBody(p.dataDir, body); saveErr != nil {
+			log.Printf("fleet: save bundle body: %v", saveErr)
+		}
 		if saveErr := saveBundleState(p.dataDir, b.BundleID, newChecksum); saveErr != nil {
 			log.Printf("fleet: save bundle state: %v", saveErr)
 		}
 		if saveErr := saveBundleApplyMeta(p.dataDir, bundleApplyMeta{BuildVersion: buildVersion, HadRefusals: hadRefusals}); saveErr != nil {
 			log.Printf("fleet: save bundle apply meta: %v", saveErr)
+		}
+		if saveErr := saveBundleOrg(p.dataDir, bundleOrg); saveErr != nil {
+			log.Printf("fleet: save bundle org: %v", saveErr)
 		}
 	}
 
@@ -534,6 +789,60 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 	return nil
 }
 
+// setDecodeReportLocked records what this build could not interpret in the
+// verified bundle vb (nil → a legacy bundle, nothing known): unknown field
+// names, and min_client_versions entries above this build. Names are logged
+// at debug — never values. Caller holds p.mu.
+func (p *ConfigPoller) setDecodeReportLocked(vb *VerifiedBundle) {
+	p.unknownFields, p.unenforceable = nil, nil
+	if vb == nil {
+		return
+	}
+	p.unknownFields = vb.UnknownFields
+	p.unenforceable = unenforceableFields(vb.MinClientVersions, p.buildVersion)
+	if len(p.unknownFields) > 0 {
+		logging.L().Debug("fleet.config_poller.unknown_fields",
+			"bundle_id", vb.Bundle.BundleID,
+			"count", len(p.unknownFields),
+			"names", strings.Join(p.unknownFields, ","))
+	}
+	for _, u := range p.unenforceable {
+		logging.L().Info("fleet.config_poller.cannot_enforce",
+			"bundle_id", vb.Bundle.BundleID, "name", u.Name, "min_version", u.MinVersion)
+	}
+}
+
+// CheckinRequestedHeader is set by Fleet on a GET /api/v1/configs response
+// (200 or 304) when an org admin asked this node to check in
+// (POST /orgs/{org}/nodes/{node}/checkin; plan WS-A A8). The value is "1".
+// On a 200 the normal apply → ACK path already answers it; on a 304 the
+// poller re-ACKs the bundle it is running (ackCurrentBundle).
+const CheckinRequestedHeader = "X-Fleet-Checkin-Requested"
+
+// checkinRequested reports whether h carries the check-in request flag.
+func checkinRequested(h http.Header) bool {
+	v := strings.TrimSpace(h.Get(CheckinRequestedHeader))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// ackCurrentBundle re-ACKs bundleID as applied with no errors — the bundle
+// is the one this device already applied cleanly (lastAppliedID only
+// advances on a clean apply). bundleID 0 (nothing applied) is a no-op.
+// Best-effort, like every ACK.
+func (p *ConfigPoller) ackCurrentBundle(bundleID int64) {
+	if bundleID <= 0 || p.client == nil || p.client.isNop {
+		return
+	}
+	ackCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	machineID, _ := NodeID(p.dataDir)
+	if err := PostConfigACK(ackCtx, p.client, bundleID, nil, ConfigACKReport{MachineID: machineID}); err != nil {
+		log.Printf("fleet: check-in ack: %v", err)
+		return
+	}
+	logging.L().Info("fleet.config_poller.checkin_acked", "bundle_id", bundleID)
+}
+
 // setError records a TRANSIENT failure (fetch, non-200 status, body read).
 // It deliberately leaves keyUnknown alone: a network blip says nothing about
 // which key the served bundle is signed with, so an "unknown-key" state must
@@ -543,6 +852,7 @@ func (p *ConfigPoller) poll(ctx context.Context) error {
 func (p *ConfigPoller) setError(msg string) {
 	p.mu.Lock()
 	p.lastError = msg
+	p.errKind = ErrorKindFetch
 	p.orgPaused = false
 	p.mu.Unlock()
 }
@@ -558,8 +868,14 @@ func (p *ConfigPoller) ResumeAfterOrgUnpause() {
 	p.orgPaused = false
 	if was && p.lastError == ReasonOrgPaused {
 		p.lastError = ""
+		p.errKind = ""
 	}
 	p.mu.Unlock()
+	p.wakeNow()
+}
+
+// wakeNow asks the loop for an immediate round (non-blocking; coalesces).
+func (p *ConfigPoller) wakeNow() {
 	select {
 	case p.wake <- struct{}{}:
 	default:
@@ -572,16 +888,20 @@ func (p *ConfigPoller) ResumeAfterOrgUnpause() {
 func (p *ConfigPoller) setRejection(msg string) {
 	p.mu.Lock()
 	p.lastError = msg
+	p.errKind = ErrorKindRejected
 	p.orgPaused = false
 	p.keyUnknown = false
+	p.updateRequired = false
 	p.mu.Unlock()
 }
 
 func (p *ConfigPoller) clearError() {
 	p.mu.Lock()
 	p.lastError = ""
+	p.errKind = ""
 	p.orgPaused = false
 	p.keyUnknown = false
+	p.updateRequired = false
 	p.mu.Unlock()
 }
 

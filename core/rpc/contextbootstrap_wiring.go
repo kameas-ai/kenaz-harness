@@ -549,6 +549,9 @@ func (nullContextBootstrapAPI) Status(context.Context) (contextbootstrap.RunStat
 func (nullContextBootstrapAPI) Health(context.Context) (corefleet.ContextHealth, error) {
 	return corefleet.ContextHealth{NodesBySourceKind: map[string]int{}, ConnectedSources: []string{}}, nil
 }
+func (nullContextBootstrapAPI) Sources(context.Context) ([]BootstrapSource, error) {
+	return []BootstrapSource{}, nil
+}
 
 // ─── Orchestration API (WP04/WP05) ────────────────────────────────────────────
 
@@ -570,6 +573,20 @@ type ContextBootstrapAPI interface {
 	// Health returns the context-graph health rollup (fleet when live, else a
 	// local zero-value rollup so the card renders without a fleet round-trip).
 	Health(ctx context.Context) (corefleet.ContextHealth, error)
+	// Sources lists the recipe's connectors whose MCP server is running
+	// now: the only tools a bootstrap run could actually read. The
+	// onboarding consent step offers exactly these, unticked
+	// (HARNESSUI-016). Empty when none are connected.
+	Sources(ctx context.Context) ([]BootstrapSource, error)
+}
+
+// BootstrapSource is one connector the user may consent to a bootstrap
+// run reading.
+type BootstrapSource struct {
+	// ID is the recipe connector id passed back in ConsentedSources.
+	ID string `json:"id"`
+	// Label is the user-visible connector name.
+	Label string `json:"label"`
 }
 
 // StartBootstrapRunRequest is the RPC request to start a run.
@@ -773,6 +790,36 @@ func (a *contextBootstrapImpl) buildGating(ctx context.Context, rec *contextboot
 		gating.Approved = append(gating.Approved, id)
 	}
 	return gating
+}
+
+// Sources implements ContextBootstrapAPI. It applies the same test
+// buildGating uses to approve a connector (its MCP is running), so the
+// consent list and what a run would read cannot disagree. With no pool
+// wired there is nothing connected to read, and the list is empty.
+func (a *contextBootstrapImpl) Sources(ctx context.Context) ([]BootstrapSource, error) {
+	out := []BootstrapSource{}
+	if a == nil || a.recipe == nil {
+		return out, nil
+	}
+	pool := a.enginePool()
+	if pool == nil {
+		return out, nil
+	}
+	rec, err := a.recipe.LoadRecipe(ctx)
+	if err != nil {
+		return out, fmt.Errorf("contextbootstrap: load recipe: %w", err)
+	}
+	for _, def := range rec.ConnectorCatalog {
+		if def.MCPRecipeID == "" || !pool.IsRunning(ctx, def.MCPRecipeID) {
+			continue
+		}
+		label := def.Label
+		if label == "" {
+			label = def.ID
+		}
+		out = append(out, BootstrapSource{ID: def.ID, Label: label})
+	}
+	return out, nil
 }
 
 // enginePool exposes the MCP pool the engine was constructed with, for gating.

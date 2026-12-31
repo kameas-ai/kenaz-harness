@@ -30,7 +30,89 @@ var (
 	// ErrBudgetExhausted is returned when the per-session budget for the
 	// locator is exceeded.
 	ErrBudgetExhausted = errors.New("refs: resolution budget exhausted")
+
+	// ErrHostNotBound is returned when a secret would be sent to a host it
+	// is not bound to (HARNESSBE-003). The error text names the locator and
+	// the host so the person can decide whether to bind it.
+	ErrHostNotBound = errors.New("refs: secret is not bound to this destination")
 )
+
+// HostBinding is implemented by a SecretLookup that records, per locator,
+// the destination hosts a secret may be sent to (secrets.ExposedEntry
+// AllowedHosts). known is false for a locator the lookup does not hold.
+type HostBinding interface {
+	AllowedHosts(locator string) (hosts []string, known bool)
+}
+
+// checkHostBinding enforces the destination binding of one resolution.
+// It runs in Go, ahead of the budget and the plaintext lookup, so no
+// operator Cedar policy can widen it:
+//
+//   - A request with a destination host (web_fetch) resolves a secret only
+//     when that host matches one of the secret's AllowedHosts. A secret
+//     with no binding is refused there, with an error that names the host
+//     to bind: the person confirms the destination by binding it.
+//   - A tool with no destination (bash, MCP stdio) cannot be checked. A
+//     secret the person bound to hosts is refused there, since the binding
+//     could not be honoured; an unbound secret still resolves, as before.
+//   - A lookup that cannot report bindings is refused for any request
+//     with a destination (fail closed).
+func checkHostBinding(lookup SecretLookup, locator, dest string) error {
+	hb, ok := lookup.(HostBinding)
+	if !ok {
+		if dest == "" {
+			return nil
+		}
+		return fmt.Errorf("%w: locator=%s host=%s (this secret store records no host bindings)", ErrHostNotBound, locator, dest)
+	}
+	hosts, known := hb.AllowedHosts(locator)
+	if !known {
+		return nil // the lookup reports ErrUnknownLocator next
+	}
+	if dest == "" {
+		if len(hosts) > 0 {
+			return fmt.Errorf("%w: locator=%s is bound to %s and this tool has no destination host to check", ErrHostNotBound, locator, strings.Join(hosts, ", "))
+		}
+		return nil
+	}
+	if len(hosts) == 0 {
+		return fmt.Errorf("%w: locator=%s is not bound to any host; to send it to %s, expose it again with that host in its allowed hosts", ErrHostNotBound, locator, dest)
+	}
+	if HostMatches(hosts, dest) {
+		return nil
+	}
+	return fmt.Errorf("%w: locator=%s may be sent only to %s, not to %s", ErrHostNotBound, locator, strings.Join(hosts, ", "), dest)
+}
+
+// NormalizeHost lowercases h and strips IPv6 brackets and a trailing dot.
+func NormalizeHost(h string) string {
+	h = strings.ToLower(strings.TrimSpace(h))
+	h = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+	return strings.TrimSuffix(h, ".")
+}
+
+// HostMatches reports whether dest matches one of the bound hosts: an exact
+// host, or a "*.example.com" pattern, which matches any subdomain of
+// example.com but not example.com itself.
+func HostMatches(bound []string, dest string) bool {
+	d := NormalizeHost(dest)
+	if d == "" {
+		return false
+	}
+	for _, b := range bound {
+		b = NormalizeHost(b)
+		if suffix, ok := strings.CutPrefix(b, "*."); ok {
+			if suffix != "" && strings.HasSuffix(d, "."+suffix) {
+				return true
+			}
+			continue
+		}
+		if b != "" && b == d {
+			return true
+		}
+	}
+	return false
+}
 
 // SecretLookup is the interface the Resolver uses to fetch plaintext
 // secret bytes for a locator. The ExposureIndex (WP06) implements this.
@@ -142,6 +224,17 @@ func (r *Resolver) Resolve(ctx context.Context, ref Reference, rctx cedar.Resolv
 			return nil, decision, fmt.Errorf("%w: locator=%s", ErrBudgetExhausted, ref.Locator)
 		}
 		return nil, decision, fmt.Errorf("%w: locator=%s decision=%s", ErrResolveDenied, ref.Locator, decision.MatchedPolicy)
+	}
+
+	// ── 1b. Destination binding (HARNESSBE-003) ─────────────────────────
+	if err := checkHostBinding(r.lookup, ref.Locator, rctx.DestinationHost); err != nil {
+		evt := secretref.NewResolvedEvent(
+			r.sessionID, r.agent, rctx.ToolName, ref.Locator,
+			rctx.DestinationHost, "",
+			secretref.OutcomeDenied, "destination host not bound", "",
+		)
+		r.emitter.EmitSecretResolved(ctx, evt)
+		return nil, decision, err
 	}
 
 	// ── 2. Consume budget ────────────────────────────────────────────────

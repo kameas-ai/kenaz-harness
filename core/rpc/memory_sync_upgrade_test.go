@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kameas-ai/kenaz-harness/core"
 	corememory "github.com/kameas-ai/kenaz-harness/core/memory"
@@ -45,6 +46,14 @@ func TestMemorySync_UpgradedProfileBoot(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "memory.gob"), gob, 0o600); err != nil {
 		t.Fatal(err)
 	}
+
+	// The boot prune sweep ages chunks against the wall clock, and the
+	// v0.91.0 gob's timestamps are fixed at 2026-10-01. Pin the sweep's
+	// clock to the day after, or the session-scoped chunk goes stale
+	// once the fixture is ~60 days old and the count below drops to 2.
+	prevNow := memoryPruneNow
+	memoryPruneNow = func() time.Time { return time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC) }
+	t.Cleanup(func() { memoryPruneNow = prevNow })
 
 	c, err := core.New(core.Options{DataDir: dir})
 	if err != nil {

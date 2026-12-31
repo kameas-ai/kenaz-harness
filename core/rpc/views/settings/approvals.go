@@ -43,9 +43,12 @@ type PendingApprovalView struct {
 	// ApproveAllowed is false when Fleet's approve action is outside the
 	// harness allowlist: the item is shown but cannot be approved here.
 	ApproveAllowed bool `json:"approveAllowed"`
-	// LocalDismiss: an informational item the harness does not send an
-	// action for (e.g. ml_opt_in_available) can be hidden on this device
-	// with "Not now" (FleetDismissItemLocally). Nothing reaches Fleet.
+	// LocalDismiss: an informational item whose approve action the harness
+	// does not send can be hidden on this device with "Not now"
+	// (FleetDismissItemLocally); then nothing reaches Fleet. An
+	// ml_opt_in_available offer whose dismissal path Fleet serves and the
+	// allowlist holds is ApproveAllowed instead, and its "Not now" is POSTed
+	// to Fleet (legal option a); LocalDismiss is the fallback when it is not.
 	LocalDismiss bool `json:"localDismiss"`
 }
 
@@ -131,7 +134,49 @@ func readApprovals(ctx context.Context, c *fleet.Client) (PendingApprovalsView, 
 	case err != nil:
 		return PendingApprovalsView{SignedIn: true, Items: []PendingApprovalView{}, FleetError: err.Error()}, fleet.PendingApprovals{}
 	}
-	return approvalsView(p), p
+	return dropOrgControlledMLItems(ctx, c, approvalsView(p)), p
+}
+
+// orgControlledMLKinds are the hub kinds that put the Offload notice or the
+// member's Offload choice in front of the member. The informational
+// exclusions-change card is not one of them.
+var orgControlledMLKinds = map[string]bool{
+	fleet.ApprovalKindMLNotice:         true,
+	fleet.ApprovalKindMLOptInAvailable: true,
+}
+
+// dropOrgControlledMLItems removes the Offload items from the hub view when
+// the org sets Offload (owner rule 2026-12-08: members are never shown an
+// Offload notice or choice). /me/ml is read only when such an item is listed;
+// a failed read keeps the list as Fleet sent it.
+func dropOrgControlledMLItems(ctx context.Context, c *fleet.Client, v PendingApprovalsView) PendingApprovalsView {
+	hasML := false
+	for _, it := range v.Items {
+		if orgControlledMLKinds[it.Kind] {
+			hasML = true
+			break
+		}
+	}
+	if !hasML {
+		return v
+	}
+	m, err := c.GetMeML(ctx)
+	if err != nil || !m.OrgControlled {
+		return v
+	}
+	kept := make([]PendingApprovalView, 0, len(v.Items))
+	v.RequiredCount = 0
+	for _, it := range v.Items {
+		if orgControlledMLKinds[it.Kind] {
+			continue
+		}
+		if it.Required {
+			v.RequiredCount++
+		}
+		kept = append(kept, it)
+	}
+	v.Items = kept
+	return v
 }
 
 // FleetPendingApprovals implements SettingsAPI: a fresh hub read.

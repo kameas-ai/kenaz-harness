@@ -34,6 +34,7 @@
 import type { Ref } from 'vue';
 import type { HarnessClient } from './harnessClient';
 import type { PermissionRequest } from './types';
+import { denyOverflow } from './permissionOverflow';
 
 /**
  * Builds a `reconcile()` function scoped to one permission family and one
@@ -96,7 +97,7 @@ export function usePermissionReconcile(
     for (const row of mine) {
       if (known.has(row.request_id)) continue;
       if (next.length >= maxQueue) {
-        void client.permissions.resolve(row.request_id, 'deny').catch(() => {});
+        denyOverflow(client, row);
         continue;
       }
       if (!mutated) {

@@ -212,6 +212,42 @@ export interface ModelCallTelemetrySettings {
   effectiveRetentionDays: number;
   /** "Share model-call telemetry with Fleet" — default false. */
   shareWithFleet: boolean;
+  /**
+   * Read-only. The org sets telemetry, including model-call sharing (owner
+   * rule 2026-12-08): the member switch decides nothing and is hidden;
+   * `orgShares` is what applies and `orgMessage` is Fleet's text, verbatim.
+   */
+  orgControlled?: boolean;
+  orgShares?: boolean;
+  orgMessage?: string;
+}
+
+/**
+ * Settings › Account › Device name (Go settings.FleetDeviceNameSettings,
+ * Fleet ER-43): the name your organization's Fleet admins see for this
+ * device.
+ */
+export interface FleetDeviceNameSettings {
+  /** "Share this device's name with your organization" — default true. */
+  share: boolean;
+  /**
+   * Explicit choice of this computer's own name. Neither this nor
+   * useNeutralName = the default, which is also the computer's name (the
+   * neutral name when it is unavailable).
+   */
+  useComputerName: boolean;
+  /** Explicit choice of the neutral "<OS> device <4 hex>" name. */
+  useNeutralName: boolean;
+  /** When non-empty, sent instead (sanitised, at most maxLength). */
+  customName: string;
+  /** Read-only: this computer's name as it would be sent. */
+  computerName: string;
+  /** Read-only: the neutral "<OS> device <4 hex>" name ('' before sign-in). */
+  defaultName: string;
+  /** Read-only: what the next enroll sends ('' = nothing). */
+  effectiveName: string;
+  /** Read-only: Fleet's limit, in characters. */
+  maxLength: number;
 }
 
 /**
@@ -758,6 +794,8 @@ export interface ModelSecretRow {
   kind: string;
   scope: string;
   exposedAt: string;
+  /** Hosts web_fetch may send this secret to; empty = not bound (refused). */
+  allowedHosts: string[] | null;
 }
 
 /**
@@ -770,6 +808,11 @@ export interface ModelSecretExposeRequest {
   description: string;
   kind: string;
   plaintext: string;
+  /**
+   * Hosts the secret may be sent to: "api.example.com" or "*.example.com".
+   * web_fetch refuses the secret for any other host (HARNESSBE-003).
+   */
+  allowedHosts: string[];
 }
 
 export interface ContextEntry {
@@ -858,6 +901,13 @@ export interface ContextNode {
   size?: number;
   modified?: string;
   children?: ContextNode[];
+  /**
+   * A pulled team/org entry's audience as Fleet serves it (spec 018 FR-6):
+   * "team" or "org". Absent for local files.
+   */
+  audience?: string;
+  /** True only for admin-governed org content. */
+  governed?: boolean;
 }
 
 // ── Fleet context-graph sync types (fleet-context-graph-sync-01NDFSEX17) ──────
@@ -878,24 +928,50 @@ export interface ContextPushConflict {
   client_version: number;
 }
 
+/**
+ * ContextShareStateView — where this device last shared a context entry
+ * (kenaz-fleet spec 018 H-1). Mirrors core/rpc/views/contexts.ContextShareStateView.
+ */
+export interface ContextShareStateView {
+  /** The LOCAL id, as published. */
+  node_id: string;
+  layer: 'team' | 'org';
+  /** The team a "team" share went to. */
+  team_id?: string;
+  /** An org-wide share of this entry still waiting for an admin's review. */
+  pending_merge_request_id?: string;
+}
+
+/** Fleet's per-item push outcome (spec 018 H-3). */
+export type ContextPushStatus = 'published' | 'pending_review' | 'refused';
+
 export interface ContextPublishResult {
   accepted_nodes: number;
   accepted_edges: number;
   conflicts: ContextPushConflict[];
   /**
-   * The layer the entry actually published to — "team" or "org". Can
-   * differ from the request's `layer`: a "team" request with no team_id
-   * falls back to "org" (finding #97 — THROWAWAY until fleet's default
-   * "everyone" team ships, see core/rpc/views/contexts/impl.go). Always
-   * use this, never the request layer, when telling the user where the
-   * entry went.
+   * The layer the entry actually published to — "team" or "org". A "team"
+   * request with no team is refused, never widened (see
+   * core/rpc/views/contexts/impl.go).
    */
   effective_layer: 'team' | 'org';
+  /** The explicit audience sent: "team", or "org" (the whole organisation). */
+  audience?: 'team' | 'org' | '';
+  /** Fleet's per-item outcome. Absent from an older backend: derive it. */
+  status?: ContextPushStatus;
+  /** The merge request a pending_review opened (or kept). */
+  merge_request_id?: string;
+  /** The earlier request Fleet superseded because the content changed. */
+  superseded_merge_request_id?: string;
+  /** Refusal code as served, and the same in plain words. */
+  reason?: string;
+  reason_text?: string;
 }
 
 export interface ContextPromoteResult {
   updated_node_id: string;
   new_classification: 'org_shared';
+  status?: 'published';
 }
 
 export interface ContextSyncStatusView {
@@ -1656,15 +1732,34 @@ export type MarkdownExtensions = 'basic' | 'math' | 'diagrams' | 'all';
  *
  * Redaction contract: `args_summary` is a STRUCTURAL description only —
  * argument count, names, and JSON kinds ("2 arguments: content (string),
- * path (string)"). It never carries argument values. Do not render it as
- * if it were the call's arguments, and do not ask the backend for them:
- * the whole point of the summary is that the values never cross the RPC
- * boundary.
+ * path (string)"). `args` carries the values being approved
+ * (HARNESSUI-004), already redacted server-side by the event-log rule
+ * (core/toolloop.DisplayArgs → core/event/redact) and capped. Render
+ * `args`; fall back to `args_summary` only when `args` is absent.
  *
  * This replaces the pre-mission ConfirmToolRequest, which described a
  * `llm:tool-confirm-request` topic that nothing published and a
  * `LLM_ResolveConfirm` binding that resolved nothing.
  */
+/** One argument of a parked tool call. Mirrors core/toolloop.ConfirmArg. */
+export interface ToolConfirmArg {
+  name: string;
+  /** JSON kind: string, number, boolean, null, array, object. */
+  kind: string;
+  /** Redacted value; JSON (indented) for non-strings. */
+  value: string;
+  /** Value was cut at the server-side cap (64 KiB). */
+  truncated?: boolean;
+  /** Part of this value was replaced by a redaction placeholder. */
+  redacted?: boolean;
+  /**
+   * Set only on the "N more not shown" marker (kind "omitted") the server
+   * appends when a call has more arguments than the dialog carries. Such
+   * a call can't be approved: the server turns an approval into a denial.
+   */
+  omitted?: number;
+}
+
 export interface ToolConfirmPending {
   /** Which session is parked. */
   session_id: string;
@@ -1678,6 +1773,11 @@ export interface ToolConfirmPending {
   tool: string;
   /** Structural args description. NEVER argument values. */
   args_summary: string;
+  /**
+   * The argument values being approved, redacted and capped server-side
+   * (core/toolloop.ConfirmArg). Absent for a call with no arguments.
+   */
+  args?: ToolConfirmArg[];
   /** The permission resolver's reason for the confirm_each verdict. */
   reason?: string;
 
@@ -4036,6 +4136,20 @@ export interface PermissionRequest {
   danger_copy?: string;
   // Filesystem-specific
   op?: 'read' | 'write' | 'delete' | 'move' | 'recipe_dir_add';
+  /** When the prompt was raised (RFC 3339). */
+  issued_at?: string;
+  /**
+   * When the registry denies it on its own (RFC 3339). The modal counts
+   * down to this and can push it back via permissions.extend.
+   */
+  deadline_at?: string;
+  /**
+   * Time left when the backend projected the request, in ms on the
+   * backend's clock. The modal counts down from this on its own clock
+   * and never compares deadline_at with Date.now(): in a workbench the
+   * two clocks belong to different machines.
+   */
+  remaining_ms?: number;
   /**
    * The typed surface the flat fields were projected from
    * (FlatPermissionRequest.Surface). Only the fields a modal reads are
@@ -4045,6 +4159,22 @@ export interface PermissionRequest {
     bash?: {
       /** True when the pattern cannot be saved as an "Allow always" grant. */
       allow_always_unavailable?: boolean;
+      /**
+       * True when the command line runs more than the one command the
+       * policy was evaluated on (further segments, or command / process
+       * substitution). "Allow always" is unavailable for it.
+       */
+      chained?: boolean;
+    };
+    fs?: {
+      /** The write creates its parent directory (E2E-1): default the scope to the directory. */
+      parent_missing?: boolean;
+      /** Banner text: the path is, or a directory grant would include, harness state (E2E-3). */
+      privileged?: string;
+      /** Where the operation really acts (links resolved); shown when it differs from canonical_path. */
+      resolved_path?: string;
+      /** The path as requested. */
+      canonical_path?: string;
     };
   };
 }
@@ -4920,11 +5050,71 @@ export interface MemorySyncStatus {
   blockedCount: number;
   /** Local sync-scope chunks not yet accepted by Fleet. */
   pendingCount: number;
+  /** Unstamped notes held until the one-time line is answered (legal D164). */
+  olderNotes: number;
+  /** Who those notes would sync to. */
+  olderNotesAccount?: string;
+  /** Erased from Fleet, not yet from this device. It keeps trying. */
+  localErasePending?: boolean;
+  /** Notes that stay on this device: the keychain couldn't be read when they were written. */
+  unresolvedNotes: number;
+  /** An earlier version left an erase unfinished (legal). Shown until dismissed. */
+  inheritedErase?: boolean;
+  /** An earlier version left an opt-out unfinished (legal). Shown until dismissed. */
+  inheritedOptOut?: boolean;
   fleetError?: string;
   lane: FleetSyncLaneView;
   /** Staff org pause (kenaz-fleet PR 206): show the paused banner, keep data-rights actions. */
   orgPaused?: boolean;
   pausedCategory?: string;
+  /**
+   * Uploads wait until the memory-access notice is read in this org (legal
+   * D168(2)). Never set while Fleet serves no memory-access text.
+   */
+  noticeHold?: boolean;
+  /** unread | text_refused | check_failed */
+  noticeHoldReason?: string;
+  /**
+   * This account has acknowledged the current memory-sync disclosure revision
+   * on this device (it is also sent to Fleet as a re-acknowledgement). While
+   * sync is on and this is false, the panel shows the one-time "What changed" notice.
+   */
+  disclosureAcked?: boolean;
+  /** The disclosure revision this build shows (for example "2026-11-14"). */
+  disclosureRevision?: string;
+  /**
+   * The org sets memory sync for this member (owner rule 2026-12-08): hide
+   * the member's on/off controls and say the organization sets it.
+   */
+  orgControlled?: boolean;
+  /** Fleet's reason for `enabled` ("org_policy" under org control). */
+  enabledReason?: string;
+  /** A delete-from-Fleet the member asked for has not finished yet. */
+  forgetAllPending?: boolean;
+}
+
+/**
+ * Mirrors settings.MemberNoticeView — one notice text Fleet serves on the
+ * kenaz-harness surface (contract-harness-sync §17) and this member's read
+ * state for its family in the current org. `text` is shown verbatim.
+ */
+export interface MemberNotice {
+  family: 'memory-access' | 'agent-telemetry' | string;
+  edition: string;
+  text: string;
+  textHash: string;
+  /** Latest row in this org: 'ack', 'withdraw', or '' for none. */
+  action: string;
+  rowEdition: string;
+  acked: boolean;
+  actedAt: string;
+  ackedSince: string;
+}
+
+/** Mirrors settings.MemberNoticesView. `notices` is empty while nothing is registered. */
+export interface MemberNotices {
+  notices: MemberNotice[];
+  stateError?: string;
 }
 
 /**
@@ -5043,6 +5233,11 @@ export interface MLStatus {
    * notice; never on the hub path (body_text carries it).
    */
   exclusionsSummary?: string;
+  /**
+   * The org sets Offload for every member (owner rule 2026-12-08): no member
+   * choice and no notice are shown; `effective` is Fleet's.
+   */
+  orgControlled?: boolean;
   fleetError?: string;
   /** Absent until the ML shipper is wired. */
   shipping?: MLShippingStatus;
@@ -5113,7 +5308,7 @@ export interface FleetSyncView {
  */
 export interface FleetSessionView {
   state: FleetSessionState;
-  /** Machine reason code: network | not_provisioned | server_error | not_configured | session_expired | sign_in_failed | sign_in_cancelled | node_removed */
+  /** Machine reason code: network | not_provisioned | server_error | not_configured | session_expired | sign_in_failed | sign_in_cancelled | node_removed | node_id_invalid */
   reason?: string;
   /** Raw error text behind `reason` (humanize before showing). */
   message?: string;
@@ -5157,7 +5352,12 @@ export interface FleetSessionView {
 
 /** Mirrors settings.FleetDeviceKeysView. */
 export interface FleetDeviceKeysView {
-  /** registered | too_many_devices | invalid_key | unavailable */
+  /**
+   * registered | too_many_devices | invalid_key | unavailable |
+   * reauth_required (kenaz-fleet ER-40: replacing this device's active key
+   * needs a fresh sign-in — settings.fleetDeviceKeysReauth()) |
+   * reauth_refused (a fresh sign-in was refused: contact the administrator).
+   */
   status: string;
   /** Human copy when this device cannot receive shared sessions. */
   message?: string;
@@ -5182,7 +5382,56 @@ export interface FleetConfigPullStatusView {
   bundleChecksum: string;
   /** true when a fleet signing key is injected in this binary (FR-002). */
   configDistributionEnabled: boolean;
+  /** true when fleet Cedar rules or a fleet MCP allow-list restriction are in
+   *  force (fleet-policy push-down). Optional: older backends omit it. */
+  fleetRulesActive?: boolean;
+  /** team_rule_ids of the fleet Cedar rules in force (ids only, no rule text). */
+  fleetCedarRules?: string[];
+  /** true when a fleet MCP allow-list restriction is in force. */
+  mcpAllowlistActive?: boolean;
+  /** enabled MCP recipes the allow-list blocks (their servers were stopped). */
+  mcpRecipesBlocked?: string[];
+  /**
+   * Fleet answered 406 bundle_format_unsupported: this build can no longer
+   * receive organization settings; the last applied ones stay in force
+   * (signed-bundle-bytes-01SBBYT01).
+   */
+  updateRequired?: boolean;
+  /** How many settings in the latest bundle this build does not recognise. */
+  unknownSettingsCount?: number;
+  /** Their names (never values), e.g. "model_prefs.future_knob". null when none. */
+  unknownSettings?: string[] | null;
+  /** Settings the organization requires a newer Kenaz to enforce. null when none. */
+  unenforceableSettings?: FleetUnenforceableSettingView[] | null;
 }
+
+/** One setting this build is too old to enforce (min_client_versions). */
+export interface FleetUnenforceableSettingView {
+  name: string;
+  minVersion: string;
+}
+
+/**
+ * FleetConfigDenyReason — mirrors the DenyReason* constants in
+ * core/rpc/views/settings/fleet.go.
+ *   poller-not-running — no config poller exists in this process
+ *   signed-out         — no fleet session on this device now; nothing fetched
+ *   fetch-failed       — the last fetch got no bundle (server unreachable or
+ *                        answered with an error status)
+ *   bundle-rejected    — a served or cached bundle was refused (signature,
+ *                        size or parse); nothing from it was applied
+ *   checking           — a poll is under way: the first since the poller
+ *                        started, or the one a sign-in woke
+ *   none-applied       — polls ran without error and nothing was applied
+ */
+export type FleetConfigDenyReason =
+  | ''
+  | 'poller-not-running'
+  | 'signed-out'
+  | 'fetch-failed'
+  | 'bundle-rejected'
+  | 'checking'
+  | 'none-applied';
 
 /**
  * FleetHealthView — compact fleet health summary for the global health
@@ -5198,8 +5447,24 @@ export interface FleetHealthView {
   configSource: string;
   /** Most recent error from the config poller, or empty string. */
   configLastError: string;
+  /** Why no bundle is in force while configSource is "default-deny" /
+   *  "default-deny-degraded" ("" otherwise). Optional: older backends omit it. */
+  configDenyReason?: FleetConfigDenyReason;
   /** true when the client has a valid (non-expired) session. */
   signedIn: boolean;
+  /** bundle_id in force, 0 if none (fleet-policy push-down). */
+  lastAppliedId?: number;
+  /** RFC3339 time the bundle in force was (re-)applied, "" if never. */
+  lastAppliedAt?: string;
+  /** true when fleet Cedar rules or a fleet MCP allow-list restriction are in
+   *  force (fleet-policy push-down). Optional: older backends omit it. */
+  fleetRulesActive?: boolean;
+  /** team_rule_ids of the fleet Cedar rules in force (ids only, no rule text). */
+  fleetCedarRules?: string[];
+  /** true when a fleet MCP allow-list restriction is in force. */
+  mcpAllowlistActive?: boolean;
+  /** enabled MCP recipes the allow-list blocks (their servers were stopped). */
+  mcpRecipesBlocked?: string[];
 }
 
 /**
@@ -5229,6 +5494,31 @@ export interface TelemetryOptInView {
   optedAt?: string;
   /** "user_self" | "admin_default" | etc. */
   source?: string;
+}
+
+// ── Fleet team tree (kenaz-fleet spec 018 H-1) ──────────────────────────────
+
+/**
+ * FleetTeamView — one of the caller's Fleet teams, placed in the team tree.
+ * Mirrors core/rpc/views/settings.FleetTeamView. `id` is the key; `name`
+ * and `slug` are labels, shown as Fleet serves them. A team is never put
+ * on telemetry.
+ */
+export interface FleetTeamView {
+  id: string;
+  name: string;
+  /** The org's default team: the root of the tree. */
+  is_default: boolean;
+  /** The caller's role on the team ("member" | "lead"); absent on an older Fleet. */
+  role?: string;
+  /** The team this one is drawn under; absent for the root and the top of a rootless list. */
+  parent_team_id?: string;
+  /** Indent level as drawn: 0 for the root, 1 directly under it. */
+  tree_depth: number;
+  /** Announced by spec 018, not served yet. */
+  slug?: string;
+  /** "direct" | "inherited" — announced by spec 018, not served yet. */
+  membership?: string;
 }
 
 // ── Unit sync types (fleet-integrity-observability WP08) ────────────────────
@@ -5640,6 +5930,11 @@ export interface ComplianceStatus {
   retentionDays: number;
   /** True when CapAuditLogImmuDB capability is active for this org tier. */
   enabled: boolean;
+  /**
+   * True when the org's plan includes the archive but Fleet has turned it
+   * off for the org (legal D173). Show "not available yet", never "upgrade".
+   */
+  archiveWithheld?: boolean;
   /** True when the background archiver goroutine is running. */
   archiverRunning: boolean;
   /**
@@ -5888,4 +6183,18 @@ export interface ServerSchemaCost {
   /** Tokens of the tools a call in this scope sends. */
   sendableTokenEst: number;
   tools: ToolSchemaCost[];
+}
+
+/**
+ * Launch spec L09: the host policy default (core/rpc/policy_default.go
+ * PolicyDefaultView). "starter": reads and edits inside the workspace run
+ * without asking; shell commands, web requests and writes outside the
+ * workspace ask. "legacy": the behaviour before the starter policy, kept
+ * on installs that predate it until the person accepts the new default.
+ * "workbench": served mode, where the VM is the boundary.
+ */
+export interface PolicyDefaultView {
+  mode: 'starter' | 'legacy' | 'workbench' | string;
+  noticeSeen: boolean;
+  upgraded: boolean;
 }

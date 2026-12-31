@@ -343,3 +343,29 @@ func TestOpenAIAdapter_StopSequences_FinishParsed(t *testing.T) {
 		t.Errorf("Response.FinishReason = %q, want %q", resp.FinishReason, "stop")
 	}
 }
+
+// ── gpt-6-luna: tools need reasoning_effort "none" (HARNESSBE-005) ───────────
+
+// TestOpenAIAdapter_LunaTools_ReasoningNoneSerialized pins OpenAI's rule
+// for gpt-6-luna on Chat Completions ("function calling only with
+// reasoning_effort set to none"), on both body builders.
+func TestOpenAIAdapter_LunaTools_ReasoningNoneSerialized(t *testing.T) {
+	for _, wire := range []string{"true", "false"} {
+		t.Run("openaiwire="+wire, func(t *testing.T) {
+			t.Setenv("HARNESS_LLM_USE_OPENAIWIRE", wire)
+			req := minReqOAI()
+			req.Reasoning = &llm.ReasoningSpec{Enabled: true, BudgetTokens: 20000}
+			req.Tools = []llm.ToolSpec{{Name: "read_file", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+			// The default chat graph sets max_tokens: 4096 on every turn;
+			// gpt-6-luna refuses max_tokens on Chat Completions.
+			req.Params = map[string]any{"max_tokens": 4096}
+			body := serialiseOAI(t, req, stdProfOAI("gpt-6-luna"))
+			wirecheck.AssertSerialized(t, body, []wirecheck.FieldExpectation{
+				{Pointer: "/model", WantString: "gpt-6-luna"},
+				{Pointer: "/reasoning_effort", WantString: "none"},
+				{Pointer: "/max_tokens", WantAbsent: true},
+				{Pointer: "/max_completion_tokens", WantPresent: true},
+			})
+		})
+	}
+}

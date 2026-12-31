@@ -363,6 +363,7 @@ func buildRequestBody(req llm.GenerationRequest, prof llm.ProviderProfile) ([]by
 		if err != nil {
 			return nil, err
 		}
+		openaiwire.ApplyOpenAIChatCompletionsRules(body, model)
 		return json.Marshal(body)
 	}
 	return buildRequestBodyLegacy(req, prof)
@@ -459,6 +460,7 @@ func buildRequestBodyLegacy(req llm.GenerationRequest, prof llm.ProviderProfile)
 		out["tools"] = tools
 	}
 
+	openaiwire.ApplyOpenAIChatCompletionsRules(out, prof.Model)
 	return json.Marshal(out)
 }
 

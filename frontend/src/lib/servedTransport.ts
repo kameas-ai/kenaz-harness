@@ -8,7 +8,8 @@
  *  1. Explicit token passed to ServedTransport constructor.
  *  2. <meta name="harness-token" content="..."> in the document head.
  *  3. window.__HARNESS_TOKEN__ global (for build-time injection).
- *  4. Empty string — auth disabled (local dev, HARNESS_SERVE_TOKEN unset).
+ *  4. Empty string — no token was delivered. The server has no unauthenticated
+ *     mode (core/serve/guard.go), so every RPC then answers 401.
  *
  * # RPC call
  *  POST /rpc  { method, params }

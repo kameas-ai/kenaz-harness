@@ -4,8 +4,9 @@
 // # Overview
 //
 // When the harness starts in serve mode (--serve), it reads four environment
-// variables injected via the KENAZMETA disk (EnvironmentFile pattern, same as
-// SIGIL_INGEST_TOKEN / HARNESS_VM_TOKEN):
+// variables the workbench unit passes from the KENAZMETA disk, once, with
+// [TakeConfigFromEnv], which also removes them from the process environment
+// so agent tools and other children never inherit them:
 //
 //	KENAZ_AUTH_BROKER_ADDR   host:port of the per-session broker HTTP endpoint
 //	KENAZ_AUTH_BROKER_TOKEN  per-session secret (43-char base64url, 32 random bytes)
@@ -50,6 +51,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"sync"
 	"time"
 )
@@ -122,6 +124,22 @@ func ReadConfig(getenv func(string) string) Config {
 		SignedIn:        getenv(EnvSignedIn) == "true",
 		SeedAccessToken: getenv(EnvSeedAccessToken),
 	}
+}
+
+// TakeConfigFromEnv reads the four KENAZ_AUTH_* variables once and removes
+// them from the process environment, so no tool, MCP server, hook or other
+// child process started later can inherit the broker token or the access
+// token. The served entry points call it before anything is spawned; every
+// later consumer (the renewal [Session], [ConnectorTokens], the fleet
+// enroll supervisor) uses the returned Config. Nothing may re-read these
+// variables after this call: they are gone, and a re-read would see a
+// signed-out workbench.
+func TakeConfigFromEnv() Config {
+	cfg := ReadConfig(os.Getenv)
+	for _, k := range []string{EnvBrokerAddr, EnvBrokerToken, EnvSignedIn, EnvSeedAccessToken} {
+		_ = os.Unsetenv(k)
+	}
+	return cfg
 }
 
 // tokenResponse is the JSON shape returned by the broker's POST /auth/token.

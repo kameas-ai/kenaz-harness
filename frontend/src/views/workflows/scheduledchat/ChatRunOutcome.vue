@@ -70,7 +70,7 @@ const tid = (part: string) => `${props.testidPrefix}-${part}-${props.run.id}`;
       <RouterLink
         v-if="run.sessionId"
         :to="`/sessions/${encodeURIComponent(run.sessionId)}`"
-        class="text-accent hover:underline"
+        class="text-accent-text hover:underline"
         :data-testid="tid('open')"
         @click.stop
       >

@@ -25,6 +25,7 @@ import type { HarnessClient, LogRow } from '@/lib/harnessClient';
 import type { DriftEntry, DriftReport } from '@/lib/types';
 import { deferredUntil, formatAcceptByDate } from '@/lib/approvalDeferral';
 import { openPendingApprovalsDialog } from '@/lib/pendingApprovalsDialog';
+import { fleetBundleNotices, FLEET_UPDATE_STEPS } from '@/lib/fleetBundleCompat';
 
 export interface SettingsIssueFix {
   /** Button label, e.g. "Repair". */
@@ -291,6 +292,42 @@ const pendingApprovalsIssues: SettingsIssueProvider = {
   },
 };
 
+// ── provider: organization settings this build can't fully apply ─────────
+
+/**
+ * signed-bundle-bytes-01SBBYT01 WP03: the config poller's decode report —
+ * Fleet stopped serving this build (406, "update required"), settings this
+ * build does not recognise, and rules it is too old to enforce
+ * (min_client_versions). The fix is always updating Kenaz, which is manual,
+ * so each issue carries instructions and no fix button. Diagnostics carry
+ * the raw setting names (never values). desktopOnly: the fix steps are the
+ * desktop app's Help › Check for Updates; a served workbench's harness is
+ * updated with its image, not by the member (Settings_FleetConfigPullStatus
+ * itself is served since PR 465).
+ */
+const fleetBundleIssues: SettingsIssueProvider = {
+  id: 'fleet-bundle-compat',
+  desktopOnly: true,
+  async collect(client) {
+    const st = await client.settings.fleetConfigPullStatus();
+    return fleetBundleNotices(st).map((n) => ({
+      id: n.id,
+      severity: n.severity,
+      title: n.title,
+      body: n.body,
+      instructions: [...FLEET_UPDATE_STEPS],
+      diagnostics: () =>
+        buildDiagnostics(client, 'Organization settings status', {
+          updateRequired: st.updateRequired ?? false,
+          unknownSettings: st.unknownSettings ?? [],
+          unenforceableSettings: st.unenforceableSettings ?? [],
+          lastAppliedId: st.lastAppliedId,
+          source: st.source,
+        }),
+    }));
+  },
+};
+
 // ── provider: settings sync waiting for confirmation (01PCCLI01 A2, H1) ──
 
 /** Plain-language names for the sync categories, as the Sync panel shows them. */
@@ -391,6 +428,7 @@ const settingsSyncConfirmIssues: SettingsIssueProvider = {
 /** Every issue provider the banner consults, in display order. */
 const SETTINGS_ISSUE_PROVIDERS: readonly SettingsIssueProvider[] = [
   pendingApprovalsIssues,
+  fleetBundleIssues,
   settingsSyncConfirmIssues,
   databaseIssues,
 ];

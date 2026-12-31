@@ -34,7 +34,16 @@ func (f *fakeEmitter) snapshot() []secretref.ResolvedEvent {
 
 // fakeLookup is a simple SecretLookup backed by an in-memory map.
 type fakeLookup struct {
-	data map[string][]byte
+	data  map[string][]byte
+	hosts map[string][]string // HARNESSBE-003 destination bindings
+}
+
+// AllowedHosts implements refs.HostBinding.
+func (f *fakeLookup) AllowedHosts(locator string) ([]string, bool) {
+	if _, ok := f.data[locator]; !ok {
+		return nil, false
+	}
+	return f.hosts[locator], true
 }
 
 func (f *fakeLookup) Use(_ context.Context, locator string, op func([]byte) error) error {
@@ -66,9 +75,10 @@ func makeResolver(lookup *fakeLookup, gate cedar.Gate, budget *refs.Budget, emit
 // TestResolve_HappyPath verifies a straightforward resolution.
 func TestResolve_HappyPath(t *testing.T) {
 	em := &fakeEmitter{}
-	lookup := &fakeLookup{data: map[string][]byte{
-		"user:foo": []byte("super-secret"),
-	}}
+	lookup := &fakeLookup{
+		data:  map[string][]byte{"user:foo": []byte("super-secret")},
+		hosts: map[string][]string{"user:foo": {"api.example.com"}},
+	}
 	b := refs.NewBudget(10)
 	r := makeResolver(lookup, nil, b, em)
 

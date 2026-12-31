@@ -98,7 +98,9 @@ const name = ref<string>('');
 const description = ref<string>('');
 const model = ref<string>('claude-sonnet-4-6');
 const promptTemplate = ref<string>('');
-const url = ref<string>('https://example.com/');
+// Empty, with an example as the placeholder: a pre-filled example.com
+// was saved as the real target when left untouched (HARNESSUI-027).
+const url = ref<string>('');
 // Holds the artifact's title (write_artifact requires one), not a
 // filesystem path — UNIT-9 / D-10 relabelled the field; the variable
 // name is kept to avoid an unrelated rename of every reference below.
@@ -202,7 +204,7 @@ function assembleYaml(): string {
     `  - name: fetch\n` +
     `    kind: http_request\n` +
     `    method: GET\n` +
-    `    url: ${yamlString(url.value)}\n` +
+    `    url: ${yamlString(url.value.trim())}\n` +
     `  - name: save\n` +
     `    kind: write_artifact\n` +
     `    inputs_from: [fetch]\n` +
@@ -215,6 +217,10 @@ function assembleYaml(): string {
 async function save() {
   if (!name.value.trim()) {
     saveError.value = 'Workflow name is required.';
+    return;
+  }
+  if (meta.value.needsUrl && !/^https?:\/\/\S+$/i.test(url.value.trim())) {
+    saveError.value = 'Enter the http(s) URL to fetch.';
     return;
   }
   saving.value = true;
@@ -246,13 +252,13 @@ defineExpose({ assembleYaml });
   >
     <header class="flex items-baseline justify-between">
       <div>
-        <h3 class="font-ui text-base text-ink">New workflow from template</h3>
+        <h3 class="font-ui text-h3 text-ink">New workflow from template</h3>
         <p class="font-ui text-xs text-ink-muted">
           Pick a starter shape, fill in the blanks, save.
         </p>
       </div>
       <span
-        class="font-ui text-[10px] uppercase tracking-wide text-signal-warn"
+        class="font-ui text-eyebrow uppercase tracking-wide text-signal-warn"
         aria-label="beta surface"
       >
         beta
@@ -334,7 +340,9 @@ defineExpose({ assembleYaml });
       <input
         id="wf-url"
         v-model="url"
-        type="text"
+        type="url"
+        required
+        placeholder="https://api.example.com/status"
         class="w-full rounded-sm border border-border-muted bg-surface-2 px-2 py-1 font-mono text-sm text-ink"
         data-testid="template-url"
       />

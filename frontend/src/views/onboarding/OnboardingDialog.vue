@@ -41,8 +41,6 @@ const client = useHarnessClient();
 //   starter-pick — curated starter selection (assistant handoff)
 const phase = ref<'phase1' | 'bootstrap' | 'starter-pick'>('phase1');
 
-// Default connector list seeded into BootstrapStep when the recipe is unavailable.
-const defaultBootstrapSources = ['gmail', 'slack', 'github'];
 const card = ref<OnboardingCard | null>(null);
 const currentState = ref<string>('welcome');
 const fieldValues = ref<Record<string, string>>({});
@@ -74,30 +72,28 @@ async function refreshCard() {
   }
 }
 
+/**
+ * The starters are whatever the backend ships (onboarding.listStarters,
+ * the same list restartPhase2 resolves ids against). There is no local
+ * fallback list: an invented starter could only ever fail when picked
+ * ("unknown starter"), so an empty or failed load shows an honest empty
+ * state with "Just chat" instead (HARNESSUI-015).
+ */
+const startersError = ref<string | null>(null);
+
 async function loadStarters() {
+  startersError.value = null;
   try {
-    const list = await client.onboarding.listStarters();
-    if (list.length > 0) {
-      starters.value = list;
-    } else {
-      // Fallback embedded starters if backend returns empty.
-      starters.value = [
-        { id: 'code', title: 'Set me up for code work', description: 'Anthropic Claude + filesystem + git MCP.' },
-        { id: 'writing', title: 'Set me up for writing', description: 'Claude + filesystem + brave-search.' },
-        { id: 'research', title: 'Set me up for research', description: 'Claude + brave-search + fetch + arxiv.' },
-        { id: 'data', title: 'Set me up for data analysis', description: 'Claude + python-runtime.' },
-        { id: 'chat', title: 'Just chat', description: 'Skip the assisted setup.' },
-      ];
-    }
-  } catch {
-    starters.value = [
-      { id: 'code', title: 'Set me up for code work', description: 'Anthropic Claude + filesystem + git MCP.' },
-      { id: 'writing', title: 'Set me up for writing', description: 'Claude + filesystem + brave-search.' },
-      { id: 'research', title: 'Set me up for research', description: 'Claude + brave-search + fetch + arxiv.' },
-      { id: 'data', title: 'Set me up for data analysis', description: 'Claude + python-runtime.' },
-      { id: 'chat', title: 'Just chat', description: 'Skip the assisted setup.' },
-    ];
+    starters.value = await client.onboarding.listStarters();
+  } catch (e: unknown) {
+    starters.value = [];
+    startersError.value = e instanceof Error ? e.message : String(e);
   }
+}
+
+async function justChat() {
+  try { await client.onboarding.dismiss(); } catch { /* best-effort */ }
+  emit('close');
 }
 
 async function onAction(id: string) {
@@ -237,28 +233,36 @@ watch(
           <p class="dialog-bootstrap-heading">Build your personal context</p>
           <p class="dialog-bootstrap-sub">
             Let Kenaz learn from your connected tools to build a personal context graph.
-            You can skip this and run it later from Settings.
+            You can skip this step.
           </p>
-          <BootstrapStep
-            :sources="defaultBootstrapSources"
-            @done="onBootstrapDone"
-          />
+          <BootstrapStep @done="onBootstrapDone" />
           <div class="dialog-actions dialog-bootstrap-actions">
             <button @click="skipBootstrap">Skip for now</button>
           </div>
         </template>
 
         <template v-else-if="phase === 'starter-pick'">
-          <p>Pick a starter — the onboarding agent will configure the harness for that workflow.</p>
-          <p v-if="errorMsg" class="dialog-error">{{ errorMsg }}</p>
-          <ul class="starter-list">
-            <li v-for="s in starters" :key="s.id">
-              <button class="starter-card" :disabled="submitting" @click="onPickStarter(s)">
-                <strong>{{ s.title }}</strong>
-                <span>{{ s.description }}</span>
-              </button>
-            </li>
-          </ul>
+          <template v-if="starters.length > 0">
+            <p>Pick a starter — the onboarding agent will configure the harness for that workflow.</p>
+            <p v-if="errorMsg" class="dialog-error">{{ errorMsg }}</p>
+            <ul class="starter-list" data-testid="starter-list">
+              <li v-for="s in starters" :key="s.id">
+                <button class="starter-card" :disabled="submitting" @click="onPickStarter(s)">
+                  <strong>{{ s.title }}</strong>
+                  <span>{{ s.description }}</span>
+                </button>
+              </li>
+            </ul>
+          </template>
+          <template v-else>
+            <p data-testid="starters-empty">No starters are available, so there is nothing to set up here.</p>
+            <p v-if="startersError" class="dialog-error" data-testid="starters-error">
+              Could not load starters: {{ startersError }}
+            </p>
+          </template>
+          <div v-if="!starters.some((s) => s.id === 'chat')" class="dialog-actions">
+            <button class="primary" data-testid="starter-just-chat" @click="justChat">Just chat</button>
+          </div>
         </template>
       </section>
     </div>
@@ -270,13 +274,13 @@ watch(
   background: var(--surface-2);
   color: var(--ink);
   border-radius: var(--radius-lg);
-  padding: 1.5rem 2rem;
+  padding: var(--space-24) var(--space-32);
   width: min(560px, 90vw);
-  box-shadow: 0 18px 60px var(--modal-shadow);
+  box-shadow: 0 24px 64px var(--modal-shadow);
 }
 .dialog-head h2 {
-  margin: 0 0 1rem;
-  font-size: 1.4rem;
+  margin: 0 0 var(--space-16);
+  font-size: var(--type-canvas-title-size);
 }
 .dialog-body p {
   line-height: 1.5;
@@ -287,16 +291,16 @@ watch(
 .dialog-fields {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
-  margin: 1rem 0;
+  gap: var(--space-12);
+  margin: var(--space-16) 0;
 }
 .dialog-field {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-4);
 }
 .dialog-field input {
-  padding: 0.5rem 0.75rem;
+  padding: var(--space-8) var(--space-12);
   background: var(--surface-3);
   border: 1px solid var(--border);
   color: inherit;
@@ -305,11 +309,11 @@ watch(
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 0.5rem;
-  margin-top: 1.25rem;
+  gap: var(--space-8);
+  margin-top: var(--space-20);
 }
 .dialog-actions button {
-  padding: 0.5rem 1rem;
+  padding: var(--space-8) var(--space-16);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: transparent;
@@ -324,15 +328,15 @@ watch(
 .starter-list {
   list-style: none;
   padding: 0;
-  margin: 1rem 0 0;
+  margin: var(--space-16) 0 0;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: var(--space-8);
 }
 .starter-card {
   text-align: left;
   width: 100%;
-  padding: 0.75rem 1rem;
+  padding: var(--space-12) var(--space-16);
   background: var(--surface-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -340,25 +344,25 @@ watch(
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: var(--space-4);
 }
 .starter-card strong {
-  font-size: 1rem;
+  font-size: var(--type-h3-size);
 }
 .starter-card span {
-  font-size: 0.85rem;
+  font-size: var(--type-body-size);
   color: var(--ink-muted);
 }
 .dialog-bootstrap-heading {
   font-weight: 600;
-  margin-bottom: 0.25rem;
+  margin-bottom: var(--space-4);
 }
 .dialog-bootstrap-sub {
-  font-size: 0.85rem;
+  font-size: var(--type-body-size);
   color: var(--ink-muted);
-  margin-bottom: 1rem;
+  margin-bottom: var(--space-16);
 }
 .dialog-bootstrap-actions {
-  margin-top: 1rem;
+  margin-top: var(--space-16);
 }
 </style>

@@ -98,7 +98,11 @@ extract_ts_array() {
   # single-line declaration never tripped the close condition and the
   # scan ran on into the NEXT `] as const;` in the file (HOOK_KINDS'),
   # silently vacuuming up an unrelated array's contents.
-  awk -v name="export const ${const_name} = \\[" \
+  # index() matches a plain string, so the bracket needs no escape. An
+  # earlier `\\[` relied on gawk dropping the backslash during -v escape
+  # processing; mawk keeps it, index() never matched, and the gate exited 1
+  # with "derived zero entries" on any box whose awk is mawk.
+  awk -v name="export const ${const_name} = [" \
     'index($0, name) { grabbing=1 } grabbing { print } grabbing && /\] as const;/ { grabbing=0 }' \
     "$HOOKS_TS" | grep -oE "'[a-z_]+'" | tr -d "'"
 }

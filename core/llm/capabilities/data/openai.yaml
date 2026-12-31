@@ -50,12 +50,16 @@ defaults:
 # (gpt-4o-mini*) are listed before the broader glob they'd otherwise be
 # shadowed by (gpt-4o*) since Tier/TierAny return on first match.
 tiers:
+  - match: "gpt-6-luna"
+    tier: medium
   - match: "gpt-4o-mini"
     tier: small
   - match: "gpt-4o"
     tier: medium
   - match: "o1-preview"
     tier: large
+  - match: "gpt-6-luna*"
+    tier: medium
   - match: "gpt-4o-mini*"
     tier: small
   - match: "gpt-4o*"
@@ -71,6 +75,32 @@ tiers:
   - match: "gpt-4*"
     tier: medium
 models:
+  # gpt-6-luna, OpenAI's listed replacement for gpt-4o and gpt-4o-mini
+  # (both shut down 2027-01-14). Values from developers.openai.com/api/
+  # docs/models/gpt-6-luna, read 2026-12-05: 1,050,000 context, 128,000
+  # max output, input text+image, streaming, function calling and
+  # Structured Outputs; reasoning efforts none..max, default medium.
+  # On Chat Completions function calling needs reasoning_effort "none"
+  # (enforced by openaiwire.ApplyOpenAIChatCompletionsRules).
+  - match: "gpt-6-luna*"
+    streaming: true
+    tool_calling: true
+    vision: true
+    documents: false
+    json_mode: true
+    reasoning: true
+    reasoning_style: "effort_string"
+    cancellation: true
+    usage_reporting: true
+    structured_output: true
+    grammar: false
+    regex_grammar: false
+    context_window: 1050000
+    max_output_tokens: 128000
+    image_input: true
+    document_input: false
+    max_image_bytes: 20971520
+    max_image_count_per_message: 50
   - match: "gpt-4o*"
     streaming: true
     tool_calling: true

@@ -46,9 +46,12 @@ import (
 // point releases across every vendor it routes to (mirrors the existing
 // "anthropic/claude-3.5-sonnet" convention already documented in
 // core/llm/capabilities/data/openrouter.yaml), which is NOT the same
-// string Anthropic's own direct API uses for the identical model.
+// string Anthropic's own direct API uses for the identical model. The
+// Sonnet entry moved to 4.6 on 2026-12-01 (Anthropic retired Sonnet 4.5 on
+// 2026-11-30; openrouter.ai/anthropic/claude-sonnet-4.6 confirmed that
+// day), along with the bundled profiles that declare it.
 var liveOpenRouterCatalogModels = []string{
-	"anthropic/claude-sonnet-4.5",
+	"anthropic/claude-sonnet-4.6",
 	"anthropic/claude-haiku-4.5",
 	"anthropic/claude-opus-4.1",
 	"openai/gpt-4o",

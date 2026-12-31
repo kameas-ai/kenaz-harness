@@ -12,7 +12,7 @@ import {
   FileText,
   Settings,
   BookOpen,
-  GitBranch,
+  Workflow,
   Globe,
   Trash2,
   X,
@@ -26,6 +26,7 @@ import { isServedMode } from '@/lib/useServedMode';
 import { servedUnavailable, servedLibraryPath } from '@/lib/servedCapabilities';
 import { useConnectionState } from '@/lib/useConnectionState';
 import NewSessionDialog from './NewSessionDialog.vue';
+import { NEW_SESSION_EVENT, takePendingNewSessionRequest } from '@/lib/newSessionRequest';
 import MemoryBadge from './MemoryBadge.vue';
 import WorkflowRunsSection from '@/components/workflows/WorkflowRunsSection.vue';
 import ConfirmDialog from '@/components/ui/ConfirmDialog.vue';
@@ -238,16 +239,20 @@ function hasChildren(sessionId: string): boolean {
 const maxBranchDepth = ref<number>(5);
 const client = useHarnessClient();
 
-// WP09: Listen for the palette's 'New Session' action dispatched via
-// kenaz:open-new-session CustomEvent from useCommandPalette.
+// The palette's "New Session", the OS menu's File → New Session and the
+// legacy /sessions/new path all ask through lib/newSessionRequest.ts.
 function onOpenNewSessionEvent() {
+  takePendingNewSessionRequest();
   newSession();
 }
 
 onMounted(async () => {
+  // Listen before any await, and honour a request made before this rail
+  // mounted (cold start onto /sessions/new).
+  window.addEventListener(NEW_SESSION_EVENT, onOpenNewSessionEvent);
+  if (takePendingNewSessionRequest()) newSession();
   await refreshSessions();
   refreshProjects();
-  window.addEventListener('kenaz:open-new-session', onOpenNewSessionEvent);
 
   // controls-and-readouts-that-tell-the-truth-01PMZ808 WP01 + WP03.
   // client.settings.get() returns a Promise; it cannot be read in the
@@ -282,7 +287,7 @@ onMounted(async () => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener('kenaz:open-new-session', onOpenNewSessionEvent);
+  window.removeEventListener(NEW_SESSION_EVENT, onOpenNewSessionEvent);
 });
 
 function newSession(projectId?: string) {
@@ -575,7 +580,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
     <div class="px-2 pt-3 pb-2 flex items-center gap-1">
       <button
         type="button"
-        class="flex items-center gap-2 px-3 py-2 rounded-sm flex-1 text-left text-sm font-ui text-accent border border-accent-hairline hover:bg-accent-glow transition-fast ease-kenaz disabled:opacity-50 disabled:cursor-not-allowed"
+        class="flex items-center gap-2 px-3 py-2 rounded-sm flex-1 text-left text-sm font-ui text-accent-text border border-accent-hairline hover:bg-accent-glow transition-fast ease-kenaz disabled:opacity-50 disabled:cursor-not-allowed"
         aria-label="New session"
         :disabled="backendUnavailable"
         :title="backendUnavailable ? 'Connection to the harness backend lost — reconnecting…' : undefined"
@@ -604,13 +609,13 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
     <!-- error banner -->
     <div
       v-if="lastError"
-      class="mx-2 mb-1 rounded-sm border border-signal-danger bg-surface-1 px-2 py-1.5 font-ui text-[11px] text-signal-danger"
+      class="mx-2 mb-1 rounded-sm border border-signal-danger bg-surface-1 px-2 py-1.5 font-ui text-caption text-signal-danger"
       role="alert"
     >
       <pre class="whitespace-pre-wrap break-words">{{ lastError }}</pre>
       <button
         type="button"
-        class="mt-1 text-[10px] uppercase tracking-[0.18em] text-ink-dim hover:text-ink"
+        class="mt-1 text-eyebrow uppercase tracking-eyebrow text-ink-subtle hover:text-ink"
         @click="dismissError"
       >
         Dismiss
@@ -624,14 +629,19 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
     >
       <!-- Projects header + add affordance -->
       <div class="flex items-center gap-1 px-2 pt-1 pb-1">
+        <!-- Below two-col the rail is 56px: a visible label would clip
+             mid-word ("PROJE"), so it stays for screen readers only
+             (LIVE-HARNESS-001). The outer span keeps its flex-1 so "+"
+             stays right-aligned either way. -->
         <span
-          class="flex-1 font-ui text-[10px] uppercase tracking-[0.18em] text-ink-subtle"
+          class="flex-1 min-w-0 font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
+          data-testid="projects-label"
         >
-          Projects
+          <span class="sr-only two-col:not-sr-only">Projects</span>
         </span>
         <button
           type="button"
-          class="text-[11px] text-ink-dim hover:text-accent flex items-center gap-1"
+          class="text-caption text-ink-subtle hover:text-accent-text flex items-center gap-1"
           aria-label="New project"
           data-testid="new-project"
           @click.stop="openNewProjectPrompt"
@@ -686,22 +696,24 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                 class="flex-1 min-w-0 flex items-center gap-1 px-2 py-1.5 rounded-sm text-left text-sm font-ui text-ink-muted hover:text-ink hover:bg-surface-2"
                 :data-testid="`project-header-${project.id}`"
                 :aria-expanded="!isCollapsed(project.id)"
+                :aria-label="`Project ${project.name}`"
+                :title="project.name"
                 @click="toggleCollapsed(project.id)"
                 @contextmenu="openProjectMenu(project, $event)"
               >
                 <component
                   :is="isCollapsed(project.id) ? ChevronRight : ChevronDown"
                   :size="12"
-                  class="text-ink-dim"
+                  class="inline-block text-ink-dim"
                 />
                 <Folder :size="13" />
                 <span class="truncate flex-1 hidden two-col:inline">{{ project.name }}</span>
-                <span class="text-[10px] text-ink-dim">{{ sessionsFor(project.id).length }}</span>
+                <span class="text-eyebrow text-ink-subtle">{{ sessionsFor(project.id).length }}</span>
               </button>
               <!-- D-01 fix (WP04): keyboard-accessible ⋯ options button -->
               <button
                 type="button"
-                class="shrink-0 p-1.5 rounded-sm text-ink-dim hover:text-ink hover:bg-surface-3 focus:outline-none focus:ring-1 focus:ring-accent"
+                class="shrink-0 p-1.5 rounded-sm text-ink-subtle hover:text-ink hover:bg-surface-3 focus:outline-none focus:ring-1 focus:ring-accent"
                 :aria-label="`Project options for ${project.name}`"
                 aria-haspopup="menu"
                 :aria-expanded="projectMenu?.id === project.id ? 'true' : 'false'"
@@ -756,6 +768,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                     : 'text-ink-muted hover:text-ink hover:bg-surface-2'
                 "
                 :title="session.name || session.id"
+                :aria-label="session.name || 'Untitled session'"
                 :aria-current="activeSessionId === session.id ? 'page' : undefined"
                 :data-testid="`open-session-${session.id}`"
                 @click="openSession(session.id)"
@@ -784,7 +797,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                   :data-testid="`delete-session-${session.id}`"
                   @click="deleteSession(session.id, $event)"
                 >
-                  <X :size="14" />
+                  <X class="inline-block" :size="14" />
                 </button>
               </div>
             </li>
@@ -798,14 +811,15 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
         class="mt-3"
       >
         <div
-          class="px-2 py-1 rounded-sm font-ui text-[10px] uppercase tracking-[0.18em] text-ink-subtle"
+          class="px-2 py-1 rounded-sm font-ui text-eyebrow uppercase tracking-eyebrow text-ink-subtle"
           :class="dropTargetId === '__loose__' ? 'bg-accent-glow ring-1 ring-accent' : ''"
           data-testid="loose-header"
           @dragover="onProjectDragOver($event, '__loose__')"
           @dragleave="onProjectDragLeave($event, '__loose__')"
           @drop="onProjectDrop($event, '__loose__')"
         >
-          Global
+          <span class="sr-only two-col:not-sr-only">Global</span>
+          <span class="two-col:hidden block h-px bg-border-muted" aria-hidden="true"></span>
         </div>
         <!-- Branch-tree view (branching-ux-polish-01KQ8TD7 WP03) -->
         <ul v-if="BRANCHING_POLISH_ENABLED" class="space-y-0.5" data-testid="loose-sessions-tree">
@@ -835,7 +849,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                   :data-testid="`delete-session-${session.id}`"
                   @click.stop="deleteSession(session.id, $event)"
                 >
-                  <X :size="14" />
+                  <X class="inline-block" :size="14" />
                 </button>
               </template>
             </SessionTreeRow>
@@ -862,7 +876,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                     :data-testid="`delete-session-${child.id}`"
                     @click.stop="deleteSession(child.id, $event)"
                   >
-                    <X :size="14" />
+                    <X class="inline-block" :size="14" />
                   </button>
                 </template>
               </SessionTreeRow>
@@ -889,6 +903,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                   : 'text-ink-muted hover:text-ink hover:bg-surface-2'
               "
               :title="session.name || session.id"
+                :aria-label="session.name || 'Untitled session'"
               :aria-current="activeSessionId === session.id ? 'page' : undefined"
               :data-testid="`open-session-${session.id}`"
               @click="openSession(session.id)"
@@ -916,7 +931,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
                 :data-testid="`delete-session-${session.id}`"
                 @click="deleteSession(session.id, $event)"
               >
-                <X :size="14" />
+                <X class="inline-block" :size="14" />
               </button>
             </div>
           </li>
@@ -926,14 +941,15 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
       <li
         v-if="sessionList.length === 0 && projectList.length === 0"
         class="px-3 py-2 text-xs text-ink-subtle list-none"
+        data-testid="rail-empty"
       >
-        No sessions yet
+        <span class="sr-only two-col:not-sr-only">No sessions yet</span>
       </li>
 
       <div v-if="sessionList.length > 0" class="mt-2 px-2">
         <button
           type="button"
-          class="flex items-center gap-1.5 px-2 py-1 rounded-sm text-[11px] uppercase tracking-[0.16em] text-ink-dim hover:text-signal-danger transition-fast"
+          class="flex items-center gap-1.5 px-2 py-1 rounded-sm text-caption uppercase tracking-eyebrow text-ink-subtle hover:text-signal-danger transition-fast"
           :title="`Delete all ${sessionList.length} sessions`"
           :data-testid="'clear-all-sessions'"
           @click="clearAll"
@@ -993,7 +1009,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
       <div
         class="relative z-10 w-[420px] max-w-[90vw] rounded-md border border-border-muted bg-surface-0 shadow-lg p-5"
       >
-        <h2 class="font-ui text-base font-semibold text-ink">
+        <h2 class="font-ui text-h3 font-semibold text-ink">
           Delete project “{{ deleteModal.project.name }}”?
         </h2>
         <p class="mt-2 font-ui text-xs text-ink-muted">
@@ -1019,7 +1035,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
         <div class="mt-4 flex justify-end gap-2">
           <button
             type="button"
-            class="font-ui text-xs px-3 py-1.5 text-ink-dim hover:text-ink"
+            class="font-ui text-xs px-3 py-1.5 text-ink-subtle hover:text-ink"
             @click="cancelProjectDelete"
           >
             Cancel
@@ -1056,7 +1072,7 @@ async function onProjectDrop(evt: DragEvent, projectId: string) {
         <li data-testid="nav-capabilities">
           <RailEntry :icon="Blocks" label="Capabilities" to="/tools" match-prefix="/tools" :unavailable="servedUnavailable('nav.capabilities')" />
         </li>
-        <li data-testid="nav-workflows"><RailEntry :icon="GitBranch" label="Workflows" to="/workflows" match-prefix="/workflows" :unavailable="servedUnavailable('nav.workflows')" /></li>
+        <li data-testid="nav-workflows"><RailEntry :icon="Workflow" label="Workflows" to="/workflows" match-prefix="/workflows" :unavailable="servedUnavailable('nav.workflows')" /></li>
         <!-- knowledge-home-01DOGF0E WP02: one Knowledge entry replaces the
              separate Contexts and Memory entries (Curated / Learned sections
              inside; stores unchanged). match-prefix keeps it active on

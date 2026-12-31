@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // spawnBackground executes a bash command asynchronously. It registers
@@ -69,7 +71,7 @@ func (t *Tool) spawnBackground(ctx context.Context, execCommand, logCommand, cwd
 	// real credential.
 	cmd := exec.Command(shell, "-l", "-c", execCommand)
 	cmd.Dir = cwd
-	cmd.Env = t.childEnv(ctx)
+	cmd.Env = childenv.Filter(t.childEnv(ctx))
 
 	// Attach the registry's stdout/stderr writers BEFORE Start() so every
 	// byte the process writes reaches the ring buffer + log file +

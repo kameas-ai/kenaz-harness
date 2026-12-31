@@ -16,7 +16,7 @@
  * it's never used directly in templates.
  */
 import { onMounted, ref } from 'vue';
-import { File as FileIcon } from 'lucide-vue-next';
+import { FileText as FileIcon } from '@/shell/icons';
 
 const props = defineProps<{
   path: string;
@@ -131,7 +131,7 @@ async function onClick() {
 
 .md-mention-chip:hover:not(.md-mention-chip--disabled) {
   background: var(--surface-3);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .md-mention-chip--disabled {

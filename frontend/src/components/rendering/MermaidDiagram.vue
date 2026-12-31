@@ -12,7 +12,7 @@
  * Theme reactivity: watches the .dark class on <html> and re-renders
  * when it changes so diagram colours stay consistent with the UI theme.
  */
-import { ref, watch, onMounted, onBeforeUnmount, computed } from 'vue';
+import { ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { sanitize } from '@/lib/markdown/sanitize';
 
 const props = defineProps<{
@@ -32,7 +32,12 @@ function isDarkTheme(): boolean {
   return document.documentElement.classList.contains('dark');
 }
 
-const mermaidTheme = computed(() => (isDarkTheme() ? 'dark' : 'default'));
+// Read at render time, not through a computed: the theme lives in a DOM
+// class Vue does not track, so a computed kept its first value and the
+// MutationObserver re-render below reused it (HARNESSUI-024).
+function mermaidTheme(): 'dark' | 'default' {
+  return isDarkTheme() ? 'dark' : 'default';
+}
 
 // Watch for theme class changes on <html>.
 let themeObserver: MutationObserver | null = null;
@@ -61,7 +66,7 @@ async function renderDiagram() {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
-      theme: mermaidTheme.value,
+      theme: mermaidTheme(),
     });
 
     const { svg } = await mermaid.render(id, props.source);

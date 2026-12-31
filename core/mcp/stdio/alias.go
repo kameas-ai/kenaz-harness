@@ -74,5 +74,7 @@ const (
 	SupportedProtocolVersion = transport.SupportedProtocolVersion
 	JSONRPCVersion           = transport.JSONRPCVersion
 	ClientName               = transport.ClientName
-	ClientVersion            = transport.ClientVersion
 )
+
+// ClientVersion re-exports transport.ClientVersion.
+var ClientVersion = transport.ClientVersion

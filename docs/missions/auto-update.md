@@ -31,7 +31,7 @@ and reversible (skip per-version, choose channel).
 | Layer | Package / file | Behavior |
 |---|---|---|
 | **Service** | `core/update/service.go` | Owns the lifecycle: `Check` (manifest fetch + parse), `Download` (streaming + sha256), `ApplyAndRestart` (Swapper dispatch), `SkipVersion`, `BackgroundPoll`. Stateless beyond the on-disk skip set; no shared mutex contention. |
-| **Manifest** | `core/update/manifest.go` | Decodes the JSON shape served at `https://docs.kameas.ai/downloads/manifest.json`. Forward-compatible (unknown fields ignored). 1 MiB cap. |
+| **Manifest** | `core/update/manifest.go` | Decodes the JSON shape served at `https://downloads.kameas.ai/kenaz-harness/manifest.json`. Forward-compatible (unknown fields ignored). 1 MiB cap. |
 | **Swap (Unix)** | `core/update/swap_unix.go` | Atomic `os.Rename` of the staged path over the running binary, then fork-exec + `os.Exit(0)`. Works while the binary is executing on macOS and Linux. |
 | **Swap (Windows)** | `core/update/swap_windows.go` | Cannot rename a running `.exe`. Default path: spawn the bundled `kenaz-updater.exe` helper, exit. Fallback path (helper missing or spawn fails): write `<DataDir>/update/pending.json` for the bootswap shim. |
 | **Helper updater (Windows)** | `cmd/kenaz-updater/main.go` | Stand-alone `.exe` shipped next to the harness in the Windows zip. Waits for the parent PID via `WaitForSingleObject` (30s), re-verifies the staged sha256, renames it over the target, and fork-execs the new binary. Logs every step to `<DataDir>/update/updater.log`. |
@@ -46,8 +46,8 @@ and reversible (skip per-version, choose channel).
 The manifest is the single source of truth for "what's the latest". It
 lives at:
 
-- Stable: `https://docs.kameas.ai/downloads/manifest.json`
-- Prerelease: `https://docs.kameas.ai/downloads/manifest-prerelease.json`
+- Stable: `https://downloads.kameas.ai/kenaz-harness/manifest.json`
+- Prerelease: `https://downloads.kameas.ai/kenaz-harness/prerelease/manifest.json`
   (today the prerelease URL 404s and the Service falls back to stable
   with a warn log; the fallback is removed once the prerelease channel
   ships its own JSON.)

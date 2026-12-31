@@ -63,43 +63,52 @@ describe('KeyboardShortcuts', () => {
     expect(wrapper.find('[data-testid="shortcut-row-chat.send"]').exists()).toBe(true);
   });
 
-  it('shows the default binding for chat.send', async () => {
+  it('shows the default binding for chat.copy-last', async () => {
     const { wrapper } = buildWrapper();
     await flushPromises();
-    const row = wrapper.find('[data-testid="shortcut-row-chat.send"]');
+    const row = wrapper.find('[data-testid="shortcut-row-chat.copy-last"]');
     // KeycapDisplay renders aria-label with the canonical binding.
-    expect(row.html()).toContain('Cmd+Enter');
+    expect(row.html()).toContain('Cmd+Shift+C');
   });
 
   it('shows override binding when one exists', async () => {
-    const { wrapper } = buildWrapper({ 'chat.send': 'Cmd+Shift+Enter' });
+    const { wrapper } = buildWrapper({ 'chat.copy-last': 'Cmd+Shift+Enter' });
     await flushPromises();
-    const row = wrapper.find('[data-testid="shortcut-row-chat.send"]');
+    const row = wrapper.find('[data-testid="shortcut-row-chat.copy-last"]');
     expect(row.html()).toContain('Cmd+Shift+Enter');
   });
 
   it('enters capture mode when Record is clicked', async () => {
     const { wrapper } = buildWrapper();
     await flushPromises();
-    await wrapper.find('[data-testid="record-btn-chat.send"]').trigger('click');
-    expect(wrapper.find('[data-testid="capture-mode-chat.send"]').exists()).toBe(true);
+    await wrapper.find('[data-testid="record-btn-chat.copy-last"]').trigger('click');
+    expect(wrapper.find('[data-testid="capture-mode-chat.copy-last"]').exists()).toBe(true);
   });
 
   it('exits capture mode on Cancel click', async () => {
     const { wrapper } = buildWrapper();
     await flushPromises();
-    await wrapper.find('[data-testid="record-btn-chat.send"]').trigger('click');
+    await wrapper.find('[data-testid="record-btn-chat.copy-last"]').trigger('click');
     // Find and click the Cancel button inside capture mode.
-    const captureMode = wrapper.find('[data-testid="capture-mode-chat.send"]');
+    const captureMode = wrapper.find('[data-testid="capture-mode-chat.copy-last"]');
     const cancelBtn = captureMode.find('button');
     await cancelBtn.trigger('click');
-    expect(wrapper.find('[data-testid="capture-mode-chat.send"]').exists()).toBe(false);
+    expect(wrapper.find('[data-testid="capture-mode-chat.copy-last"]').exists()).toBe(false);
   });
 
   it('shows search filter input', async () => {
     const { wrapper } = buildWrapper();
     await flushPromises();
     expect(wrapper.find('[data-testid="shortcut-search"]').exists()).toBe(true);
+  });
+
+  // HARNESSUI-012: Enter, Shift+Enter and Escape are owned by the
+  // composer and the platform; they are shown, not offered for rebinding.
+  it('shows fixed keys without a Record button', async () => {
+    const { wrapper } = buildWrapper();
+    await flushPromises();
+    expect(wrapper.find('[data-testid="fixed-chat.send"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="record-btn-chat.send"]').exists()).toBe(false);
   });
 
   it('filters shortcuts by label', async () => {
@@ -123,26 +132,26 @@ describe('KeyboardShortcuts', () => {
   });
 
   it('shows Reset button when override exists', async () => {
-    const { wrapper } = buildWrapper({ 'chat.send': 'Cmd+Shift+Enter' });
+    const { wrapper } = buildWrapper({ 'chat.copy-last': 'Cmd+Shift+Enter' });
     await flushPromises();
-    expect(wrapper.find('[data-testid="reset-btn-chat.send"]').exists()).toBe(true);
+    expect(wrapper.find('[data-testid="reset-btn-chat.copy-last"]').exists()).toBe(true);
   });
 
   it('shows reset-all button when overrides exist', async () => {
-    const { wrapper } = buildWrapper({ 'chat.send': 'Cmd+Shift+Enter' });
+    const { wrapper } = buildWrapper({ 'chat.copy-last': 'Cmd+Shift+Enter' });
     await flushPromises();
     expect(wrapper.find('[data-testid="reset-all-btn"]').exists()).toBe(true);
   });
 
   it('opens reset-all confirm dialog', async () => {
-    const { wrapper } = buildWrapper({ 'chat.send': 'Cmd+Shift+Enter' });
+    const { wrapper } = buildWrapper({ 'chat.copy-last': 'Cmd+Shift+Enter' });
     await flushPromises();
     await wrapper.find('[data-testid="reset-all-btn"]').trigger('click');
     expect(wrapper.find('[data-testid="reset-all-confirm"]').exists()).toBe(true);
   });
 
   it('cancel hides reset-all confirm without writing', async () => {
-    const { wrapper, set } = buildWrapper({ 'chat.send': 'Cmd+Shift+Enter' });
+    const { wrapper, set } = buildWrapper({ 'chat.copy-last': 'Cmd+Shift+Enter' });
     await flushPromises();
     await wrapper.find('[data-testid="reset-all-btn"]').trigger('click');
     await wrapper.find('[data-testid="reset-all-confirm-cancel"]').trigger('click');

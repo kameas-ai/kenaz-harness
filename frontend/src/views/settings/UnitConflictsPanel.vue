@@ -171,7 +171,7 @@ async function submitResolve() {
         </p>
         <button
           type="button"
-          class="text-xs text-accent hover:underline"
+          class="text-xs text-accent-text hover:underline"
           :disabled="loading"
           @click="load"
         >

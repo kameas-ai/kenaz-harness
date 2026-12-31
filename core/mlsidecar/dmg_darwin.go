@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // hdiutilMounter mounts a .dmg read-only with hdiutil, at a private
@@ -25,16 +27,20 @@ func (hdiutilMounter) Attach(ctx context.Context, dmgPath string) (string, func(
 	if err != nil {
 		return "", nil, fmt.Errorf("mkdir mount point: %w", err)
 	}
-	out, err := exec.CommandContext(ctx, "hdiutil", "attach",
+	attach := exec.CommandContext(ctx, "hdiutil", "attach",
 		"-nobrowse", "-readonly", "-noverify", "-noautoopen",
-		"-mountpoint", mp, dmgPath).CombinedOutput()
+		"-mountpoint", mp, dmgPath)
+	attach.Env = childenv.Environ()
+	out, err := attach.CombinedOutput()
 	if err != nil {
 		_ = os.Remove(mp)
 		return "", nil, fmt.Errorf("hdiutil attach: %w: %s", err, out)
 	}
 	detach := func() error {
 		// Detach must run even if the install ctx was cancelled.
-		out, derr := exec.Command("hdiutil", "detach", "-force", mp).CombinedOutput()
+		detachCmd := exec.Command("hdiutil", "detach", "-force", mp)
+		detachCmd.Env = childenv.Environ()
+		out, derr := detachCmd.CombinedOutput()
 		if derr != nil {
 			return fmt.Errorf("hdiutil detach: %w: %s", derr, out)
 		}

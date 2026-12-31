@@ -43,12 +43,13 @@ func (a *API) ListSecrets(_ context.Context) ([]SecretRow, error) {
 	rows := make([]SecretRow, 0, len(entries))
 	for _, e := range entries {
 		rows = append(rows, SecretRow{
-			Ref:         "@secret:" + e.Locator,
-			Locator:     e.Locator,
-			Description: e.Description,
-			Kind:        string(e.KindHint),
-			Scope:       string(e.Scope),
-			ExposedAt:   e.CreatedAt,
+			Ref:          "@secret:" + e.Locator,
+			Locator:      e.Locator,
+			Description:  e.Description,
+			Kind:         string(e.KindHint),
+			Scope:        string(e.Scope),
+			ExposedAt:    e.CreatedAt,
+			AllowedHosts: e.AllowedHosts,
 		})
 	}
 	return rows, nil
@@ -86,13 +87,34 @@ func (a *API) ExposeSecret(_ context.Context, req ExposeRequest) error {
 		// we clear our slice copy above to minimise window.
 	}()
 
+	for _, h := range req.AllowedHosts {
+		if err := validateAllowedHost(h); err != nil {
+			return err
+		}
+	}
+
 	entry := coresecrets.ExposedEntry{
-		Locator:     locator,
-		Description: req.Description,
-		Scope:       coresecrets.ScopeSession,
-		KindHint:    kindHint,
+		Locator:      locator,
+		Description:  req.Description,
+		Scope:        coresecrets.ScopeSession,
+		KindHint:     kindHint,
+		AllowedHosts: req.AllowedHosts,
 	}
 	a.idx.Add(entry, plain)
+	return nil
+}
+
+// validateAllowedHost accepts a bare host or "*.<domain>": no scheme, path,
+// port, whitespace, or bare "*".
+func validateAllowedHost(h string) error {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return nil
+	}
+	bare := strings.TrimPrefix(h, "*.")
+	if bare == "" || strings.ContainsAny(bare, "/:@ \t*?#") {
+		return fmt.Errorf("%w: allowed host %q must be a host name such as api.example.com or *.example.com", ErrLocatorInvalid, h)
+	}
 	return nil
 }
 

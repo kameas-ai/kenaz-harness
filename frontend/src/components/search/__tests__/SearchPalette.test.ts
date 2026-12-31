@@ -165,6 +165,26 @@ describe('SearchPalette', () => {
     wrapper.unmount();
   });
 
+  // HARNESSUI-014: APG combobox semantics on the input.
+  it('the input is a combobox pointing at the highlighted hit', async () => {
+    const { wrapper } = await mountPalette(
+      makeSearchSeed([makeHit({ entityId: 'a', messageId: 'a' }), makeHit({ entityId: 'b', messageId: 'b' })]),
+    );
+    useSearchPalette().open();
+    await nextTick();
+    const input = wrapper.find('[data-testid="search-palette-input"]');
+    await input.setValue('hello');
+    await flushDebounce();
+    await input.trigger('keydown', { key: 'ArrowDown' });
+    const el = input.element;
+    expect(el.getAttribute('role')).toBe('combobox');
+    expect(el.getAttribute('aria-expanded')).toBe('true');
+    const id = el.getAttribute('aria-activedescendant');
+    expect(id).toMatch(/^search-palette-hit-\d+$/);
+    expect(wrapper.find(`#${id}`).attributes('aria-selected')).toBe('true');
+    wrapper.unmount();
+  });
+
   it('closes via Esc keydown in the input', async () => {
     const { wrapper } = await mountPalette();
     useSearchPalette().open();
@@ -345,11 +365,64 @@ describe('SearchPalette', () => {
     const filters = wrapper.find('[data-testid="search-palette-corpus-filters"]');
     expect(filters.exists()).toBe(true);
 
-    // All five corpus chips should be present.
-    for (const c of ['messages', 'artifacts', 'memory', 'corpus', 'audit']) {
+    // One chip per live surface. "corpus" is still searched but has no
+    // chip: the Corpora surface was retired into Knowledge › Curated
+    // (HARNESSUI-011).
+    for (const c of ['messages', 'artifacts', 'memory', 'audit']) {
       expect(wrapper.find(`[data-testid="search-corpus-chip-${c}"]`).exists()).toBe(true);
     }
+    expect(wrapper.find('[data-testid="search-corpus-chip-corpus"]').exists()).toBe(false);
 
+    wrapper.unmount();
+  });
+});
+
+// HARNESSUI-011: failures are not "No results", and a hit with no session
+// opens the surface that lists its corpus instead of silently closing.
+describe('SearchPalette — failure and non-message hits', () => {
+  async function typeQuery(wrapper: Awaited<ReturnType<typeof mountPalette>>['wrapper']) {
+    useSearchPalette().open();
+    await nextTick();
+    await wrapper.find('[data-testid="search-palette-input"]').setValue('budget');
+    await flushDebounce();
+  }
+
+  it('a failed search says it failed', async () => {
+    const { wrapper } = await mountPalette({
+      search: {
+        sessions: async () => [],
+        unified: async () => {
+          throw new Error('index unavailable');
+        },
+      },
+    });
+    await typeQuery(wrapper);
+    expect(wrapper.find('[data-testid="search-palette-error"]').text()).toContain('index unavailable');
+    expect(wrapper.find('[data-testid="search-palette-empty"]').exists()).toBe(false);
+    wrapper.unmount();
+  });
+
+  it.each([
+    ['artifacts', '/library/captured'],
+    ['memory', '/knowledge/learned'],
+    ['audit', '/audit'],
+  ])('a %s hit opens %s', async (corpus, path) => {
+    const hit: SearchHit = {
+      corpus,
+      entityId: 'e-1',
+      sessionId: '',
+      sessionName: '',
+      messageId: '',
+      role: '',
+      snippet: 'budget',
+      highlights: [],
+      createdAt: new Date().toISOString(),
+    };
+    const { wrapper, router } = await mountPalette(makeSearchSeed([hit]));
+    const push = vi.spyOn(router, 'push');
+    await typeQuery(wrapper);
+    await wrapper.find('[data-testid="search-palette-hit-0"]').trigger('click');
+    expect(push).toHaveBeenCalledWith(path);
     wrapper.unmount();
   });
 });

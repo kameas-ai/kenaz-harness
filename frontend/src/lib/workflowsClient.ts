@@ -13,6 +13,7 @@
  */
 
 import type { InjectionKey } from 'vue';
+import { ServedUnsupportedError } from './errors';
 
 /**
  * WorkflowsClientKey — lets a component outside WorkflowsView (the
@@ -269,9 +270,11 @@ function bridge(): BridgeShape {
       ? ((window as unknown as { go: { rpc: { Bindings: BridgeShape } } }).go.rpc.Bindings)
       : undefined;
   if (!b) {
-    throw new Error(
-      'window.go.rpc.Bindings is not available. The harness frontend must run inside Wails.',
-    );
+    // No Wails bridge means the served (workbench) build. Throw the same
+    // typed error the served client uses, so views can show the
+    // NotAvailableInServedMode boundary instead of a raw bridge message
+    // (HARNESSUI-018).
+    throw new ServedUnsupportedError('Workflows_*');
   }
   return b;
 }

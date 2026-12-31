@@ -262,3 +262,18 @@ func TestFetch_BadCredential_ErrorNeverLeaksToken(t *testing.T) {
 		t.Fatalf("expected an error when the credential resolver has nothing configured")
 	}
 }
+
+// HARNESSBE-011: cleartext http only to a loopback mirror. Before the fix
+// http://mirror.example.com was accepted.
+func TestFactory_PlainHTTPOnlyForLoopback(t *testing.T) {
+	for _, u := range []string{"http://mirror.example.com/b", "http://10.0.0.5/b"} {
+		if _, err := httpchannel.Factory(channels.ChannelSpec{Kind: httpchannel.Kind, URL: u}, secrets.NoopResolver{}); err == nil {
+			t.Errorf("%s: want refused", u)
+		}
+	}
+	for _, u := range []string{"http://127.0.0.1:8080/b", "http://localhost/b", "http://[::1]:9/b", "https://mirror.example.com/b"} {
+		if _, err := httpchannel.Factory(channels.ChannelSpec{Kind: httpchannel.Kind, URL: u}, secrets.NoopResolver{}); err != nil {
+			t.Errorf("%s: want accepted, got %v", u, err)
+		}
+	}
+}

@@ -79,7 +79,7 @@ func TestNewBranchRecommender_RecommendsWithinParentProvider(t *testing.T) {
 	}{
 		{"gemini", "gemini-2.5-flash"},
 		{"azure-openai", "gpt-4o"},
-		{"openrouter", "anthropic/claude-sonnet-4.5"},
+		{"openrouter", "anthropic/claude-sonnet-4.6"},
 	}
 
 	for _, tc := range cases {

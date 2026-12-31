@@ -12,6 +12,8 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"strings"
+	"sync/atomic"
 )
 
 // SupportedProtocolVersion is the MCP protocolVersion this client
@@ -20,14 +22,37 @@ import (
 // in a one-line change when the spec advances.
 const SupportedProtocolVersion = "2024-11-05"
 
-// ClientName / ClientVersion identify this harness in the
-// initialize handshake's clientInfo block. The version string is a
-// placeholder until the build system threads through a real one;
-// servers treat this as informational.
-const (
-	ClientName    = "kenaz-harness"
-	ClientVersion = "0.0.0"
-)
+// ClientName identifies this harness in the initialize handshake's
+// clientInfo block.
+const ClientName = "kenaz-harness"
+
+// clientVersion is the clientInfo.version this harness reports. The
+// boot path sets it from the build version (SetClientVersion); until
+// then, and in tests, it reads "dev".
+var clientVersion atomic.Value // string
+
+// SetClientVersion records the build version the initialize handshake
+// reports in clientInfo.version (HARNESSBE-009: it was a fixed
+// "0.0.0"). A leading "v" is dropped and an empty value reads "dev",
+// the same normalisation the Fleet User-Agent uses.
+func SetClientVersion(v string) {
+	v = strings.TrimSpace(v)
+	if len(v) > 1 && (v[0] == 'v' || v[0] == 'V') && v[1] >= '0' && v[1] <= '9' {
+		v = v[1:]
+	}
+	if v == "" {
+		v = "dev"
+	}
+	clientVersion.Store(v)
+}
+
+// ClientVersion returns the clientInfo.version to send.
+func ClientVersion() string {
+	if v, ok := clientVersion.Load().(string); ok {
+		return v
+	}
+	return "dev"
+}
 
 // JSONRPCVersion is the only JSON-RPC version this transport
 // speaks. All envelopes set jsonrpc:"2.0".

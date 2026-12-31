@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"runtime"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // ErrStateMismatch is returned when the authorization callback's state does
@@ -180,6 +182,7 @@ func OpenSystemBrowser(rawURL string) error {
 	default:
 		cmd = exec.Command("xdg-open", rawURL)
 	}
+	cmd.Env = childenv.Environ()
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("oauth: open browser (%s): %w", runtime.GOOS, err)
 	}

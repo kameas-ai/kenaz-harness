@@ -444,6 +444,18 @@ func bundleIsCached(lb lockfile.LockedBundle, cas CASLike) bool {
 // visible behaviour change for anyone relying on that pointer
 // semantics — local_path now copies and hashes, exactly like every
 // other channel.
+// effectiveSigningPolicy tightens "optional" to "required" for every
+// channel except local_path (HARNESSBE-011). "Optional" was meant for
+// bundles the person placed on disk themselves; for a bundle fetched from
+// a mirror, its signature is the only evidence of who made it. "required"
+// and "forbidden" are explicit operator choices and are kept.
+func effectiveSigningPolicy(p integrity.SigningPolicy, kind string) integrity.SigningPolicy {
+	if p == integrity.SigningOptional && kind != "local_path" {
+		return integrity.SigningRequired
+	}
+	return p
+}
+
 func (a *API) Install(ctx context.Context, req InstallRequest) (Bundle, error) {
 	if a.reader == nil || a.writer == nil {
 		return Bundle{}, fmt.Errorf("bundle: install requires a writable lockfile")
@@ -513,6 +525,7 @@ func (a *API) Install(ctx context.Context, req InstallRequest) (Bundle, error) {
 	if a.signingPolicyFunc != nil {
 		policy = a.signingPolicyFunc()
 	}
+	policy = effectiveSigningPolicy(policy, req.Kind)
 	var anchors []trust.Anchor
 	if a.anchorsFunc != nil {
 		anchors, err = a.anchorsFunc(ctx)

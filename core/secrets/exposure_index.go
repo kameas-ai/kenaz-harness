@@ -41,11 +41,11 @@ const (
 type KindHint string
 
 const (
-	KindHintBearer     KindHint = "bearer"
-	KindHintBasic      KindHint = "basic"
-	KindHintHeader     KindHint = "header"
-	KindHintRaw        KindHint = "raw"
-	KindHintAWSCred    KindHint = "aws_credential"
+	KindHintBearer  KindHint = "bearer"
+	KindHintBasic   KindHint = "basic"
+	KindHintHeader  KindHint = "header"
+	KindHintRaw     KindHint = "raw"
+	KindHintAWSCred KindHint = "aws_credential"
 )
 
 // ExposedEntry describes one entry in the exposure index.
@@ -60,6 +60,11 @@ type ExposedEntry struct {
 	ScopeValue string
 	// KindHint is the kind hint for the model ("bearer", "basic", etc.).
 	KindHint KindHint
+	// AllowedHosts are the destination hosts this secret may be sent to
+	// (exact host, or "*.example.com" for its subdomains). Empty = not
+	// bound: refs.Resolver then refuses it for any request that has a
+	// destination host (HARNESSBE-003).
+	AllowedHosts []string
 	// CreatedAt is when the entry was added.
 	CreatedAt time.Time
 	// UpdatedAt is when the entry was last modified.
@@ -102,6 +107,7 @@ func (idx *ExposureIndex) Add(entry ExposedEntry, plaintext []byte) {
 		existing.KindHint = entry.KindHint
 		existing.Scope = entry.Scope
 		existing.ScopeValue = entry.ScopeValue
+		existing.AllowedHosts = normalizeHosts(entry.AllowedHosts)
 		existing.UpdatedAt = time.Now().UTC()
 		if len(plaintext) > 0 {
 			// Zero the old plaintext before replacing.
@@ -115,6 +121,7 @@ func (idx *ExposureIndex) Add(entry ExposedEntry, plaintext []byte) {
 		return
 	}
 	e := entry
+	e.AllowedHosts = normalizeHosts(entry.AllowedHosts)
 	e.CreatedAt = time.Now().UTC()
 	e.UpdatedAt = e.CreatedAt
 	if len(plaintext) > 0 {
@@ -155,13 +162,14 @@ func (idx *ExposureIndex) List(ctx context.Context, scope Scope) []ExposedEntry 
 		}
 		// Return a copy without the plaintext.
 		out = append(out, ExposedEntry{
-			Locator:     e.Locator,
-			Description: e.Description,
-			Scope:       e.Scope,
-			ScopeValue:  e.ScopeValue,
-			KindHint:    e.KindHint,
-			CreatedAt:   e.CreatedAt,
-			UpdatedAt:   e.UpdatedAt,
+			Locator:      e.Locator,
+			Description:  e.Description,
+			Scope:        e.Scope,
+			ScopeValue:   e.ScopeValue,
+			KindHint:     e.KindHint,
+			AllowedHosts: append([]string(nil), e.AllowedHosts...),
+			CreatedAt:    e.CreatedAt,
+			UpdatedAt:    e.UpdatedAt,
 		})
 	}
 	return out
@@ -202,5 +210,35 @@ func (idx *ExposureIndex) Use(_ context.Context, locator string, op func([]byte)
 	return op(buf)
 }
 
-// Compile-time: ExposureIndex must satisfy refs.SecretLookup.
-var _ refs.SecretLookup = (*ExposureIndex)(nil)
+// AllowedHosts implements refs.HostBinding.
+func (idx *ExposureIndex) AllowedHosts(locator string) ([]string, bool) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	e, ok := idx.entries[locator]
+	if !ok {
+		return nil, false
+	}
+	return append([]string(nil), e.AllowedHosts...), true
+}
+
+// normalizeHosts lowercases, de-duplicates and drops empty entries.
+func normalizeHosts(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, h := range in {
+		h = refs.NormalizeHost(h)
+		if h == "" || seen[h] {
+			continue
+		}
+		seen[h] = true
+		out = append(out, h)
+	}
+	return out
+}
+
+// Compile-time: ExposureIndex must satisfy refs.SecretLookup and
+// refs.HostBinding.
+var (
+	_ refs.SecretLookup = (*ExposureIndex)(nil)
+	_ refs.HostBinding  = (*ExposureIndex)(nil)
+)

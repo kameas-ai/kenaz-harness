@@ -12,6 +12,7 @@ import { signedIn, capability } from '@/lib/featureFlags';
 import { isServedMode } from '@/lib/useServedMode';
 import { resolveBinding } from '@/lib/shortcuts/registry';
 import { matchesEvent } from '@/lib/shortcuts/platform';
+import { requestNewSessionDialog } from './newSessionRequest';
 
 export interface PaletteAction {
   id: string;
@@ -135,14 +136,9 @@ const actions = ref<PaletteAction[]>([
     id: 'session.new',
     label: 'New Session',
     hint: 'Open the new-session dialog',
-    perform: () => {
-      // Dispatch a custom event that Shell / App.vue listens to, to open
-      // the NewSessionDialog. This avoids direct prop threading through
-      // every command palette caller.
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('kenaz:open-new-session'));
-      }
-    },
+    // The left rail owns the NewSessionDialog; ask it through the shared
+    // request helper rather than threading props through every caller.
+    perform: () => requestNewSessionDialog(),
   },
   // ── Theme toggle — registered from CommandPalette.vue via useTheme (WP09 review fix) ─
   // (action registered dynamically in CommandPalette.vue so it has Vue context for useTheme)

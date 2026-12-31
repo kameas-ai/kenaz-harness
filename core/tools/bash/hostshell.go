@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 )
 
 // CaptureLoginShellPath spawns the user's login shell ($SHELL) with
@@ -34,6 +36,7 @@ func CaptureLoginShellPath(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, shell, "-l", "-c", "printf %s \"$PATH\"")
+	cmd.Env = childenv.Environ()
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("bash: capture login PATH from %s: %w", shell, err)

@@ -3,6 +3,7 @@ package custom
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -190,5 +191,59 @@ func TestProbeStepTimeout(t *testing.T) {
 	// Just verify probeStepTimeout constant is 5 seconds.
 	if probeStepTimeout != 5*time.Second {
 		t.Errorf("probeStepTimeout = %v, want 5s", probeStepTimeout)
+	}
+}
+
+// HARNESSBE-007: with no model given, the probe uses a model the endpoint
+// lists instead of "gpt-3.5-turbo" (shut down by OpenAI on 2026-10-23 and
+// never served by most OpenAI-compatible servers).
+func TestProbe_NoModel_UsesListedModel(t *testing.T) {
+	var probed []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[{"id":"llama-3.3-70b"}]}`))
+			return
+		}
+		var body struct {
+			Model string `json:"model"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		probed = append(probed, body.Model)
+		if body.Model != "llama-3.3-70b" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer srv.Close()
+
+	res := NewProber(srv.Client()).Probe(context.Background(), ProbeRequest{BaseURL: srv.URL + "/v1", AuthScheme: AuthSchemeNone})
+	if res.Err != nil {
+		t.Fatalf("probe: %v", res.Err)
+	}
+	if res.Matrix.Streaming != CapabilityValueTrue {
+		t.Errorf("streaming = %v, want true", res.Matrix.Streaming)
+	}
+	for _, m := range probed {
+		if m != "llama-3.3-70b" {
+			t.Errorf("probed with %q, want the listed model", m)
+		}
+	}
+}
+
+func TestProbe_NoModel_NoneListed_ReportsModelRequired(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			_, _ = w.Write([]byte(`{"data":[]}`))
+			return
+		}
+		t.Errorf("no chat request expected, got %s", r.URL.Path)
+	}))
+	defer srv.Close()
+
+	res := NewProber(srv.Client()).Probe(context.Background(), ProbeRequest{BaseURL: srv.URL + "/v1", AuthScheme: AuthSchemeNone})
+	if !errors.Is(res.Err, ErrProbeModelRequired) {
+		t.Fatalf("err = %v, want ErrProbeModelRequired", res.Err)
 	}
 }

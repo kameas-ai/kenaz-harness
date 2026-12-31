@@ -168,7 +168,7 @@ describe('checkManifestFallback', () => {
     expect(status.value).not.toBeNull();
     expect(status.value?.available).toBe(true);
     expect(status.value?.availableVersion).toBe('0.4.4');
-    expect(status.value?.releaseUrl).toBe('https://docs.kameas.ai/download');
+    expect(status.value?.releaseUrl).toBe('https://kenaz.kameas.ai/download/');
     expect(status.value?.notes).toContain('manual install required');
   });
 

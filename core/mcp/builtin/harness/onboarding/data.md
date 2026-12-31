@@ -3,7 +3,7 @@ id: data
 title: Set me up for data analysis
 description: Configure the harness for data work — Anthropic Claude plus the python-runtime and filesystem MCP recipes.
 recommended_provider: anthropic
-recommended_model: claude-sonnet-4-5
+recommended_model: claude-sonnet-4-6
 recommended_recipes:
   - filesystem-data
   - python-runtime

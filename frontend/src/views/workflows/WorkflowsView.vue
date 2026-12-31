@@ -702,7 +702,7 @@ if (route) {
           class="rounded-sm border px-3 py-1 font-ui text-xs"
           :class="
             editorMode === 'yaml-edit'
-              ? 'border-accent bg-surface-2 text-accent'
+              ? 'border-accent bg-surface-2 text-accent-text'
               : 'border-border-muted bg-surface-1 text-ink-muted hover:bg-surface-2'
           "
           data-testid="workflows-editor-pane-yaml"
@@ -715,7 +715,7 @@ if (route) {
           class="rounded-sm border px-3 py-1 font-ui text-xs"
           :class="
             editorMode === 'canvas-edit'
-              ? 'border-accent bg-surface-2 text-accent'
+              ? 'border-accent bg-surface-2 text-accent-text'
               : 'border-border-muted bg-surface-1 text-ink-muted hover:bg-surface-2'
           "
           data-testid="workflows-editor-pane-canvas"
@@ -723,7 +723,7 @@ if (route) {
         >
           Canvas
         </button>
-        <span class="font-ui text-[11px] text-ink-muted">
+        <span class="font-ui text-caption text-ink-muted">
           Both panes read the workflow as last saved — switching discards
           unsaved edits in the pane you leave.
         </span>
@@ -778,7 +778,7 @@ if (route) {
         </p>
         <button
           type="button"
-          class="mt-3 font-ui text-sm text-accent hover:text-accent-muted"
+          class="mt-3 font-ui text-sm text-accent-text hover:text-accent-muted"
           data-testid="workflows-browse-templates-empty"
           @click="browseTemplates"
         >
@@ -816,7 +816,7 @@ if (route) {
           </ul>
           <button
             type="button"
-            class="mt-3 px-2 font-ui text-xs text-accent hover:text-accent-muted"
+            class="mt-3 px-2 font-ui text-xs text-accent-text hover:text-accent-muted"
             data-testid="workflows-browse-templates"
             @click="browseTemplates"
           >
@@ -830,7 +830,7 @@ if (route) {
           data-testid="workflows-detail"
         >
           <header>
-            <h3 class="font-ui text-base text-ink">{{ selected.name }}</h3>
+            <h3 class="font-ui text-h3 text-ink">{{ selected.name }}</h3>
             <p
               v-if="selected.description"
               class="font-ui text-sm text-ink-muted whitespace-pre-line"

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	contextaudit "github.com/kameas-ai/kenaz-harness/core/context/audit"
 	"github.com/kameas-ai/kenaz-harness/core/toolloop"
 	"github.com/kameas-ai/kenaz-harness/core/workflows/web"
@@ -528,6 +529,7 @@ func (shellRunner) Run(ctx context.Context, st Step, _ *RunContext) (TypedValue,
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, st.Cmd, st.Args...)
+	cmd.Env = childenv.Environ()
 	if st.Cwd != "" {
 		cmd.Dir = st.Cwd
 	}

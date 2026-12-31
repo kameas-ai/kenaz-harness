@@ -100,6 +100,32 @@ describe('entry-point route tables', () => {
     expect(paths(desktop)).toContain('/sites');
   });
 
+  // HARNESSUI-013: File → New Session used to push /sessions/new, which
+  // matched /sessions/:id and rendered "Session not found". Against the
+  // REAL route tables (the old AppMenuBroker test stubbed a /sessions/new
+  // route and so could not see this), the path now lands on /sessions
+  // and asks for the new-session dialog.
+  it.each(['desktop', 'served'] as const)(
+    '/sessions/new opens the new-session dialog instead of a "not found" session (%s)',
+    async (which) => {
+      const { takePendingNewSessionRequest } = await import('@/lib/newSessionRequest');
+      takePendingNewSessionRequest();
+      const heard = vi.fn();
+      window.addEventListener('kenaz:open-new-session', heard);
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: which === 'desktop' ? desktop : served,
+      });
+      await router.push('/sessions/new');
+      await router.isReady();
+      window.removeEventListener('kenaz:open-new-session', heard);
+      expect(router.currentRoute.value.path).toBe('/sessions');
+      expect(router.currentRoute.value.params.id ?? '').toBe('');
+      expect(heard).toHaveBeenCalled();
+      expect(takePendingNewSessionRequest()).toBe(true);
+    },
+  );
+
   // install-framework-01DOGF0B Phase 4 (WP08/WP09): MarketplaceView was
   // deleted when its catalog browse folded into Capabilities (/tools). Every
   // old /marketplace link must still land — with its query — in BOTH bundles.

@@ -6,7 +6,7 @@
  *   2. Displays version, truncated commit, and buildTime from appInfo()
  *   3. Falls back to "dev" version when appInfo() rejects
  *   4. Emits update:open=false when closed
- *   5. Docs link points to docs.kameas.ai
+ *   5. Docs link points to kenaz.kameas.ai/docs/
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { mount, flushPromises } from '@vue/test-utils';
@@ -113,14 +113,15 @@ describe('AboutDialog', () => {
     expect(emitted![emitted!.length - 1]).toEqual([false]);
   });
 
-  it('docs link points to docs.kameas.ai', async () => {
+  it('docs link points to kenaz.kameas.ai/docs/', async () => {
     const client = createFakeHarnessClient();
     const wrapper = mountAboutDialog(client, { open: true });
     await flushPromises();
 
     const link = wrapper.find('[data-testid="about-docs-link"]');
     expect(link.exists()).toBe(true);
-    expect(link.attributes('href')).toBe('https://docs.kameas.ai');
+    expect(link.attributes('href')).toBe('https://kenaz.kameas.ai/docs/');
+    expect(link.text()).toBe('kenaz.kameas.ai/docs');
   });
 
   it('shows "About Kenaz Harness" as dialog title', async () => {

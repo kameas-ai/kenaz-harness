@@ -70,7 +70,6 @@ function makeRouter() {
     routes: [
       { path: '/', component: stubComponent },
       { path: '/settings', component: stubComponent },
-      { path: '/sessions/new', component: stubComponent },
     ],
   });
 }
@@ -192,6 +191,22 @@ describe('App.vue — OS menu broker dispatch table', () => {
     await flushPromises();
 
     expect(pushSpy).toHaveBeenCalledWith('/settings');
+  });
+
+  // HARNESSUI-013: File → New Session (⌘N) opens the dialog.
+  it('menu:new-session asks for the new-session dialog and does not navigate', async () => {
+    mountApp();
+    await flushPromises();
+    const pushSpy = vi.spyOn(router, 'push');
+    const heard = vi.fn();
+    window.addEventListener('kenaz:open-new-session', heard);
+
+    rt.emit('menu:new-session');
+    await flushPromises();
+
+    window.removeEventListener('kenaz:open-new-session', heard);
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(pushSpy).not.toHaveBeenCalled();
   });
 
   it('menu:cheat-sheet:toggle dispatches keydown "?" on document', async () => {

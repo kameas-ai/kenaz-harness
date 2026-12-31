@@ -83,22 +83,11 @@ describe('ArtifactPreview', () => {
     // Default sandbox is empty (most-restrictive).
     expect(iframe.attributes('sandbox')).toBe('');
     expect(w.find('[data-testid="artifact-preview-iframe-sandboxed"]').exists()).toBe(true);
-    expect(w.find('[data-testid="artifact-preview-run-scripts"]').exists()).toBe(true);
-  });
-
-  it('toggling Run scripts adds allow-scripts to the sandbox', async () => {
-    const a = makeArtifact({ mimeType: 'text/html' });
-    const w = mount(ArtifactPreview, {
-      ...withFakeClient,
-      props: { open: true, payload: payloadFor(a, '<p>html</p>') },
-    });
-    await w.find('[data-testid="artifact-preview-run-scripts"]').trigger('click');
-    const iframe = w.find('iframe');
-    expect(iframe.attributes('sandbox')).toBe('allow-scripts');
-    expect(w.find('[data-testid="artifact-preview-scripts-banner"]').exists()).toBe(true);
-    expect(
-      w.find('[data-testid="artifact-preview-iframe-sandboxed-scripts"]').exists(),
-    ).toBe(true);
+    // HARNESSUI-020: no "Run scripts" toggle. A srcdoc frame inherits the
+    // app CSP, so inline scripts never ran (checked in Chrome); the
+    // preview says so instead of offering a switch that does nothing.
+    expect(w.find('[data-testid="artifact-preview-run-scripts"]').exists()).toBe(false);
+    expect(w.find('[data-testid="artifact-preview-scripts-note"]').text()).toContain('do not run');
   });
 
   it('renders image/* via an <img> tag with a data: URL', () => {

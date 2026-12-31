@@ -2,17 +2,15 @@ package serve_test
 
 import (
 	"encoding/json"
-	"net/http"
 	"strings"
 	"testing"
 )
 
 func servedRPC(t *testing.T, baseURL, body string) (result json.RawMessage, rpcErr string) {
 	t.Helper()
-	resp, err := http.Post(baseURL+"/rpc", "application/json", strings.NewReader(body))
-	if err != nil {
-		t.Fatalf("POST /rpc: %v", err)
-	}
+	// Served mode has no unauthenticated mode (HARNESSBE-001); every
+	// servedRPC caller starts its server with token "tok".
+	resp := authedPost(t, baseURL, "tok", body)
 	defer resp.Body.Close()
 	var env struct {
 		Error  string          `json:"error"`
@@ -27,7 +25,7 @@ func servedRPC(t *testing.T, baseURL, body string) (result json.RawMessage, rpcE
 // A workbench user must be able to read and change consent. These were
 // desktop-only, which pinned every workbench at "none" forever.
 func TestServedRPC_TelemetryConsentIsReachable(t *testing.T) {
-	_, baseURL, cancel := newTestServer(t, "")
+	_, baseURL, cancel := newTestServer(t, "tok")
 	defer cancel()
 
 	res, rpcErr := servedRPC(t, baseURL, `{"method":"Fleet_GetTelemetryConsent","params":{}}`)
@@ -54,7 +52,7 @@ func TestServedRPC_TelemetryConsentIsReachable(t *testing.T) {
 }
 
 func TestServedRPC_TelemetryStatus_IsPayloadFree(t *testing.T) {
-	_, baseURL, cancel := newTestServer(t, "")
+	_, baseURL, cancel := newTestServer(t, "tok")
 	defer cancel()
 	res, rpcErr := servedRPC(t, baseURL, `{"method":"Fleet_TelemetryStatus","params":{}}`)
 	if rpcErr != "" {

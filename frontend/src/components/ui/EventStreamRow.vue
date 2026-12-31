@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { CATEGORY_REGISTRY, type Category } from '@/lib/categories';
+import { CATEGORY_REGISTRY, categoryTextColor, type Category } from '@/lib/categories';
 
 /**
  * EventStreamRow — Kenaz event-stream row primitive (plan §5.2):
@@ -23,6 +23,9 @@ const props = defineProps<{
 const colorVar = computed(
   () => `var(${CATEGORY_REGISTRY[props.category].token})`,
 );
+// The label is a word: it takes the token's text cut (DS 0.16.1); the dot
+// keeps the token itself.
+const labelColorVar = computed(() => categoryTextColor(props.category));
 
 const truncatedSubject = computed(() => {
   const s = props.subject ?? '';
@@ -47,7 +50,7 @@ const formattedTrailing = computed(() => {
 
 <template>
   <div
-    class="grid items-baseline gap-3 px-3 py-1 font-mono text-[12px] leading-5 hover:bg-surface-1"
+    class="grid items-baseline gap-3 px-3 py-1 font-mono text-small leading-5 hover:bg-surface-1"
     style="grid-template-columns: 18ch 14ch 1fr auto"
     role="row"
   >
@@ -59,8 +62,8 @@ const formattedTrailing = computed(() => {
         aria-hidden="true"
       ></span>
       <span
-        class="uppercase tracking-[0.12em] text-[11px]"
-        :style="{ color: colorVar }"
+        class="uppercase tracking-eyebrow text-caption"
+        :style="{ color: labelColorVar }"
       >
         {{ CATEGORY_REGISTRY[category].label }}
       </span>

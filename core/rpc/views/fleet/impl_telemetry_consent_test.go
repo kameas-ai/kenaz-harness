@@ -19,16 +19,24 @@ import (
 
 // fakeOptInPusher is a race-safe fake of optInPusher.
 type fakeOptInPusher struct {
-	mu    sync.Mutex
-	calls []corefleet.ConsentLevel
-	err   error
+	mu       sync.Mutex
+	calls    []corefleet.ConsentLevel
+	editions []string
+	err      error
 }
 
-func (f *fakeOptInPusher) Push(_ context.Context, level corefleet.ConsentLevel) error {
+func (f *fakeOptInPusher) PushWithNotice(_ context.Context, level corefleet.ConsentLevel, noticeEdition string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, level)
+	f.editions = append(f.editions, noticeEdition)
 	return f.err
+}
+
+func (f *fakeOptInPusher) editionsSnapshot() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.editions...)
 }
 
 func (f *fakeOptInPusher) snapshot() []corefleet.ConsentLevel {
@@ -154,5 +162,57 @@ func TestImpl_SetTelemetryConsent_InvalidLevel_RejectedBeforeAnything(t *testing
 	}
 	if got := tc.Level(); got != corefleet.ConsentNone {
 		t.Errorf("local tier = %q, want unchanged (none, the default)", got)
+	}
+}
+
+// TestImpl_SetTelemetryConsentWithNotice_PassesTheShownEdition: the edition
+// the panel showed reaches the pusher (which sends notice_version
+// "kenaz-harness/<edition>", contract-harness-sync §17.2); without one, none.
+func TestImpl_SetTelemetryConsentWithNotice_PassesTheShownEdition(t *testing.T) {
+	fake := &fakeOptInPusher{}
+	impl := &Impl{Consent: newEnterpriseConsent(t), OptIns: fake}
+	if err := impl.SetTelemetryConsentWithNotice(context.Background(), "aggregate", "agent-telemetry/v4"); err != nil {
+		t.Fatal(err)
+	}
+	if err := impl.SetTelemetryConsent(context.Background(), "none"); err != nil {
+		t.Fatal(err)
+	}
+	if got := fake.editionsSnapshot(); len(got) != 2 || got[0] != "agent-telemetry/v4" || got[1] != "" {
+		t.Fatalf("editions = %q", got)
+	}
+}
+
+// Org control (owner rule 2026-12-08): a member tier choice is a no-op — the
+// local tier stays as it was, nothing is pushed, export is not re-reconciled,
+// and it is not an error.
+func TestImpl_SetTelemetryConsent_OrgControlledIsNoOp(t *testing.T) {
+	tc := newEnterpriseConsent(t)
+	if err := tc.SetLevel(corefleet.ConsentAggregate); err != nil {
+		t.Fatal(err)
+	}
+	if err := tc.SetOrgControl(corefleet.NewTelemetryOrgControl(corefleet.TelemetryOptInsState{
+		ControlledBy: "org", OptIns: corefleet.TierOptInUpdates(corefleet.ConsentNone),
+	})); err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeOptInPusher{}
+	reconciled := 0
+	impl := &Impl{Consent: tc, OptIns: fake, OnConsentChanged: func(context.Context) { reconciled++ }}
+
+	if err := impl.SetTelemetryConsent(context.Background(), "full"); err != nil {
+		t.Fatalf("SetTelemetryConsent under org control: %v", err)
+	}
+	if calls := fake.snapshot(); len(calls) != 0 {
+		t.Fatalf("pushed %v under org control", calls)
+	}
+	if got := tc.Level(); got != corefleet.ConsentAggregate {
+		t.Fatalf("local tier = %q, want the untouched aggregate", got)
+	}
+	if reconciled != 0 {
+		t.Fatalf("reconciled %d times for a no-op", reconciled)
+	}
+	// An invalid level is still refused.
+	if err := impl.SetTelemetryConsent(context.Background(), "bogus"); err == nil {
+		t.Fatal("invalid level accepted under org control")
 	}
 }

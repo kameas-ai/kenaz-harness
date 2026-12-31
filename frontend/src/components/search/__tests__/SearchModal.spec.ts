@@ -151,6 +151,17 @@ describe('SearchModal', () => {
   });
 
   // 3. result-click → router.push
+  // HARNESSUI-011: a failed search used to render 'No results for "…"'.
+  it('a failed search says it failed, not "No results"', async () => {
+    const wrapper = mountModal({ searchError: true });
+    await wrapper.find('input').setValue('anything');
+    vi.advanceTimersByTime(150);
+    await vi.runAllTimersAsync();
+    await wrapper.vm.$nextTick();
+    expect(wrapper.find('[data-testid="search-error"]').text()).toContain('search failed');
+    expect(wrapper.text()).not.toContain('No results');
+  });
+
   it('navigates to /sessions/<id>#<messageId> when a hit is clicked', async () => {
     const hit = fakeHit({ sessionId: 'sess-42', messageId: 'msg-7' });
     const wrapper = mountModal({ hits: [hit] });
@@ -193,6 +204,24 @@ describe('SearchModal', () => {
     // highlightedIndex should be 1 (was 0, ArrowDown → 1 if there are ≥2 results)
     // but initial value is 0 after search; ArrowDown increments
     expect(items[1].classes()).toContain('bg-surface-3');
+  });
+
+  // HARNESSUI-014: APG combobox — the input points at the active option,
+  // not at the listbox.
+  it('the input is a combobox whose active descendant is the highlighted hit', async () => {
+    const hits = [fakeHit({ messageId: 'm1' }), fakeHit({ messageId: 'm2' })];
+    const wrapper = mountModal({ hits });
+    await wrapper.find('input').setValue('x');
+    vi.advanceTimersByTime(150);
+    await vi.runAllTimersAsync();
+    await wrapper.vm.$nextTick();
+    await wrapper.find('input').trigger('keydown', { key: 'ArrowDown' });
+    const input = wrapper.find('input').element;
+    expect(input.getAttribute('role')).toBe('combobox');
+    expect(input.getAttribute('aria-expanded')).toBe('true');
+    const id = input.getAttribute('aria-activedescendant');
+    expect(id).not.toBe('search-results');
+    expect(wrapper.find(`#${id}`).attributes('aria-selected')).toBe('true');
   });
 
   it('Enter on input opens highlighted result', async () => {

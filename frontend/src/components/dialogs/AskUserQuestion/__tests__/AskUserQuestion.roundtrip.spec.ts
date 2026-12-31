@@ -291,3 +291,39 @@ describe('AskUserQuestion — answer shape per question kind', () => {
     wrapper.unmount();
   });
 });
+
+// HARNESSUI-023: the dialog is app-wide, so it must say which session is
+// asking and mark one that is not on screen.
+describe('AskUserQuestion — names the asking session', () => {
+  let rt: FakeRuntime;
+  let client: ReturnType<typeof createFakeHarnessClient>;
+
+  beforeEach(() => {
+    rt = installFakeRuntime();
+    setConnectionState('ready');
+    client = createFakeHarnessClient();
+    vi.spyOn(client.sessions, 'list').mockResolvedValue([
+      { id: 'sess-bg', name: 'Quarterly plan' } as never,
+    ]);
+  });
+  afterEach(() => {
+    delete (window as unknown as { runtime?: unknown }).runtime;
+  });
+
+  it.each([
+    ['sess-front', true],
+    ['sess-bg', false],
+  ])('active session %s → foreign marker %s', async (active, foreign) => {
+    const w = mount(AskUserQuestion, {
+      attachTo: document.body,
+      props: { activeSessionId: active },
+      global: { provide: { [HarnessClientKey as symbol]: client } },
+    });
+    await flushPromises();
+    rt.emit('elicit:pending', { request_id: 'r1', session_id: 'sess-bg', question: 'Q?', kind: 'text' });
+    await flushPromises();
+    expect(w.find('[data-testid="ask-dialog-session"]').text()).toContain('Quarterly plan');
+    expect(w.find('[data-testid="ask-dialog-foreign"]').exists()).toBe(foreign);
+    w.unmount();
+  });
+});

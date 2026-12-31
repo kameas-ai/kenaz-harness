@@ -122,7 +122,7 @@ func (a *wfMCPCallerAdapter) Call(ctx context.Context, server, tool string, args
 	if a.pool == nil {
 		return "", fmt.Errorf("MCP server %q is not available — MCP is disabled. Enable it in Capabilities", server)
 	}
-	if err := a.gate.authorize(ctx, toolloop.SessionIDFromContext(ctx), server, tool); err != nil {
+	if err := a.gate.authorize(ctx, toolloop.SessionIDFromContext(ctx), server, tool, toolloop.DisplayArgs(args)); err != nil {
 		return "", err
 	}
 	// Marshal args to json.RawMessage (nil args → null).
@@ -469,7 +469,7 @@ func (a *wfToolDispatcherAdapter) Dispatch(ctx context.Context, name string, inp
 	}
 	// Split the namespaced "server__tool" name back into (server, tool).
 	server, tool := splitToolName(name)
-	if err := a.gate.authorize(ctx, toolloop.SessionIDFromContext(ctx), server, tool); err != nil {
+	if err := a.gate.authorize(ctx, toolloop.SessionIDFromContext(ctx), server, tool, toolloop.DisplayArgsJSON(input)); err != nil {
 		return "", true, err
 	}
 	raw, err := a.pool.Call(ctx, server, tool, json.RawMessage(input))
@@ -521,7 +521,7 @@ func (a *wfToolCallerAdapter) Call(ctx context.Context, name string, args map[st
 		return corewf.ToolResult{}, fmt.Errorf("tool caller not wired (no MCP pool)")
 	}
 	server, tool := splitToolName(name)
-	if err := a.gate.authorize(ctx, toolloop.SessionIDFromContext(ctx), server, tool); err != nil {
+	if err := a.gate.authorize(ctx, toolloop.SessionIDFromContext(ctx), server, tool, toolloop.DisplayArgs(args)); err != nil {
 		return corewf.ToolResult{}, err
 	}
 	raw, err := json.Marshal(args)
@@ -659,7 +659,8 @@ func (a *slashToolDispatcherAdapter) DispatchTool(ctx context.Context, toolName 
 			return "", fmt.Errorf("tool %q denied: %s", toolName, reason)
 
 		case toolloop.PolicyConfirmEach:
-			approved, denyReason, err := a.resolveConfirmEach(ctx, sessionID, server, tool, v.Reason)
+			argsJSON, _ := json.Marshal(args)
+			approved, denyReason, err := a.resolveConfirmEach(ctx, sessionID, server, tool, v.Reason, toolloop.DisplayArgsJSON(argsJSON))
 			if err != nil {
 				return "", fmt.Errorf("slash tool dispatch: tool confirmation: %w", err)
 			}
@@ -734,6 +735,7 @@ func (a *slashToolDispatcherAdapter) DispatchTool(ctx context.Context, toolName 
 func (a *slashToolDispatcherAdapter) resolveConfirmEach(
 	ctx context.Context,
 	sessionID, server, tool, reason string,
+	displayArgs []toolloop.ConfirmArg,
 ) (approved bool, denyReason string, err error) {
 	family := toolloop.ClassifyToolFamily(server, tool)
 
@@ -799,6 +801,7 @@ func (a *slashToolDispatcherAdapter) resolveConfirmEach(
 		BatchID:   toolloop.ConfirmBatchFromContext(ctx),
 		Server:    server,
 		Tool:      tool,
+		Args:      displayArgs,
 		Reason:    reason,
 	}
 	if req.BatchID == "" {
@@ -967,7 +970,10 @@ func (g *wfToolGate) clock() time.Time {
 // construct wfMCPCallerAdapter / wfToolDispatcherAdapter without a
 // gate keep their prior (ungated) behaviour; every production
 // construction site (core/rpc/api.go) always supplies one.
-func (g *wfToolGate) authorize(ctx context.Context, sessionID, server, tool string) error {
+//
+// displayArgs are the call's arguments as an approval prompt shows them
+// (toolloop.DisplayArgs); nil when the caller has none.
+func (g *wfToolGate) authorize(ctx context.Context, sessionID, server, tool string, displayArgs []toolloop.ConfirmArg) error {
 	if g == nil {
 		return nil
 	}
@@ -989,7 +995,7 @@ func (g *wfToolGate) authorize(ctx context.Context, sessionID, server, tool stri
 			return fmt.Errorf("tool %q denied: %s", server+"__"+tool, reason)
 
 		case toolloop.PolicyConfirmEach:
-			approved, denyReason, err := g.resolveConfirmEach(ctx, sessionID, server, tool, v.Reason)
+			approved, denyReason, err := g.resolveConfirmEach(ctx, sessionID, server, tool, v.Reason, displayArgs)
 			if err != nil {
 				return fmt.Errorf("workflow tool dispatch: tool confirmation: %w", err)
 			}
@@ -1026,6 +1032,7 @@ func (g *wfToolGate) authorize(ctx context.Context, sessionID, server, tool stri
 func (g *wfToolGate) resolveConfirmEach(
 	ctx context.Context,
 	sessionID, server, tool, reason string,
+	displayArgs []toolloop.ConfirmArg,
 ) (approved bool, denyReason string, err error) {
 	family := toolloop.ClassifyToolFamily(server, tool)
 
@@ -1108,6 +1115,7 @@ func (g *wfToolGate) resolveConfirmEach(
 		BatchID:   toolloop.ConfirmBatchFromContext(ctx),
 		Server:    server,
 		Tool:      tool,
+		Args:      displayArgs,
 		Reason:    reason,
 	}
 	if req.BatchID == "" {

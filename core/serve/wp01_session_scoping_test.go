@@ -249,7 +249,7 @@ func TestWP01_SessionsStream_RequiresParamsID(t *testing.T) {
 			defer cancel()
 
 			wsURL := "ws" + strings.TrimPrefix(baseURL, "http") + "/ws"
-			cfg, err := websocket.NewConfig(wsURL, "http://localhost")
+			cfg, err := websocket.NewConfig(wsURL, wsOrigin(wsURL))
 			if err != nil {
 				t.Fatalf("ws config: %v", err)
 			}

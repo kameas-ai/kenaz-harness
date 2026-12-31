@@ -216,4 +216,94 @@ describe('FleetTelemetryPanel — status line explains why nothing is reporting'
     expect(w.find('[data-testid="telemetry-status"]').exists()).toBe(false);
     expect(w.find('[data-testid="fleet-telemetry-panel"]').exists()).toBe(true);
   });
+
+  // kenaz-fleet spec 017 T23, contract-harness-sync §17.2: the Agent Telemetry
+  // notice, once Fleet serves one, is shown verbatim and its edition rides the
+  // tier change. While nothing is registered there is no notice and no edition.
+  it('shows no notice and sends no edition while nothing is registered', async () => {
+    const setFn = vi.fn().mockResolvedValue(undefined);
+    const w = await mountPanel(makeClient({ setTelemetryConsent: setFn }));
+    expect(w.find('[data-testid="telemetry-notice"]').exists()).toBe(false);
+    await w.find('input[value="aggregate"]').trigger('change');
+    expect(setFn).toHaveBeenCalledWith('aggregate');
+  });
+
+  it('shows a served notice verbatim and sends its edition with the change', async () => {
+    const text = 'Usage notice.\n\n  Second paragraph, as registered.';
+    const setFn = vi.fn().mockResolvedValue(undefined);
+    const w = await mountPanel(
+      makeClient({
+        setTelemetryConsent: setFn,
+        memberNotices: async () => ({
+          notices: [
+            {
+              family: 'agent-telemetry',
+              edition: 'agent-telemetry/v4',
+              text,
+              textHash: 'a'.repeat(64),
+              action: '',
+              rowEdition: '',
+              acked: false,
+              actedAt: '',
+              ackedSince: '',
+            },
+          ],
+        }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-notice-text"]').element.textContent).toBe(text);
+    await w.find('input[value="none"]').trigger('change');
+    expect(setFn).toHaveBeenCalledWith('none', 'agent-telemetry/v4');
+  });
+
+  it('hides the notice when the notices read is unavailable (served mode)', async () => {
+    const w = await mountPanel(
+      makeClient({ memberNotices: async () => { throw new Error('not available in served mode'); } }),
+    );
+    expect(w.find('[data-testid="telemetry-notice"]').exists()).toBe(false);
+    expect(w.find('[data-testid="fleet-telemetry-panel"]').exists()).toBe(true);
+  });
+});
+
+// Org control (owner rule 2026-12-08): the org sets telemetry; members have no say.
+describe('FleetTelemetryPanel — org-controlled', () => {
+  const MSG = 'Your organization manages telemetry for every member.\nAsk an admin to change it.';
+
+  it('hides the tier picker and preview and shows Fleet\'s message verbatim', async () => {
+    const st = await statusWith({
+      controlled_by: 'org',
+      org_message: MSG,
+      stored_consent: 'none',
+      effective_consent: 'full',
+      enrolled: true,
+    });
+    const w = await mountPanel(makeClient({ getTelemetryStatus: async () => st }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-tier-picker"]').exists()).toBe(false);
+    expect(w.find('input[name="fleet-telemetry-level"]').exists()).toBe(false);
+    expect(w.find('[data-testid="telemetry-preview"]').exists()).toBe(false);
+    const msg = w.find('[data-testid="telemetry-org-message"]');
+    expect(msg.exists()).toBe(true);
+    expect((msg.element as HTMLElement).textContent).toBe(MSG);
+    // Never blames the member's own (ignored) tier.
+    expect(w.find('[data-testid="telemetry-status-line"]').text()).not.toContain('you have not opted in');
+    expect(w.find('[data-testid="telemetry-org-admin-hint"]').exists()).toBe(false);
+  });
+
+  it('shows the admin hint only when Fleet says the viewer can edit the org setting', async () => {
+    const st = await statusWith({ controlled_by: 'org', org_message: MSG, org_setting_editable: true });
+    const w = await mountPanel(makeClient({ getTelemetryStatus: async () => st }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-org-admin-hint"]').exists()).toBe(true);
+    expect(w.find('[data-testid="telemetry-tier-picker"]').exists()).toBe(false);
+  });
+
+  it('without controlled_by the member picker is unchanged', async () => {
+    const st = await statusWith({});
+    const w = await mountPanel(makeClient({ getTelemetryStatus: async () => st }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(w.find('[data-testid="telemetry-tier-picker"]').exists()).toBe(true);
+    expect(w.find('[data-testid="telemetry-org-controlled"]').exists()).toBe(false);
+  });
 });

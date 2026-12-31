@@ -102,6 +102,11 @@ func Factory(spec channels.ChannelSpec, creds secrets.ResolverAPI) (channels.Cha
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, fmt.Errorf("http: unsupported scheme %q (want http or https)", u.Scheme)
 	}
+	// Cleartext only to this machine (HARNESSBE-011, ASVS 5.0 V12.3.1): a
+	// bundle fetched over http from another host can be swapped in transit.
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return nil, fmt.Errorf("http: plain http is accepted only for a loopback mirror; use https for %s", u.Hostname())
+	}
 	if creds == nil {
 		creds = secrets.NoopResolver{}
 	}
@@ -322,3 +327,12 @@ func sanitize(target string) string {
 
 // Compile-time assertion that httpChannel satisfies channels.Channel.
 var _ channels.Channel = (*httpChannel)(nil)
+
+// isLoopbackHost reports whether host is localhost or a loopback IP literal.
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}

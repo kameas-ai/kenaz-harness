@@ -237,7 +237,7 @@ func TestCedarGate_SurfaceFlagsUnpersistablePattern(t *testing.T) {
 			o.CedarEngine = buildNotApplicableEngine(t)
 			o.PromptRegistry = reg
 		})
-		if allow, _ := tool.cedarGate(context.Background(), []string{tc.argv0}, ""); !allow {
+		if allow, _ := tool.cedarGate(context.Background(), []string{tc.argv0}, tc.argv0, ""); !allow {
 			t.Fatalf("%q: gate refused an Allow once", tc.argv0)
 		}
 		surf := <-got

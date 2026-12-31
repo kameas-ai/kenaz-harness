@@ -360,11 +360,23 @@ export function describeFleetReason(reason: string | undefined): string {
       return 'Update your sign-in — telemetry export is off';
     case 'node_removed':
       return 'This device was removed by an org admin';
+    case 'node_id_invalid':
+      return "Fleet refused this device's id";
     case ORG_PAUSED_REASON:
       return "Paused by your organization's account status";
     default:
       return reason ? `Fleet: ${reason}` : '';
   }
+}
+
+/**
+ * isKnownNonAdmin is true only when roles are known and none is org admin or
+ * owner. Absent roles (an older enrollment) are "unknown", not "member", so
+ * the control stays available and Fleet decides.
+ */
+export function isKnownNonAdmin(roles: string[] | undefined | null): boolean {
+  if (!roles || roles.length === 0) return false;
+  return !roles.some((r) => r === 'org_admin' || r === 'org_owner');
 }
 
 /**

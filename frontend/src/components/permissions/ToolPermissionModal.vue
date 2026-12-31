@@ -17,6 +17,7 @@ import BasePermissionModal from './BasePermissionModal.vue';
 import { useEventStream } from '@/lib/useEventStream';
 import { useHarnessClient } from '@/lib/harnessClientContext';
 import { usePermissionReconcile } from '@/lib/usePermissionReconcile';
+import { denyOverflow } from '@/lib/permissionOverflow';
 import type { PermissionRequest } from '@/lib/types';
 
 const MAX_QUEUE = 5;
@@ -38,7 +39,7 @@ useEventStream<PermissionRequest>('tool:permission-pending', (payload) => {
   if (!payload || !payload.request_id) return;
   if (queue.value.some((q) => q.request_id === payload.request_id)) return;
   if (queue.value.length >= MAX_QUEUE) {
-    void client.permissions.resolve(payload.request_id, 'deny').catch(() => {});
+    denyOverflow(client, payload);
     return;
   }
   queue.value = [...queue.value, payload];
@@ -60,7 +61,7 @@ defineExpose({ queue, reconcile });
 
 <template>
   <BasePermissionModal
-    family-icon="🔧"
+    family-icon="tool"
     family-label="Tool"
     :request="head"
     :queue-length="queue.length"

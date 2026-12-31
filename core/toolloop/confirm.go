@@ -56,6 +56,8 @@ import (
 //	  "server":       "filesystem",     // MCP server (bare name)
 //	  "tool":         "write_file",     // bare tool name
 //	  "args_summary": "2 arguments: content (string), path (string)",
+//	  "args": [{"name":"content","kind":"string","value":"…"},
+//	           {"name":"path","kind":"string","value":"/tmp/x"}],
 //	  "reason":       "confirm each use" // resolver reason, may be absent
 //	}
 //
@@ -66,12 +68,12 @@ import (
 // moment its answer arrives, a denied row returns a tool error, and the
 // remaining rows stay parked.
 //
-// Redaction contract (mirrors core/rpc/views/elicit/api.go and
-// cedar.ToolPromptSurface.ArgsRedacted): args_summary is a **structural**
-// description only — argument count, argument names, and JSON kinds. It
-// MUST NOT carry raw argument values, secret bytes, or env-derived data.
-// SummarizeArgs is the canonical producer; do not hand-roll a summary
-// that interpolates values.
+// Redaction contract: args_summary is a **structural** description only
+// — argument count, argument names, and JSON kinds; SummarizeArgs is its
+// canonical producer. `args` carries the values the user is approving,
+// and only ever as DisplayArgs produced them: through the event-log
+// redaction pipeline (core/event/redact) and capped. Never put a raw
+// argument value on this payload by any other route.
 //
 // The reverse direction (user's answer) is ConfirmBus.Resolve /
 // Cancel / CancelBatch, which WP02 wires to a Wails binding.
@@ -101,8 +103,16 @@ type ConfirmRequest struct {
 	Tool string `json:"tool"`
 
 	// ArgsSummary is a redaction-safe structural description of the
-	// call. NEVER raw argument values. See SummarizeArgs.
+	// call. NEVER raw argument values. See SummarizeArgs. Kept as the
+	// fallback line when Args is empty.
 	ArgsSummary string `json:"args_summary"`
+
+	// Args are the call's argument values as the approval dialog shows
+	// them: redacted by the event-log rule and capped (see ConfirmArg,
+	// DisplayArgs). Without them the user approves a call blind
+	// (HARNESSUI-004). Absent when the call had no arguments or the
+	// redaction pipeline could not be built.
+	Args []ConfirmArg `json:"args,omitempty"`
 
 	// Reason is the permission resolver's reason string for the
 	// confirm_each verdict, when it supplied one.
@@ -308,6 +318,7 @@ func (b *ConfirmBus) Resolve(sessionID, callID string, d ConfirmDecision) error 
 	if !ok {
 		return ErrUnknownConfirmation
 	}
+	d = reviewableDecision(entry.req, d)
 	// Buffered send: the awaiting goroutine may already have left via
 	// context cancellation, in which case the decision is discarded.
 	select {
@@ -315,6 +326,26 @@ func (b *ConfirmBus) Resolve(sessionID, callID string, d ConfirmDecision) error 
 	default:
 	}
 	return nil
+}
+
+// ArgsIncompleteDenyReason is the denial a call gets when it was
+// approved although its dialog couldn't show all of its arguments.
+const ArgsIncompleteDenyReason = "denied: too many arguments to show for review"
+
+// reviewableDecision refuses to approve a call whose dialog couldn't show
+// every argument (DisplayArgs appended an "N more not shown" marker):
+// approving it would run input nobody saw. The check is here, where every
+// client's answer arrives (the desktop dialog, served mode, a mobile
+// app, approve-all), not only in one UI. The approval becomes a denial,
+// and with it any "remember" choice is ignored (see ConfirmDecision).
+func reviewableDecision(req ConfirmRequest, d ConfirmDecision) ConfirmDecision {
+	if d.Approved && ArgsIncomplete(req.Args) {
+		logging.L().Warn("toolloop.confirm.approval_refused_args_incomplete",
+			"session_id", req.SessionID, "call_id", req.CallID,
+			"server", req.Server, "tool", req.Tool)
+		return ConfirmDecision{Approved: false, Reason: ArgsIncompleteDenyReason}
+	}
+	return d
 }
 
 // Cancel resolves one parked call as a denial. This is the path for
@@ -361,7 +392,7 @@ func (b *ConfirmBus) ResolveBatch(batchID string, d ConfirmDecision) int {
 
 	for _, entry := range victims {
 		select {
-		case entry.ch <- d:
+		case entry.ch <- reviewableDecision(entry.req, d):
 		default:
 		}
 	}

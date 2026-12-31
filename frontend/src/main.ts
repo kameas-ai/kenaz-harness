@@ -10,6 +10,7 @@ import { bootFeatureFlags } from '@/lib/featureFlags';
 import { logEvent } from '@/lib/eventLog';
 import { redirectLegacySettingsTab } from '@/lib/legacyRoutes';
 import type { SentryTier } from '@/sentry';
+import { requestNewSessionDialog } from '@/lib/newSessionRequest';
 
 // Desktop route table — 20 wired routes as of entry-points-and-crash-
 // reporting-01PMZD13 UNIT-7 (the "Placeholder routes … land in downstream
@@ -22,6 +23,16 @@ import type { SentryTier } from '@/sentry';
 // an anonymous literal inside an entry point no test imported.
 export const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/sessions' },
+  // /sessions/new is not a session id. An older menu, a bookmark or a
+  // typed URL lands here: open the new-session dialog and show the
+  // sessions list instead of "Session not found" (HARNESSUI-013).
+  {
+    path: '/sessions/new',
+    redirect: () => {
+      requestNewSessionDialog();
+      return { path: '/sessions' };
+    },
+  },
   {
     path: '/sessions/:id?',
     name: 'sessions',

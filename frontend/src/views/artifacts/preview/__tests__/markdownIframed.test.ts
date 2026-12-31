@@ -140,3 +140,17 @@ describe('MarkdownIframedRenderer', () => {
     expect(srcdoc).toContain('<h1');
   });
 });
+
+// HARNESSUI-020 follow-up: the artifact markdown path uses the shared
+// sanitize() profile, not a second DOMPurify policy.
+describe('markdownToHtml uses the shared sanitize profile', () => {
+  it('drops inline style, app classes and role, and hardens links', () => {
+    const out = markdownToHtml(
+      '<div class="fixed inset-0" style="position:fixed" role="alertdialog">x</div>\n\n[a](https://example.org)',
+    );
+    expect(out).not.toContain('style=');
+    expect(out).not.toContain('inset-0');
+    expect(out).not.toContain('role=');
+    expect(out).toContain('rel="noopener noreferrer"');
+  });
+});

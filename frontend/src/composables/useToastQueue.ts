@@ -4,7 +4,13 @@
  *
  * Behaviour:
  *   - push(message, opts?) appends a toast and returns its id.
- *   - Toasts auto-dismiss after `durationMs` (default 5000).
+ *   - Toasts auto-dismiss after `durationMs` (default 5000), except that
+ *     a toast with Undo or actions stays until the user dismisses it: a
+ *     control that vanishes on a timer fails WCAG 2.2 SC 2.2.1 Timing
+ *     Adjustable (HARNESSUI-021).
+ *   - The timer pauses while a toast is hovered or holds focus
+ *     (pause/resume, called by ToastRoot) and restarts with the time
+ *     that was left.
  *   - Optional `undoFn` shows an "Undo" link; invoking it removes the
  *     toast immediately and runs the callback.
  *   - Optional `actions` array provides labeled action buttons beyond
@@ -49,7 +55,16 @@ interface ToastState {
 
 const state = reactive<ToastState>({ toasts: [] });
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
+/** For a running timer, when it fires; for a paused one, the ms left. */
+const deadlines = new Map<number, number>();
+const remaining = new Map<number, number>();
 let nextId = 1;
+
+function arm(id: number, ms: number) {
+  clearTimer(id);
+  deadlines.set(id, Date.now() + ms);
+  timers.set(id, setTimeout(() => dismiss(id), ms));
+}
 
 function clearTimer(id: number) {
   const t = timers.get(id);
@@ -57,10 +72,30 @@ function clearTimer(id: number) {
     clearTimeout(t);
     timers.delete(id);
   }
+  deadlines.delete(id);
+}
+
+/** Stop a toast's timer (pointer over it, or focus inside it). */
+export function pause(id: number) {
+  const due = deadlines.get(id);
+  if (due === undefined) return;
+  clearTimer(id);
+  remaining.set(id, Math.max(0, due - Date.now()));
+}
+
+/** Restart a paused toast's timer with the time it had left. */
+export function resume(id: number) {
+  const left = remaining.get(id);
+  if (left === undefined) return;
+  remaining.delete(id);
+  if (!state.toasts.some((t) => t.id === id)) return;
+  // A toast that was nearly out gets a moment to be read again.
+  arm(id, Math.max(left, 1000));
 }
 
 export function dismiss(id: number) {
   clearTimer(id);
+  remaining.delete(id);
   const idx = state.toasts.findIndex((t) => t.id === id);
   if (idx >= 0) state.toasts.splice(idx, 1);
 }
@@ -75,19 +110,17 @@ export function push(
   } = {},
 ): number {
   const id = nextId++;
+  const actionable = !!opts.undoFn || (opts.actions?.length ?? 0) > 0;
   const entry: ToastEntry = {
     id,
     message,
     undoFn: opts.undoFn,
     actions: opts.actions,
-    durationMs: opts.durationMs ?? 5000,
+    durationMs: actionable ? 0 : (opts.durationMs ?? 5000),
     level: opts.level ?? 'info',
   };
   state.toasts.push(entry);
-  if (entry.durationMs > 0) {
-    const handle = setTimeout(() => dismiss(id), entry.durationMs);
-    timers.set(id, handle);
-  }
+  if (entry.durationMs > 0) arm(id, entry.durationMs);
   return id;
 }
 
@@ -126,6 +159,7 @@ export async function invokeUndo(id: number) {
 /** Reset state — test-only helper. */
 export function _resetToastQueue() {
   for (const id of Array.from(timers.keys())) clearTimer(id);
+  remaining.clear();
   state.toasts.length = 0;
   nextId = 1;
 }
@@ -137,5 +171,7 @@ export function useToastQueue() {
     dismiss,
     invokeUndo,
     invokeAction,
+    pause,
+    resume,
   };
 }

@@ -64,9 +64,11 @@ var (
 		"LLM_ListProviders",
 		"LLM_StartStream",
 		"LLM_StopStream",
+		"Permissions_Extend",
 		"Permissions_ListPending",
 		"Permissions_Resolve",
 		"Projects_List",
+		"Search_Sessions",
 		"Serve_ListMethods",
 		"Sessions_AppendMessage",
 		"Sessions_Create",
@@ -87,7 +89,10 @@ var (
 		"Sessions_SendMessageWithBlocks",
 		"Sessions_SetSystemPrompt",
 		"Sessions_SuggestTitle",
+		"Settings_FleetConfigPullStatus",
+		"Settings_FleetHealth",
 		"Settings_FleetSession",
+		"Settings_ModelSlots",
 		"ShellStatus",
 	}
 

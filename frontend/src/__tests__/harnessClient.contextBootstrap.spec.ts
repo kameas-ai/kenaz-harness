@@ -46,6 +46,7 @@ describe('createFakeHarnessClient — contextBootstrap sub-client', () => {
         status: async () => ({ run_id: 'run-1', phase: 'done', connectors: [], total_nodes_written: 5 }),
         resume: async () => ({ run_id: 'run-1', recipe_version: '2.0.0', status: 'running', fleet_backed: true }),
         health: async () => ({ total_nodes: 5, nodes_by_source_kind: { email: 5 }, connected_sources: ['gmail'] }),
+        sources: async () => [{ id: 'gmail', label: 'Gmail' }],
       },
     });
     const r = await client.contextBootstrap.start({ consented_sources: ['gmail'] });

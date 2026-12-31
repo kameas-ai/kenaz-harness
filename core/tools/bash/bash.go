@@ -16,6 +16,7 @@ import (
 	"time"
 
 	cedargo "github.com/cedar-policy/cedar-go"
+	"github.com/kameas-ai/kenaz-harness/core/childenv"
 	"github.com/kameas-ai/kenaz-harness/core/credstore/refs"
 	"github.com/kameas-ai/kenaz-harness/core/policy/cedar"
 	"github.com/kameas-ai/kenaz-harness/core/toolloop"
@@ -399,7 +400,7 @@ func (t *Tool) Call(ctx context.Context, argsJSON json.RawMessage) (json.RawMess
 	// legacy allowlist so test harnesses and unbooted chassis paths
 	// keep working unchanged.
 	if t.cedarEngine != nil {
-		if allowed, result := t.cedarGate(ctx, argv, args.WorkingDir); !allowed {
+		if allowed, result := t.cedarGate(ctx, argv, args.Command, args.WorkingDir); !allowed {
 			return result, nil
 		}
 	} else {
@@ -537,15 +538,16 @@ func (t *Tool) Call(ctx context.Context, argsJSON json.RawMessage) (json.RawMess
 	})
 }
 
-// childEnv is the environment for a spawned process: nil (inherit) when
-// no EnvProvider is wired, else os.Environ() plus the provider's entries.
+// childEnv is the environment for a spawned process: nil (inherit, which
+// the spawn site filters through childenv) when no EnvProvider is wired,
+// else childenv.Environ() plus the provider's entries.
 // exec.Cmd keeps the LAST value of a duplicated key, so the provider's
 // markers win over any inherited KENAZ_ACTOR / KENAZ_SESSION.
 func (t *Tool) childEnv(ctx context.Context) []string {
 	if t.envProvider == nil {
 		return nil
 	}
-	return append(os.Environ(), t.envProvider(ctx)...)
+	return append(childenv.Environ(), t.envProvider(ctx)...)
 }
 
 // allocRunID returns a unique run-id for the cache. Falls back to a
@@ -579,7 +581,7 @@ func (t *Tool) allocRunID() string {
 //
 // If PromptRegistry is nil and outcome is NotApplicable, the command
 // is allowed (default-allow stance for unbooted chassis paths).
-func (t *Tool) cedarGate(ctx context.Context, argv []string, workingDir string) (allow bool, result json.RawMessage) {
+func (t *Tool) cedarGate(ctx context.Context, argv []string, command, workingDir string) (allow bool, result json.RawMessage) {
 	pattern := DerivePattern(argv)
 	isDangerous, _ := IsDangerous(argv)
 
@@ -615,7 +617,7 @@ func (t *Tool) cedarGate(ctx context.Context, argv []string, workingDir string) 
 			t.logf("bash.gate.not_applicable.allow_unbooted", "pattern", pattern)
 			return true, nil
 		}
-		return t.promptBashGate(ctx, pattern, argv, workingDir, isDangerous)
+		return t.promptBashGate(ctx, pattern, argv, command, workingDir, isDangerous)
 
 	case cedar.Confirm:
 		// risk-rated-autonomy-01PMRA01 WP01: no producer sends Confirm
@@ -637,7 +639,7 @@ func (t *Tool) cedarGate(ctx context.Context, argv []string, workingDir string) 
 			})
 			return false, res
 		}
-		return t.promptBashGate(ctx, pattern, argv, workingDir, isDangerous)
+		return t.promptBashGate(ctx, pattern, argv, command, workingDir, isDangerous)
 
 	default:
 		// Unreachable for the closed Outcome enum (Allow/Deny/
@@ -655,17 +657,31 @@ func (t *Tool) cedarGate(ctx context.Context, argv []string, workingDir string) 
 
 // promptBashGate runs the interactive RequestInteractive round trip
 // shared by the NotApplicable and Confirm branches of cedarGate.
-func (t *Tool) promptBashGate(ctx context.Context, pattern string, argv []string, workingDir string, isDangerous bool) (allow bool, result json.RawMessage) {
+//
+// The policy is evaluated on the first segment (argv), but the shell runs
+// the whole command line. The prompt therefore shows the whole line, is
+// flagged dangerous when ANY segment is, and offers no "Allow always" for
+// a chained command: a durable grant is keyed on the first segment's
+// pattern, so saving one from `id; rm -rf x` would be approving more than
+// the grant says.
+func (t *Tool) promptBashGate(ctx context.Context, pattern string, argv []string, command, workingDir string, isDangerous bool) (allow bool, result json.RawMessage) {
+	chained := IsChained(command)
+	if !isDangerous {
+		isDangerous = anySegmentDangerous(command)
+	}
 	surface := cedar.PromptSurface{
 		Bash: &cedar.BashPromptSurface{
 			Pattern:    pattern,
 			Argv:       argv,
+			Command:    command,
+			Chained:    chained,
 			WorkingDir: workingDir,
 			Dangerous:  isDangerous,
 			// The modal disables "Allow always" for a pattern
-			// writePolicySnippet would refuse, so the choice it offers
-			// is the choice that happens.
-			AllowAlwaysUnavailable: !cedar.PersistableFamilyID(pattern),
+			// writePolicySnippet would refuse and for a chained
+			// command, so the choice it offers is the choice that
+			// happens.
+			AllowAlwaysUnavailable: chained || !cedar.PersistableFamilyID(pattern),
 		},
 		// Route the prompt to the session that raised it: the served
 		// WS pump drops a permission-pending frame whose session id
@@ -699,6 +715,16 @@ func (t *Tool) promptBashGate(ctx context.Context, pattern string, argv []string
 		return true, nil
 
 	case cedar.DecisionAllowAlways:
+		if chained {
+			// The modal does not offer this; a client that sends it
+			// anyway gets Allow once. No grant is written: it would be
+			// keyed on the first segment only.
+			t.logf("bash.gate.allow_always.chained_demoted",
+				"pattern", pattern,
+				"scope", "once_chained_demoted",
+			)
+			return true, nil
+		}
 		if isDangerous && !t.dangerousOpsCacheAllowed() {
 			// Demote to AllowOnce; emit audit annotation.
 			// The entry is already resolved by RequestInteractive so
@@ -723,6 +749,23 @@ func (t *Tool) promptBashGate(ctx context.Context, pattern string, argv []string
 		// Unknown decision — allow conservatively.
 		return true, nil
 	}
+}
+
+// anySegmentDangerous reports whether any top-level segment of command is
+// a dangerous-tier command (see IsDangerous). Segments whose text does not
+// parse are skipped; the first segment has already been classified by the
+// caller.
+func anySegmentDangerous(command string) bool {
+	for _, seg := range Segments(command) {
+		argv, err := Parse(seg)
+		if err != nil || len(argv) == 0 {
+			continue
+		}
+		if dangerous, _ := IsDangerous(argv); dangerous {
+			return true
+		}
+	}
+	return false
 }
 
 // writePolicySnippet writes a per-pattern Cedar policy file at
