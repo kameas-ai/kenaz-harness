@@ -10,13 +10,12 @@ package mlproducer
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	coreag "github.com/kameas-ai/kenaz-harness/core/agentgraph"
-	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlstore"
+	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlcore"
 	collogsv1 "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 )
 
@@ -289,8 +288,8 @@ func TestShipper_AgentTurnRevokedBeforeShipIsDropped(t *testing.T) {
 	if r.pending() != 0 {
 		t.Errorf("pending = %d, want 0 (the withheld record is settled, not retried)", r.pending())
 	}
-	if st := r.ship.Status(); st.Rejections[rejectionAIUsageWithheld] != 1 {
-		t.Errorf("rejections = %v, want %s=1", st.Rejections, rejectionAIUsageWithheld)
+	if st := r.ship.Status(); st.Rejections[mlcore.RejectionAIUsageWithheld] != 1 {
+		t.Errorf("rejections = %v, want %s=1", st.Rejections, mlcore.RejectionAIUsageWithheld)
 	}
 
 	// A window holding only withheld records settles without a POST.
@@ -307,27 +306,5 @@ func TestShipper_AgentTurnRevokedBeforeShipIsDropped(t *testing.T) {
 	}
 	if r.pending() != 0 {
 		t.Errorf("pending = %d after a withheld-only window, want 0", r.pending())
-	}
-}
-
-func TestPrepareBatch_WithholdsRev2KindsOnly(t *testing.T) {
-	body := func(kind string) []byte {
-		b, _ := encodeEvent(1, kind, 1, map[string]any{"task": "agent-0123456789abcdef"})
-		return b
-	}
-	var window []mlstore.Record
-	for i, k := range []string{KindFile, KindTurn, KindTool, KindTurn} {
-		window = append(window, mlstore.Record{Seq: int64(i + 1), Table: mlstore.TableEvents, Op: mlstore.OpInsert,
-			RowID: fmt.Sprint(i + 1), Body: body(k)})
-	}
-	window = append(window, mlstore.Record{Seq: 5, Table: mlstore.TableTasks, Op: mlstore.OpUpsert,
-		RowID: "agent-0123456789abcdef", Body: []byte(`{"id":"agent-0123456789abcdef"}`)})
-	send, oversize, withheld := prepareBatch(window, false)
-	if len(send) != 2 || oversize != 0 || withheld != 3 {
-		t.Fatalf("aiUsage=false: send %d, oversize %d, withheld %d; want 2/0/3 (file + task ship; agent.tool and both agent.turn withheld)", len(send), oversize, withheld)
-	}
-	send, _, withheld = prepareBatch(window, true)
-	if len(send) != 5 || withheld != 0 {
-		t.Fatalf("aiUsage=true: send %d, withheld %d; want 5/0", len(send), withheld)
 	}
 }

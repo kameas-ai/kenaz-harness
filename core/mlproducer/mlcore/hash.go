@@ -1,20 +1,4 @@
-// Package mlproducer is the harness ML producer (ml-producer-01MLPRD01):
-// it turns what the AGENT does inside a harness session — tool dispatch,
-// turn ends, session deletion — into minimised events and task
-// rows in a durable outbox (core/mlproducer/mlstore) that WP03's shipper
-// drains to Fleet's ML lane.
-//
-// Boundaries (spec §1, §2, §12):
-//   - It never observes the person: its only inputs are the agentgraph
-//     ToolCallObserver seam, the chat TurnUsageObserver.TurnEnded seam and
-//     the session delete observer.
-//   - It emits only the six kinds in KindTable (spec §12 A-10).
-//   - It is fleet-free (scripts/ci/check-no-fleet-imports.sh): consent
-//     arrives through the Gate interface, which WP03 implements over
-//     core/fleet in core/rpc.
-//   - Nothing it records may be logged: record bodies, raw arguments and
-//     tool output never reach a log line.
-package mlproducer
+package mlcore
 
 import (
 	"crypto/hmac"

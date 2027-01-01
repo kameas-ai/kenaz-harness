@@ -8,7 +8,7 @@ package rpc
 // first-party MCP servers (harness-self, fleet-sites) as the dispatched
 // "<server>__<tool>" name, and requires BuiltinToolNames to equal that set
 // exactly and stay sorted. On a difference it prints the list to paste
-// into core/mlproducer/record.go.
+// into core/mlproducer/mlcore/record.go.
 
 import (
 	"fmt"
@@ -84,7 +84,7 @@ func TestMLBuiltinToolNames_MatchRegisteredFirstPartyTools(t *testing.T) {
 		t.Errorf("mlproducer.BuiltinToolNames drifted from the registered first-party tools.\n"+
 			"registered but not listed (would ship as mcp:<hash>): %v\n"+
 			"listed but not registered (a stale clear name): %v\n"+
-			"paste this into core/mlproducer/record.go:\n%s", missing, extra, b.String())
+			"paste this into core/mlproducer/mlcore/record.go:\n%s", missing, extra, b.String())
 	}
 	for _, n := range got {
 		if !mlproducer.IsBuiltinToolName(n) {

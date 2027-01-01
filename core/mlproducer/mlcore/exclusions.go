@@ -1,4 +1,4 @@
-package mlproducer
+package mlcore
 
 // MATCHING SEMANTICS (normative; kenaz-fleet adopts this text verbatim in
 // docs/contract-harness-ml.md "Typed exclusions" — change both together).

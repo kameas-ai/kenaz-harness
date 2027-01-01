@@ -19,43 +19,6 @@ import (
 	"github.com/kameas-ai/kenaz-harness/core/runposture"
 )
 
-// Gate is the SHIP half of the consent gate (spec §4, §12 A-16). Recording()
-// must be cheap and non-blocking — it is consulted on the tool-dispatch
-// path; WP03's implementation answers from its ≤60 s cache. false means
-// nothing enters the ship outbox (the local activity store, Config.Local,
-// is written whatever it says). A nil Gate is closed.
-type Gate interface {
-	Recording() bool
-}
-
-// GateFunc adapts a func to Gate.
-type GateFunc func() bool
-
-// Recording implements Gate.
-func (f GateFunc) Recording() bool { return f() }
-
-// AIUsageGate is the per-kind (ship-outbox) half of the gate: a Gate that
-// also implements it may answer AIUsageAllowed() true, and only then do
-// the Rev2Kinds (record.go) enter the ship outbox. A Gate that does not
-// implement it never queues them (fail closed). Same contract as Recording: cheap, no I/O.
-// *ConsentGate implements it.
-type AIUsageGate interface {
-	AIUsageAllowed() bool
-}
-
-// KindGateFunc adapts two funcs to a Gate that is also an AIUsageGate.
-// A nil func answers false.
-type KindGateFunc struct {
-	Record  func() bool
-	AIUsage func() bool
-}
-
-// Recording implements Gate.
-func (f KindGateFunc) Recording() bool { return f.Record != nil && f.Record() }
-
-// AIUsageAllowed implements AIUsageGate.
-func (f KindGateFunc) AIUsageAllowed() bool { return f.AIUsage != nil && f.AIUsage() }
-
 // ParentLinker registers subagent child sessions against the session
 // that spawned them (spec §12 A-3). core/rpc's subagent spawner calls
 // LinkChild only when the spawn is attended — or when the parent is

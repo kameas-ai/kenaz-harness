@@ -5,13 +5,19 @@
 // It is its own package (rather than living in core/mlproducer) so
 // core/storage/sqlite can register its migrations without importing the
 // recorder and, through it, core/agentgraph.
+//
+// It imports nothing from the harness: the harness migrator's
+// registration (Migrations / RegisterMigrations) lives in
+// core/mlproducer/mlstore/mlstoremig, so a non-harness producer importing
+// this package (through core/mlproducer/mlcore) does not pull in
+// core/storage. Such a producer creates the tables with EnsureSchema.
 package mlstore
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"strings"
-
-	"github.com/kameas-ai/kenaz-harness/core/storage/migrations"
 )
 
 // MigrationOwner is the canonical owning-mission name for the ml-producer
@@ -24,7 +30,9 @@ const MigrationOwner = "ml-producer"
 // (version 1700).
 const MigrationIDInit = "ml-producer/1700-ml-outbox-and-tasks"
 
-// sqlInit is the DDL for migration 1700. Purely additive: CREATE ... IF
+// SchemaSQL is the DDL for migration 1700 — the single source of truth
+// for the ml_outbox / ml_tasks schema, applied by the harness migrator
+// (mlstoremig) and by EnsureSchema. Purely additive: CREATE ... IF
 // NOT EXISTS on two new tables, nothing else touched.
 //
 //   - ml_outbox.seq is INTEGER PRIMARY KEY AUTOINCREMENT on purpose: with
@@ -39,7 +47,7 @@ const MigrationIDInit = "ml-producer/1700-ml-outbox-and-tasks"
 //   - ml_tasks holds the live task state so counters survive a restart.
 //     completed_at = 0 means open. last_upsert_at drives the 60 s upsert
 //     throttle.
-const sqlInit = `
+const SchemaSQL = `
 	CREATE TABLE IF NOT EXISTS ml_outbox (
 	  seq        INTEGER PRIMARY KEY AUTOINCREMENT,
 	  tbl        TEXT NOT NULL,
@@ -68,47 +76,29 @@ const sqlInit = `
 	  ON ml_tasks(completed_at, last_active)
 `
 
-// Migrations returns the migration set owned by the ml-producer mission.
-func Migrations() []migrations.Migration {
-	return []migrations.Migration{
-		{
-			ID:            MigrationIDInit,
-			Version:       1700,
-			OwningMission: MigrationOwner,
-			UpSource:      sqlInit,
-			Up: func(ctx context.Context, tx migrations.WriteTx) error {
-				for _, stmt := range splitSQL(sqlInit) {
-					if _, err := tx.Exec(ctx, stmt); err != nil {
-						return err
-					}
-				}
-				return nil
-			},
-			// Down is best-effort: the outbox is unsent, consent-gated
-			// telemetry and the task table is rebuildable bookkeeping.
-			Down: func(ctx context.Context, tx migrations.WriteTx) error {
-				for _, stmt := range []string{
-					"DROP INDEX IF EXISTS idx_ml_tasks_open_last_active",
-					"DROP TABLE IF EXISTS ml_tasks",
-					"DROP TABLE IF EXISTS ml_outbox",
-				} {
-					if _, err := tx.Exec(ctx, stmt); err != nil {
-						return err
-					}
-				}
-				return nil
-			},
-		},
-	}
-}
+// SchemaStatements returns SchemaSQL split into its statements.
+func SchemaStatements() []string { return splitSQL(SchemaSQL) }
 
-// RegisterMigrations registers every migration returned by Migrations()
-// with reg (called from core/storage/sqlite.Open).
-func RegisterMigrations(reg *migrations.Registry) error {
-	for _, m := range Migrations() {
-		if err := reg.Register(m); err != nil {
-			return err
+// EnsureSchema creates ml_outbox, ml_tasks and their index on db if they
+// do not exist, with exactly migration 1700's DDL, in one transaction.
+// Idempotent. For a standalone database (a non-harness producer); the
+// harness database gets the tables from its migrator instead.
+func EnsureSchema(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return fmt.Errorf("mlstore: ensure schema: nil db")
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("mlstore: ensure schema: %w", err)
+	}
+	for _, stmt := range SchemaStatements() {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("mlstore: ensure schema: %w", err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("mlstore: ensure schema: %w", err)
 	}
 	return nil
 }

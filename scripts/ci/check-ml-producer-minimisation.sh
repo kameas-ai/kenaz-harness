@@ -30,7 +30,8 @@ set -euo pipefail
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/ci-gate.sh"
 
 ci_require_dir core/mlproducer "[ml-minimisation]"
-ci_require_file core/mlproducer/record.go "[ml-minimisation]"
+ci_require_file core/mlproducer/mlcore/record.go "[ml-minimisation]"
+ci_require_file core/mlproducer/mlcore/minimise.go "[ml-minimisation]"
 ci_require_file core/mlproducer/recorder.go "[ml-minimisation]"
 
 go run ./scripts/ci/cmd/checkmlminimisation
