@@ -119,26 +119,59 @@ func TestEncodeBatchWith_CustomProducerIdentity(t *testing.T) {
 	}
 }
 
-// The hook cannot override or duplicate an attribute the encoder sets
-// (kameas.ml.source included), emit an empty key, or repeat a key: the
-// batch is refused, not sent with an ambiguous attribute.
-func TestEncodeBatchWith_RecordAttrsCannotOverrideReserved(t *testing.T) {
-	bad := [][]RecordAttr{
-		{{Key: "kameas.ml.source", Value: "harness"}},
-		{{Key: "kameas.ml.table", Value: "tasks"}},
-		{{Key: "kameas.ml.op", Value: "upsert"}},
-		{{Key: "kameas.ml.row_id", Value: "9"}},
-		{{Key: "kameas.ml.schema_version", Value: "2"}},
-		{{Key: "", Value: "x"}},
-		{{Key: "kameas.ml.host", Value: "codex"}, {Key: "kameas.ml.host", Value: "claude-code"}},
+// RecordAttrs is a closed allowlist: only kameas.ml.host with a value
+// matching ^[a-z0-9-]{1,32}$. Every other key (the encoder's own
+// kameas.ml.* attributes, resource attributes such as service.name and
+// kameas.org.id, any other kameas.* key, an empty key), a bad value, or a
+// repeated key refuses the batch rather than send it.
+func TestEncodeBatchWith_RecordAttrsClosedAllowlist(t *testing.T) {
+	if len(AllowedRecordAttrKeys) != 1 || AllowedRecordAttrKeys[0] != "kameas.ml.host" {
+		t.Fatalf("AllowedRecordAttrKeys = %v, want [kameas.ml.host]", AllowedRecordAttrKeys)
 	}
-	for _, attrs := range bad {
+	if ErrReservedRecordAttr != ErrRecordAttrNotAllowed {
+		t.Fatal("ErrReservedRecordAttr must stay an alias of ErrRecordAttrNotAllowed")
+	}
+	bad := map[string][]RecordAttr{
+		"encoder source":       {{Key: "kameas.ml.source", Value: "harness"}},
+		"encoder table":        {{Key: "kameas.ml.table", Value: "tasks"}},
+		"encoder op":           {{Key: "kameas.ml.op", Value: "upsert"}},
+		"encoder row_id":       {{Key: "kameas.ml.row_id", Value: "9"}},
+		"encoder schema":       {{Key: "kameas.ml.schema_version", Value: "2"}},
+		"service.name":         {{Key: "service.name", Value: "kenaz-harness"}},
+		"kameas.org.id":        {{Key: "kameas.org.id", Value: "org-2"}},
+		"other kameas.ml.*":    {{Key: "kameas.ml.user", Value: "zzval-user"}},
+		"other kameas.*":       {{Key: "kameas.node.id", Value: "zzval-node"}},
+		"empty key":            {{Key: "", Value: "x"}},
+		"uppercase value":      {{Key: "kameas.ml.host", Value: "Claude-Code"}},
+		"over-long value":      {{Key: "kameas.ml.host", Value: strings.Repeat("a", 33)}},
+		"value with slash":     {{Key: "kameas.ml.host", Value: "claude/code"}},
+		"empty value":          {{Key: "kameas.ml.host", Value: ""}},
+		"host then extra":      {{Key: "kameas.ml.host", Value: "codex"}, {Key: "service.name", Value: "x"}},
+		"duplicate host":       {{Key: "kameas.ml.host", Value: "codex"}, {Key: "kameas.ml.host", Value: "claude-code"}},
+		"duplicate same value": {{Key: "kameas.ml.host", Value: "codex"}, {Key: "kameas.ml.host", Value: "codex"}},
+	}
+	for name, attrs := range bad {
 		attrs := attrs
 		_, err := EncodeBatchWith("org", "node", idRecords(), EncodeOptions{
 			RecordAttrs: func(mlstore.Record) []RecordAttr { return attrs },
 		})
-		if !errors.Is(err, ErrReservedRecordAttr) {
-			t.Errorf("RecordAttrs %v: err = %v, want ErrReservedRecordAttr", attrs, err)
+		if !errors.Is(err, ErrRecordAttrNotAllowed) {
+			t.Errorf("%s: err = %v, want ErrRecordAttrNotAllowed", name, err)
+		}
+		if err != nil {
+			for _, kv := range attrs {
+				if kv.Value != "" && strings.Contains(err.Error(), kv.Value) {
+					t.Errorf("%s: error %q carries the attribute value", name, err)
+				}
+			}
+		}
+	}
+	for _, ok := range []string{"claude-code", "codex", "a", strings.Repeat("z", 32), "0-9"} {
+		ok := ok
+		if _, err := EncodeBatchWith("org", "node", idRecords(), EncodeOptions{
+			RecordAttrs: func(mlstore.Record) []RecordAttr { return []RecordAttr{{Key: "kameas.ml.host", Value: ok}} },
+		}); err != nil {
+			t.Errorf("host %q: %v", ok, err)
 		}
 	}
 }
@@ -229,6 +262,66 @@ func TestShipper_UpdateHint(t *testing.T) {
 		}
 	}
 }
+
+// A RecordAttrs hook the allowlist refuses latches the Shipper with a
+// visible stop reason (Status and the ShipOnce outcome) and posts nothing;
+// it does not back off and retry the same batch forever.
+func TestShipper_BadRecordAttrsLatches(t *testing.T) {
+	p := &capPoster{res: PostResult{Status: 200, Body: []byte(`{"ml":{"accepted":2}}`)}}
+	store := newIdentityStore(t)
+	sh := NewShipper(ShipperConfig{Store: store, Poster: p, Gate: openGate{},
+		RecordAttrs: func(mlstore.Record) []RecordAttr {
+			return []RecordAttr{{Key: "service.name", Value: "spoofed"}}
+		},
+	})
+	out := sh.ShipOnce(context.Background())
+	if !out.Latched || out.Backoff || out.Progressed {
+		t.Fatalf("ShipOnce = %+v, want latched (not backoff, not progress)", out)
+	}
+	const want = "record attributes rejected (record_attrs_invalid)"
+	if out.StopReason != want || StopRecordAttrsInvalid != want {
+		t.Errorf("outcome stop reason = %q, want %q", out.StopReason, want)
+	}
+	if got := sh.Status().StopReason; got != want {
+		t.Errorf("status stop reason = %q, want %q", got, want)
+	}
+	// Still latched on the next attempt, and Start does not run a loop.
+	if out := sh.ShipOnce(context.Background()); !out.Latched || out.StopReason != want {
+		t.Errorf("second ShipOnce = %+v, want latched with the same reason", out)
+	}
+	sh.Start(context.Background())
+	defer sh.Stop()
+	if sh.Running() {
+		t.Error("a latched Shipper started its loop")
+	}
+	p.mu.Lock()
+	posts := len(p.bodies)
+	p.mu.Unlock()
+	if posts != 0 {
+		t.Errorf("%d posts, want 0", posts)
+	}
+	if n, err := store.Pending(context.Background()); err != nil || n != 2 {
+		t.Errorf("pending = %d (%v), want 2: nothing is settled", n, err)
+	}
+}
+
+// Other encode errors keep the backoff (a missing org id is a transient
+// gate answer, not a producer bug).
+func TestShipper_OtherEncodeErrorsBackOff(t *testing.T) {
+	p := &capPoster{}
+	sh := NewShipper(ShipperConfig{Store: newIdentityStore(t), Poster: p, Gate: noOrgGate{}})
+	out := sh.ShipOnce(context.Background())
+	if !out.Backoff || out.Latched || out.StopReason != "" {
+		t.Fatalf("ShipOnce = %+v, want backoff, not latched", out)
+	}
+}
+
+type noOrgGate struct{}
+
+func (noOrgGate) Shipping(context.Context) Decision {
+	return Decision{Open: true, NodeID: "node", AIUsageAllowed: true}
+}
+func (noOrgGate) NotEffective(context.Context) {}
 
 func firstNonEmpty(a, b string) string {
 	if a != "" {

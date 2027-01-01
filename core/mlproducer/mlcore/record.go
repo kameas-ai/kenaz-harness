@@ -115,8 +115,8 @@ var BuiltinToolNames = []string{
 const MCPToolPrefix = "mcp:"
 
 // IsBuiltinToolName reports whether name is in BuiltinToolNames (the
-// harness's list). A non-harness producer uses Minimiser.ClearToolNames
-// for its own list instead.
+// harness's list; HarnessMinimiser). A non-harness producer sets
+// Minimiser.ClearToolNames to its own list instead.
 func IsBuiltinToolName(name string) bool {
 	return containsName(BuiltinToolNames, name)
 }

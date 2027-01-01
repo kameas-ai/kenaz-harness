@@ -389,8 +389,11 @@ func staticHalf() ([]string, error) {
 					}
 				}
 			case *ast.CallExpr:
-				if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "encodeEvent" && len(x.Args) >= 2 {
-					check(x.Pos(), x.Args[1], "encodeEvent")
+				// encodeEvent (the harness wrapper) and EncodeEvent (mlcore's),
+				// called bare or through a selector (mlcore.EncodeEvent): the
+				// kind is argument 1 in both signatures.
+				if name, ok := encodeEventCallee(x.Fun); ok && len(x.Args) >= 2 {
+					check(x.Pos(), x.Args[1], name)
 				}
 			case *ast.KeyValueExpr:
 				if id, ok := x.Key.(*ast.Ident); ok && strings.EqualFold(id.Name, "kind") {
@@ -420,6 +423,27 @@ func staticHalf() ([]string, error) {
 	stats.static = fmt.Sprintf("%d file(s) parsed, %d Kind* constant(s) and %d kind-position literal(s) checked",
 		len(files), kindConsts, literalSites)
 	return v, nil
+}
+
+// encodeEventCallee reports whether fun names an event encoder —
+// encodeEvent or EncodeEvent, as a bare identifier or as the selector of
+// a qualified call (mlcore.EncodeEvent) — and returns how it was written.
+func encodeEventCallee(fun ast.Expr) (string, bool) {
+	isEncoder := func(n string) bool { return n == "encodeEvent" || n == "EncodeEvent" }
+	switch f := fun.(type) {
+	case *ast.Ident:
+		if isEncoder(f.Name) {
+			return f.Name, true
+		}
+	case *ast.SelectorExpr:
+		if isEncoder(f.Sel.Name) {
+			if x, ok := f.X.(*ast.Ident); ok {
+				return x.Name + "." + f.Sel.Name, true
+			}
+			return f.Sel.Name, true
+		}
+	}
+	return "", false
 }
 
 func keyDiff(want, got []string) string {

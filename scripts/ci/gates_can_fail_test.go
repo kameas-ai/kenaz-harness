@@ -5812,6 +5812,27 @@ func TestMLMinimisationGate_PlantedRev2KindDroppedFires(t *testing.T) {
 		`Rev2Kinds is missing "agent.tool"`)
 }
 
+// A literal kind handed to mlcore.EncodeEvent through its qualified name
+// (the harness's encodeEvent wrapper): the static half must see the
+// selector call, not only a bare encodeEvent identifier.
+func TestMLMinimisationGate_PlantedSelectorEncodeEventKindFires(t *testing.T) {
+	mlMinimisationPlant(t, "mlcore_aliases.go",
+		"return mlcore.EncodeEvent(seq, kind, EventSource, ts, payload)",
+		`return mlcore.EncodeEvent(seq, "zzselectorkind", EventSource, ts, payload)`,
+		`mlcore.EncodeEvent uses event kind "zzselectorkind"`)
+}
+
+// The same through a bare EncodeEvent call inside mlcore (the plant wraps
+// the exported encoder's own body in a call to itself with a literal kind;
+// it is never executed by the dynamic half, so only the static rule sees it).
+func TestMLMinimisationGate_PlantedBareEncodeEventKindFires(t *testing.T) {
+	mlMinimisationPlant(t, "mlcore/minimise.go",
+		"func LooksCredential(tok string) bool { return looksCredential(tok) }",
+		"func LooksCredential(tok string) bool { return looksCredential(tok) }\n\n"+
+			"func zzGateProbe() { _, _ = EncodeEvent(0, \"zzbarekind\", \"\", 0, nil) }",
+		`EncodeEvent uses event kind "zzbarekind"`)
+}
+
 // WP07: a read's `file` event carrying the raw absolute path instead of
 // h(abs)+ext.
 func TestMLMinimisationGate_PlantedRawReadPathFires(t *testing.T) {

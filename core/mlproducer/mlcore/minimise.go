@@ -8,8 +8,8 @@ import (
 
 // Minimiser applies the spec §3.2 / §7 minimisation rules that every
 // producer shares: the keyed hash, agent.tool's wire tool name, path
-// tokens and two-token command prefixes. It holds no harness vocabulary
-// beyond the default clear-tool list.
+// tokens and two-token command prefixes. It holds no harness vocabulary:
+// the harness's clear-tool list comes only from HarnessMinimiser.
 type Minimiser struct {
 	// Hasher is the per-install keyed hash. A nil Hasher (or a key error)
 	// yields "" from every hashing method; callers must then record
@@ -17,10 +17,17 @@ type Minimiser struct {
 	Hasher *Hasher
 	// ClearToolNames is the closed list of first-party tool names that
 	// agent.tool's `tool` may carry in clear; every other name ships as
-	// MCPToolPrefix + h(name). nil = BuiltinToolNames (the harness's
-	// list). A non-harness producer sets its own list; an empty, non-nil
-	// slice hashes every name.
+	// MCPToolPrefix + h(name). nil or empty = no clear names: every tool
+	// name is hashed (the safe default; a non-harness producer never
+	// inherits the harness's list by accident). A non-harness producer
+	// sets its own list; the harness uses HarnessMinimiser.
 	ClearToolNames []string
+}
+
+// HarnessMinimiser is the harness's Minimiser: ClearToolNames is
+// BuiltinToolNames, the harness's closed first-party list.
+func HarnessMinimiser(h *Hasher) Minimiser {
+	return Minimiser{Hasher: h, ClearToolNames: BuiltinToolNames}
 }
 
 // H returns h(x), or "" on a key error.
@@ -38,9 +45,6 @@ func (m Minimiser) h(x string) string {
 // IsClearToolName reports whether name may ship in clear under this
 // Minimiser's ClearToolNames.
 func (m Minimiser) IsClearToolName(name string) bool {
-	if m.ClearToolNames == nil {
-		return IsBuiltinToolName(name)
-	}
 	return containsName(m.ClearToolNames, name)
 }
 

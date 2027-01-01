@@ -33,11 +33,14 @@
 //     Fleet refuses a batch's schema (default StopUpdateHarness, "update
 //     the harness").
 //   - RecordAttrs: optional per-record string attributes derived from the
-//     stored record (for example kameas.ml.host when one batch mixes
-//     hosts). It may not set ReservedRecordAttrKeys, an empty key or a
-//     repeated key; such a batch fails to encode (ErrReservedRecordAttr).
+//     stored record. The keys are a closed allowlist
+//     (AllowedRecordAttrKeys): only kameas.ml.host, whose value must match
+//     RecordAttrHostPattern (^[a-z0-9-]{1,32}$). Any other key, a bad
+//     value or a repeated key fails the encode (ErrRecordAttrNotAllowed,
+//     also named ErrReservedRecordAttr), and the Shipper latches with
+//     StopRecordAttrsInvalid, visible in Status and in ShipOnce's outcome.
 //
-// Agent.tool's clear-tool vocabulary is data: BuiltinToolNames is the
-// harness's list and Minimiser.ClearToolNames lets another producer pass
-// its own (nil = the harness list).
+// Agent.tool's clear-tool vocabulary is data: Minimiser.ClearToolNames is
+// the caller's own closed list, and nil or empty hashes every tool name.
+// BuiltinToolNames is the harness's list; only HarnessMinimiser uses it.
 package mlcore
