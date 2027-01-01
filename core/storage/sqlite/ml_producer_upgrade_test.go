@@ -12,7 +12,7 @@ package sqlite_test
 //   - task counters written before a reopen read back after it;
 //   - the snapshot's own sessions survive Open.
 //
-// Falsifiable: drop mlstore.RegisterMigrations from storagesqlite.Open and
+// Falsifiable: drop mlstoremig.RegisterMigrations from storagesqlite.Open and
 // every write fails (no such table: ml_outbox); switch seq to a plain
 // INTEGER PRIMARY KEY and the post-purge seq restarts at 1.
 

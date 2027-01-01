@@ -1,4 +1,4 @@
-package mlproducer
+package mlcore
 
 import "encoding/json"
 
@@ -47,7 +47,7 @@ var KindTable = []struct {
 	{KindTurn, []string{"task", "dur_ms", "model_calls", "tool_calls", "outcome"}},
 }
 
-// BuiltinToolNames is the CLOSED list of first-party tool names that
+// BuiltinToolNames is the HARNESS's CLOSED list of first-party tool names that
 // agent.tool's `tool` may carry in clear (counsel D43/C3): the harness's
 // own builtins (server "kenaz") and the tools of its in-process
 // first-party MCP servers ("harness-self", "fleet-sites"), each as the
@@ -114,9 +114,15 @@ var BuiltinToolNames = []string{
 // BuiltinToolNames: "mcp:" + h("<server>__<tool>").
 const MCPToolPrefix = "mcp:"
 
-// IsBuiltinToolName reports whether name is in BuiltinToolNames.
+// IsBuiltinToolName reports whether name is in BuiltinToolNames (the
+// harness's list). A non-harness producer uses Minimiser.ClearToolNames
+// for its own list instead.
 func IsBuiltinToolName(name string) bool {
-	for _, n := range BuiltinToolNames {
+	return containsName(BuiltinToolNames, name)
+}
+
+func containsName(list []string, name string) bool {
+	for _, n := range list {
 		if n == name {
 			return true
 		}
@@ -210,7 +216,8 @@ func PayloadKeys(kind string) []string {
 
 // Wire constants WP03's shipper stamps on each record.
 const (
-	// ProducerSource is kameas.ml.source.
+	// ProducerSource is the harness's kameas.ml.source: the default for
+	// ShipperConfig.Source / EncodeOptions.Source.
 	ProducerSource = "harness"
 	// SchemaVersion is kameas.ml.schema_version.
 	SchemaVersion = 1
@@ -231,8 +238,10 @@ const (
 	PhaseReviewing Phase = "reviewing"
 )
 
-// eventBody is the events-table record body.
-type eventBody struct {
+// EventBody is the events-table record body. ID must equal the record's
+// kameas.ml.row_id (the outbox seq); Source is the collector name
+// (EventSource for the harness).
+type EventBody struct {
 	ID      int64          `json:"id"`
 	Kind    string         `json:"kind"`
 	Source  string         `json:"source"`
@@ -240,8 +249,8 @@ type eventBody struct {
 	Payload map[string]any `json:"payload"`
 }
 
-// taskBody is the tasks-table record body (spec §3.1).
-type taskBody struct {
+// TaskBody is the tasks-table record body (spec §3.1).
+type TaskBody struct {
 	ID          string         `json:"id"`
 	RepoRoot    string         `json:"repo_root"`
 	Branch      string         `json:"branch"`
@@ -255,6 +264,9 @@ type taskBody struct {
 	TestFails   int            `json:"test_fails"`
 }
 
-func encodeEvent(seq int64, kind string, ts int64, payload map[string]any) ([]byte, error) {
-	return json.Marshal(eventBody{ID: seq, Kind: kind, Source: EventSource, TS: ts, Payload: payload})
+// EncodeEvent marshals an events-table body. source is the collector name
+// (the harness passes EventSource); kind must be one of KindTable's kinds
+// and payload must carry only that kind's PayloadKeys, minimised.
+func EncodeEvent(seq int64, kind, source string, ts int64, payload map[string]any) ([]byte, error) {
+	return json.Marshal(EventBody{ID: seq, Kind: kind, Source: source, TS: ts, Payload: payload})
 }

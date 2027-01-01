@@ -18,7 +18,7 @@ import (
 	advicelabels "github.com/kameas-ai/kenaz-harness/core/advice/labels"
 	eventlog "github.com/kameas-ai/kenaz-harness/core/event/log"
 	"github.com/kameas-ai/kenaz-harness/core/logging"
-	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlstore"
+	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlstore/mlstoremig"
 	"github.com/kameas-ai/kenaz-harness/core/modelcalls"
 	cedarpolicy "github.com/kameas-ai/kenaz-harness/core/policy/cedar"
 	"github.com/kameas-ai/kenaz-harness/core/session"
@@ -197,11 +197,11 @@ func Open(cfg storage.Config) (storage.DB, error) {
 	}
 	// ml-producer: ml-producer-01MLPRD01 WP02. Creates ml_outbox +
 	// ml_tasks (version 1700), the harness ML producer's durable outbox
-	// and task counters (core/mlproducer/mlstore). Registered here so the
+	// and task counters (core/mlproducer/mlstore; registration in mlstoremig). Registered here so the
 	// tables exist on every install, including upgraded ones — see
 	// core/storage/sqlite/upgrade_path_test.go and
 	// ml_producer_upgrade_test.go.
-	if err := mlstore.RegisterMigrations(registry); err != nil {
+	if err := mlstoremig.RegisterMigrations(registry); err != nil {
 		db.closeOnError()
 		return nil, fmt.Errorf("storage: register ml-producer migrations: %w", err)
 	}

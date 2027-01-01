@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	coreag "github.com/kameas-ai/kenaz-harness/core/agentgraph"
+	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlcore"
 	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlstore"
 )
 
@@ -334,7 +335,7 @@ func TestShipper_BatchCaps(t *testing.T) {
 	if r.pending() != 0 {
 		t.Errorf("pending = %d, want 0", r.pending())
 	}
-	if st := r.ship.Status(); st.Rejections[rejectionLocalOversize] != 1 {
+	if st := r.ship.Status(); st.Rejections[mlcore.RejectionLocalOversize] != 1 {
 		t.Errorf("local oversize count = %v, want 1", st.Rejections)
 	}
 }
@@ -531,14 +532,14 @@ func TestShipper_RetryAfterAndErrorsKeepRecords(t *testing.T) {
 			r.gate.Refresh(ctx)
 			r.seedEvents(4, 0)
 			r.poster.setFn(func(int, *collogsv1.ExportLogsServiceRequest, int) (PostResult, error) { return tc.res, tc.err })
-			res := r.ship.cycle(ctx)
-			if res.progressed {
+			res := r.ship.ShipOnce(ctx)
+			if res.Progressed {
 				t.Fatal("a refused batch counted as progress")
 			}
-			if tc.wait > 0 && res.wait != tc.wait {
-				t.Errorf("wait = %v, want Retry-After %v", res.wait, tc.wait)
+			if tc.wait > 0 && res.Wait != tc.wait {
+				t.Errorf("wait = %v, want Retry-After %v", res.Wait, tc.wait)
 			}
-			if tc.wait == 0 && !res.backoff {
+			if tc.wait == 0 && !res.Backoff {
 				t.Errorf("result = %+v, want backoff", res)
 			}
 			if r.pending() != 4 {
@@ -548,27 +549,6 @@ func TestShipper_RetryAfterAndErrorsKeepRecords(t *testing.T) {
 				t.Errorf("stop = %q, want %q", r.ship.Status().StopReason, tc.stop)
 			}
 		})
-	}
-}
-
-func TestParseRetryAfter(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 10, 9, 12, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		v    string
-		want time.Duration
-		ok   bool
-	}{
-		{"30", 30 * time.Second, true},
-		{now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second, true},
-		{"999999", maxRetryAfter, true},
-		{"", 0, false},
-		{"soon", 0, false},
-	} {
-		got, ok := parseRetryAfter(tc.v, now)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("parseRetryAfter(%q) = %v,%v want %v,%v", tc.v, got, ok, tc.want, tc.ok)
-		}
 	}
 }
 

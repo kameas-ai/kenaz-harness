@@ -1,4 +1,4 @@
-package mlproducer
+package mlcore
 
 // ship.go — the ML-lane shipper (spec §6; ml-producer-01MLPRD01 WP03).
 // Drains the durable outbox (mlstore) to Fleet's OTLP logs endpoint
@@ -33,7 +33,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	collogsv1 "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	commonv1 "go.opentelemetry.io/proto/otlp/common/v1"
 	logsv1 "go.opentelemetry.io/proto/otlp/logs/v1"
 	resourcev1 "go.opentelemetry.io/proto/otlp/resource/v1"
@@ -49,10 +48,13 @@ const (
 	OTLPLogsPath = "/otlp/v1/logs"
 	// OTLPContentType is the request encoding (see the file comment).
 	OTLPContentType = "application/x-protobuf"
-	// ServiceName is the service.name resource attribute.
+	// ServiceName is the harness's service.name resource attribute (the
+	// default for ShipperConfig.ServiceName / EncodeOptions.ServiceName).
 	ServiceName = "kenaz-harness"
-	// scopeName names the instrumentation scope of every record.
-	scopeName = "kenaz-harness/mlproducer"
+	// ScopeName is the harness's instrumentation scope name for every
+	// record (the default for ShipperConfig.ScopeName /
+	// EncodeOptions.ScopeName).
+	ScopeName = "kenaz-harness/mlproducer"
 )
 
 // Batch caps (spec §6; Fleet's are 500 ML records, 256 KiB JSON / 1 MiB
@@ -78,22 +80,30 @@ const (
 
 // Fleet ML-lane error codes (contract "Responses").
 const (
-	CodeMLNotEffective      = "ml_not_effective"
-	CodeMLNodeNotEnrolled   = "ml_node_not_enrolled"
-	CodeUnsupportedSchema   = "unsupported_schema_version"
-	CodeMLInvalidTable      = "ml_invalid_table"
-	CodeMLBatchTooLarge     = "ml_batch_too_large"
-	codeOrgPaused           = "org_paused"
-	rejectionRecordTooLarge = "record_too_large"
-	rejectionLocalOversize  = "local_record_too_large"
-	// rejectionAIUsageWithheld counts Rev2Kinds records dropped unsent
+	CodeMLNotEffective    = "ml_not_effective"
+	CodeMLNodeNotEnrolled = "ml_node_not_enrolled"
+	CodeUnsupportedSchema = "unsupported_schema_version"
+	CodeMLInvalidTable    = "ml_invalid_table"
+	CodeMLBatchTooLarge   = "ml_batch_too_large"
+	codeOrgPaused         = "org_paused"
+)
+
+// ShipStatus.Rejections keys the shipper adds on its own.
+const (
+	// RejectionRecordTooLarge: a single record Fleet refused with 413.
+	RejectionRecordTooLarge = "record_too_large"
+	// RejectionLocalOversize: a record over MaxRecordBytes, dropped unsent.
+	RejectionLocalOversize = "local_record_too_large"
+	// RejectionAIUsageWithheld counts Rev2Kinds records dropped unsent
 	// because the decision they would ship under lacks AIUsageAllowed.
-	rejectionAIUsageWithheld = "local_ai_usage_withheld"
+	RejectionAIUsageWithheld = "local_ai_usage_withheld"
 )
 
 // StopUpdateHarness is the stop reason for a batch Fleet refuses as
 // unsupported_schema_version / ml_invalid_table: a newer harness is
-// needed; nothing more is sent by this process.
+// needed; nothing more is sent by this process. It is the default for
+// ShipperConfig.UpdateHint; the status stop reason is
+// "<UpdateHint> (<code>)".
 const StopUpdateHarness = "update the harness"
 
 // ErrOrgPaused is what a Poster returns (wrapped) for a 403 org_paused —
@@ -147,6 +157,24 @@ type ShipperConfig struct {
 	BackoffMax  time.Duration
 	// Now is the clock. nil = time.Now.
 	Now func() time.Time
+
+	// Producer identity (see EncodeOptions). Empty = the harness's values:
+	// ProducerSource, ServiceName, ScopeName.
+	Source      string
+	ServiceName string
+	ScopeName   string
+	// UpdateHint begins the stop reason when Fleet refuses a batch as
+	// unsupported_schema_version / ml_invalid_table ("<hint> (<code>)").
+	// Empty = StopUpdateHarness.
+	UpdateHint string
+	// RecordAttrs adds per-record log attributes (see
+	// EncodeOptions.RecordAttrs). nil = none.
+	RecordAttrs func(rec mlstore.Record) []RecordAttr
+}
+
+// encodeOptions is the identity half of the config.
+func (c ShipperConfig) encodeOptions() EncodeOptions {
+	return EncodeOptions{Source: c.Source, ServiceName: c.ServiceName, ScopeName: c.ScopeName, RecordAttrs: c.RecordAttrs}
 }
 
 // ShipStatus is the shipper's health (Settings → Sync → Cloud ML).
@@ -206,6 +234,9 @@ func NewShipper(cfg ShipperConfig) *Shipper {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.UpdateHint == "" {
+		cfg.UpdateHint = StopUpdateHarness
 	}
 	return &Shipper{cfg: cfg, wake: make(chan struct{}, 1), st: ShipStatus{Rejections: map[string]int64{}}}
 }
@@ -282,6 +313,35 @@ func (s *Shipper) Nudge() {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// ShipOutcome is what one ShipOnce attempt did.
+type ShipOutcome struct {
+	// Progressed: a batch settled (shipped or dropped); more may be pending.
+	Progressed bool
+	// Empty: nothing was pending.
+	Empty bool
+	// Held: the gate is closed, the config is incomplete, or an
+	// enrolment hold is in place.
+	Held bool
+	// Backoff: an error; the loop would wait on its backoff ladder.
+	Backoff bool
+	// Wait is a Retry-After Fleet asked for (0 = none).
+	Wait time.Duration
+	// Latched: a permanent refusal; nothing more ships from this Shipper.
+	Latched bool
+}
+
+// ShipOnce ships at most one batch now and reports what happened — for a
+// short-lived producer (a hook process) that cannot run the loop. Safe to
+// call with the loop stopped.
+func (s *Shipper) ShipOnce(ctx context.Context) ShipOutcome {
+	if s == nil {
+		return ShipOutcome{Held: true}
+	}
+	r := s.cycle(ctx)
+	return ShipOutcome{Progressed: r.progressed, Empty: r.empty, Held: r.held,
+		Backoff: r.backoff, Wait: r.wait, Latched: r.latched}
 }
 
 // ShipNow ships until the outbox is empty, the gate closes, a batch fails
@@ -456,7 +516,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 			s.countLocal(oversize, withheld)
 			return cycleResult{progressed: true}
 		}
-		body, err := EncodeBatch(d.ResourceOrgID, d.NodeID, send)
+		body, err := EncodeBatchWith(d.ResourceOrgID, d.NodeID, send, s.cfg.encodeOptions())
 		if err != nil {
 			logging.L().Warn("mlproducer.ship.encode_failed", "err", err.Error())
 			return cycleResult{backoff: true}
@@ -517,7 +577,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 
 		case res.Status == http.StatusBadRequest && (code == CodeUnsupportedSchema || code == CodeMLInvalidTable):
 			s.latched.Store(true)
-			s.setStop(StopUpdateHarness + " (" + code + ")")
+			s.setStop(s.cfg.UpdateHint + " (" + code + ")")
 			return cycleResult{latched: true}
 
 		case res.Status == http.StatusRequestEntityTooLarge:
@@ -530,7 +590,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 				return cycleResult{backoff: true}
 			}
 			s.countLocal(oversize, withheld)
-			s.countRejected(rejectionRecordTooLarge, 1)
+			s.countRejected(RejectionRecordTooLarge, 1)
 			return cycleResult{progressed: true}
 
 		case res.Status == http.StatusTooManyRequests || res.Status == http.StatusServiceUnavailable:
@@ -617,10 +677,10 @@ func (s *Shipper) countRejected(reason string, n int) {
 
 func (s *Shipper) countLocal(oversize, withheld int) {
 	if oversize > 0 {
-		s.countRejected(rejectionLocalOversize, oversize)
+		s.countRejected(RejectionLocalOversize, oversize)
 	}
 	if withheld > 0 {
-		s.countRejected(rejectionAIUsageWithheld, withheld)
+		s.countRejected(RejectionAIUsageWithheld, withheld)
 	}
 }
 
@@ -671,14 +731,70 @@ func strKV(k, v string) *commonv1.KeyValue {
 	return &commonv1.KeyValue{Key: k, Value: &commonv1.AnyValue{Value: &commonv1.AnyValue_StringValue{StringValue: v}}}
 }
 
-// EncodeBatch builds the OTLP ExportLogsServiceRequest for recs (protobuf).
-// One resource carries kameas.org.id (the token's resource-owner org),
-// kameas.node.id (the enrolled node id) and service.name; every record
-// carries exactly the five kameas.ml.* attributes and its JSON body as a
-// string.
+// RecordAttr is one extra string log attribute on a record.
+type RecordAttr struct {
+	Key   string
+	Value string
+}
+
+// EncodeOptions is the producer identity a batch is encoded under. Every
+// empty field takes the harness's value, so the zero EncodeOptions
+// encodes exactly what the harness ships.
+type EncodeOptions struct {
+	// Source is kameas.ml.source on every record. "" = ProducerSource.
+	Source string
+	// ServiceName is the service.name resource attribute. "" = ServiceName.
+	ServiceName string
+	// ScopeName is the instrumentation scope name. "" = ScopeName.
+	ScopeName string
+	// RecordAttrs, when set, returns extra log attributes for one record
+	// (for example kameas.ml.host when one batch mixes hosts). They are
+	// appended after the encoder's own attributes. It must derive them
+	// from the stored record. A key the encoder itself sets
+	// (ReservedRecordAttrKeys), an empty key, or a key repeated within
+	// one record makes EncodeBatchWith return an error: the batch is not
+	// sent rather than sent with an ambiguous attribute.
+	RecordAttrs func(rec mlstore.Record) []RecordAttr
+}
+
+// ReservedRecordAttrKeys are the log attributes the encoder sets on every
+// record; RecordAttrs may not emit them.
+var ReservedRecordAttrKeys = []string{
+	"kameas.ml.table",
+	"kameas.ml.op",
+	"kameas.ml.row_id",
+	"kameas.ml.source",
+	"kameas.ml.schema_version",
+}
+
+// ErrReservedRecordAttr is returned (wrapped) when RecordAttrs emits a
+// reserved, empty or repeated key.
+var ErrReservedRecordAttr = errors.New("mlproducer: encode: record attribute key is reserved, empty or repeated")
+
+// EncodeBatch builds the OTLP ExportLogsServiceRequest for recs (protobuf)
+// under the harness's identity: EncodeBatchWith with zero EncodeOptions.
 func EncodeBatch(resourceOrgID, nodeID string, recs []mlstore.Record) ([]byte, error) {
+	return EncodeBatchWith(resourceOrgID, nodeID, recs, EncodeOptions{})
+}
+
+// EncodeBatchWith builds the OTLP ExportLogsServiceRequest for recs
+// (protobuf). One resource carries kameas.org.id (the token's
+// resource-owner org), kameas.node.id (the enrolled node id) and
+// service.name; every record carries exactly the five kameas.ml.*
+// attributes (plus any opts.RecordAttrs) and its JSON body as a string.
+func EncodeBatchWith(resourceOrgID, nodeID string, recs []mlstore.Record, opts EncodeOptions) ([]byte, error) {
 	if resourceOrgID == "" || nodeID == "" {
 		return nil, fmt.Errorf("mlproducer: encode: missing org or node id")
+	}
+	source, service, scope := opts.Source, opts.ServiceName, opts.ScopeName
+	if source == "" {
+		source = ProducerSource
+	}
+	if service == "" {
+		service = ServiceName
+	}
+	if scope == "" {
+		scope = ScopeName
 	}
 	lrs := make([]*logsv1.LogRecord, 0, len(recs))
 	for _, r := range recs {
@@ -686,27 +802,43 @@ func EncodeBatch(resourceOrgID, nodeID string, recs []mlstore.Record) ([]byte, e
 		if r.CreatedAt > 0 {
 			ts = uint64(r.CreatedAt) * uint64(time.Millisecond)
 		}
+		attrs := []*commonv1.KeyValue{
+			strKV("kameas.ml.table", r.Table),
+			strKV("kameas.ml.op", r.Op),
+			strKV("kameas.ml.row_id", r.RowID),
+			strKV("kameas.ml.source", source),
+			{Key: "kameas.ml.schema_version", Value: &commonv1.AnyValue{Value: &commonv1.AnyValue_IntValue{IntValue: SchemaVersion}}},
+		}
+		if opts.RecordAttrs != nil {
+			extra := opts.RecordAttrs(r)
+			seen := make(map[string]bool, len(extra))
+			for _, kv := range extra {
+				if kv.Key == "" || seen[kv.Key] || containsName(ReservedRecordAttrKeys, kv.Key) {
+					return nil, fmt.Errorf("%w: %q", ErrReservedRecordAttr, kv.Key)
+				}
+				seen[kv.Key] = true
+				attrs = append(attrs, strKV(kv.Key, kv.Value))
+			}
+		}
 		lrs = append(lrs, &logsv1.LogRecord{
 			TimeUnixNano:         ts,
 			ObservedTimeUnixNano: ts,
-			Attributes: []*commonv1.KeyValue{
-				strKV("kameas.ml.table", r.Table),
-				strKV("kameas.ml.op", r.Op),
-				strKV("kameas.ml.row_id", r.RowID),
-				strKV("kameas.ml.source", ProducerSource),
-				{Key: "kameas.ml.schema_version", Value: &commonv1.AnyValue{Value: &commonv1.AnyValue_IntValue{IntValue: SchemaVersion}}},
-			},
-			Body: &commonv1.AnyValue{Value: &commonv1.AnyValue_StringValue{StringValue: string(r.Body)}},
+			Attributes:           attrs,
+			Body:                 &commonv1.AnyValue{Value: &commonv1.AnyValue_StringValue{StringValue: string(r.Body)}},
 		})
 	}
-	req := &collogsv1.ExportLogsServiceRequest{ResourceLogs: []*logsv1.ResourceLogs{{
+	// logsv1.LogsData is wire-identical to the collector's
+	// ExportLogsServiceRequest (both are `repeated ResourceLogs
+	// resource_logs = 1`); using it keeps gRPC out of this package's
+	// dependency closure. The golden test pins the bytes.
+	req := &logsv1.LogsData{ResourceLogs: []*logsv1.ResourceLogs{{
 		Resource: &resourcev1.Resource{Attributes: []*commonv1.KeyValue{
-			strKV("service.name", ServiceName),
+			strKV("service.name", service),
 			strKV("kameas.org.id", resourceOrgID),
 			strKV("kameas.node.id", nodeID),
 		}},
 		ScopeLogs: []*logsv1.ScopeLogs{{
-			Scope:      &commonv1.InstrumentationScope{Name: scopeName},
+			Scope:      &commonv1.InstrumentationScope{Name: scope},
 			LogRecords: lrs,
 		}},
 	}}}
