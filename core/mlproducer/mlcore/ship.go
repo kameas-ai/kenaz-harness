@@ -27,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,6 +106,15 @@ const (
 // ShipperConfig.UpdateHint; the status stop reason is
 // "<UpdateHint> (<code>)".
 const StopUpdateHarness = "update the harness"
+
+// CodeRecordAttrsInvalid is the local code in StopRecordAttrsInvalid.
+const CodeRecordAttrsInvalid = "record_attrs_invalid"
+
+// StopRecordAttrsInvalid is the stop reason when the RecordAttrs hook
+// emits an attribute outside AllowedRecordAttrKeys or a bad value: the
+// producer is misconfigured, so the Shipper latches (nothing more is sent
+// by this Shipper) rather than retry the same batch forever.
+const StopRecordAttrsInvalid = "record attributes rejected (" + CodeRecordAttrsInvalid + ")"
 
 // ErrOrgPaused is what a Poster returns (wrapped) for a 403 org_paused —
 // fleet.Client converts that refusal into an error before the body is
@@ -330,6 +340,9 @@ type ShipOutcome struct {
 	Wait time.Duration
 	// Latched: a permanent refusal; nothing more ships from this Shipper.
 	Latched bool
+	// StopReason is the status stop reason when Latched (for example
+	// StopRecordAttrsInvalid, or "<UpdateHint> (<code>)"); "" otherwise.
+	StopReason string
 }
 
 // ShipOnce ships at most one batch now and reports what happened — for a
@@ -340,8 +353,12 @@ func (s *Shipper) ShipOnce(ctx context.Context) ShipOutcome {
 		return ShipOutcome{Held: true}
 	}
 	r := s.cycle(ctx)
-	return ShipOutcome{Progressed: r.progressed, Empty: r.empty, Held: r.held,
+	out := ShipOutcome{Progressed: r.progressed, Empty: r.empty, Held: r.held,
 		Backoff: r.backoff, Wait: r.wait, Latched: r.latched}
+	if r.latched {
+		out.StopReason = s.Status().StopReason
+	}
+	return out
 }
 
 // ShipNow ships until the outbox is empty, the gate closes, a batch fails
@@ -517,6 +534,14 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 			return cycleResult{progressed: true}
 		}
 		body, err := EncodeBatchWith(d.ResourceOrgID, d.NodeID, send, s.cfg.encodeOptions())
+		if errors.Is(err, ErrRecordAttrNotAllowed) {
+			// The producer's RecordAttrs hook is wrong, and it would be
+			// wrong on every retry: latch with a visible reason instead of
+			// a silent backoff loop. Nothing is sent or settled.
+			s.latched.Store(true)
+			s.setStop(StopRecordAttrsInvalid)
+			return cycleResult{latched: true}
+		}
 		if err != nil {
 			logging.L().Warn("mlproducer.ship.encode_failed", "err", err.Error())
 			return cycleResult{backoff: true}
@@ -748,17 +773,37 @@ type EncodeOptions struct {
 	// ScopeName is the instrumentation scope name. "" = ScopeName.
 	ScopeName string
 	// RecordAttrs, when set, returns extra log attributes for one record
-	// (for example kameas.ml.host when one batch mixes hosts). They are
-	// appended after the encoder's own attributes. It must derive them
-	// from the stored record. A key the encoder itself sets
-	// (ReservedRecordAttrKeys), an empty key, or a key repeated within
-	// one record makes EncodeBatchWith return an error: the batch is not
-	// sent rather than sent with an ambiguous attribute.
+	// (kameas.ml.host when one batch mixes hosts). They are appended after
+	// the encoder's own attributes. It must derive them from the stored
+	// record. The keys are a CLOSED allowlist (AllowedRecordAttrKeys),
+	// each with a value rule: any other key, a value that breaks its
+	// rule, or a key repeated within one record makes EncodeBatchWith
+	// return ErrRecordAttrNotAllowed, and the batch is not sent (the
+	// Shipper latches with StopRecordAttrsInvalid).
 	RecordAttrs func(rec mlstore.Record) []RecordAttr
 }
 
+// RecordAttrHost is the one per-record attribute a producer may add: the
+// agent host a record came from (for example "claude-code", "codex").
+const RecordAttrHost = "kameas.ml.host"
+
+// RecordAttrHostPattern is the value rule for RecordAttrHost.
+const RecordAttrHostPattern = `^[a-z0-9-]{1,32}$`
+
+// AllowedRecordAttrKeys is the closed allowlist of keys RecordAttrs may
+// emit. Nothing else — not service.name, kameas.org.id, the encoder's own
+// kameas.ml.* attributes (ReservedRecordAttrKeys) or any other kameas.*
+// key — is accepted.
+var AllowedRecordAttrKeys = []string{RecordAttrHost}
+
+// recordAttrValueRules holds the value rule for each allowed key.
+var recordAttrValueRules = map[string]*regexp.Regexp{
+	RecordAttrHost: regexp.MustCompile(RecordAttrHostPattern),
+}
+
 // ReservedRecordAttrKeys are the log attributes the encoder sets on every
-// record; RecordAttrs may not emit them.
+// record. They are outside AllowedRecordAttrKeys, so RecordAttrs cannot
+// emit them.
 var ReservedRecordAttrKeys = []string{
 	"kameas.ml.table",
 	"kameas.ml.op",
@@ -767,9 +812,29 @@ var ReservedRecordAttrKeys = []string{
 	"kameas.ml.schema_version",
 }
 
-// ErrReservedRecordAttr is returned (wrapped) when RecordAttrs emits a
-// reserved, empty or repeated key.
-var ErrReservedRecordAttr = errors.New("mlproducer: encode: record attribute key is reserved, empty or repeated")
+// ErrRecordAttrNotAllowed is returned (wrapped) when RecordAttrs emits a
+// key outside AllowedRecordAttrKeys, a value that breaks its key's rule,
+// or a repeated key. The wrapped message names the key, never the value.
+var ErrRecordAttrNotAllowed = errors.New("mlproducer: encode: record attribute not allowed (key outside the allowlist, bad value, or repeated)")
+
+// ErrReservedRecordAttr is the earlier name of ErrRecordAttrNotAllowed
+// (the same error value).
+var ErrReservedRecordAttr = ErrRecordAttrNotAllowed
+
+// checkRecordAttr validates one RecordAttrs entry against the allowlist.
+func checkRecordAttr(kv RecordAttr, seen map[string]bool) error {
+	rule, ok := recordAttrValueRules[kv.Key]
+	if !ok || !containsName(AllowedRecordAttrKeys, kv.Key) {
+		return fmt.Errorf("%w: key %q is not in AllowedRecordAttrKeys", ErrRecordAttrNotAllowed, kv.Key)
+	}
+	if seen[kv.Key] {
+		return fmt.Errorf("%w: key %q repeated", ErrRecordAttrNotAllowed, kv.Key)
+	}
+	if !rule.MatchString(kv.Value) {
+		return fmt.Errorf("%w: key %q value does not match %s", ErrRecordAttrNotAllowed, kv.Key, rule.String())
+	}
+	return nil
+}
 
 // EncodeBatch builds the OTLP ExportLogsServiceRequest for recs (protobuf)
 // under the harness's identity: EncodeBatchWith with zero EncodeOptions.
@@ -813,8 +878,8 @@ func EncodeBatchWith(resourceOrgID, nodeID string, recs []mlstore.Record, opts E
 			extra := opts.RecordAttrs(r)
 			seen := make(map[string]bool, len(extra))
 			for _, kv := range extra {
-				if kv.Key == "" || seen[kv.Key] || containsName(ReservedRecordAttrKeys, kv.Key) {
-					return nil, fmt.Errorf("%w: %q", ErrReservedRecordAttr, kv.Key)
+				if err := checkRecordAttr(kv, seen); err != nil {
+					return nil, err
 				}
 				seen[kv.Key] = true
 				attrs = append(attrs, strKV(kv.Key, kv.Value))

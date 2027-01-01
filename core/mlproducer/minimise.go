@@ -26,12 +26,13 @@ const (
 // minimiser bundles the keyed hash. The rules themselves live in
 // mlcore.Minimiser (shared with non-harness producers); this wrapper keeps
 // the recorder's call sites and the harness's clear-tool list
-// (BuiltinToolNames, mlcore's default).
+// (BuiltinToolNames, via mlcore.HarnessMinimiser: a zero mlcore.Minimiser
+// hashes every tool name).
 type minimiser struct {
 	hasher *Hasher
 }
 
-func (m minimiser) core() mlcore.Minimiser { return mlcore.Minimiser{Hasher: m.hasher} }
+func (m minimiser) core() mlcore.Minimiser { return mlcore.HarnessMinimiser(m.hasher) }
 
 // h is the hash or "" on a key error (callers check before recording).
 func (m minimiser) h(x string) string { return m.core().H(x) }
@@ -47,8 +48,6 @@ func (m minimiser) cmdPrefix(cmd string) string { return m.core().CmdPrefix(cmd)
 
 // absPath resolves a tool's path argument against the workspace.
 func absPath(p, workspace string) string { return mlcore.AbsPath(p, workspace) }
-
-func looksCredential(tok string) bool { return mlcore.LooksCredential(tok) }
 
 func commandTokens(cmd string) []string { return mlcore.CommandTokens(cmd) }
 

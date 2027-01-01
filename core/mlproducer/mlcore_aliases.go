@@ -148,12 +148,9 @@ func Kinds() []string { return mlcore.Kinds() }
 // PayloadKeys: see mlcore.PayloadKeys.
 func PayloadKeys(kind string) []string { return mlcore.PayloadKeys(kind) }
 
-// eventBody / taskBody are the wire record bodies (mlcore.EventBody /
-// mlcore.TaskBody).
-type (
-	eventBody = mlcore.EventBody
-	taskBody  = mlcore.TaskBody
-)
+// taskBody is the wire task body (mlcore.TaskBody). Tests read events
+// through eventBody (test_shims_test.go).
+type taskBody = mlcore.TaskBody
 
 // encodeEvent marshals a harness event body (source EventSource).
 func encodeEvent(seq int64, kind string, ts int64, payload map[string]any) ([]byte, error) {
