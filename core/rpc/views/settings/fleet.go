@@ -706,10 +706,15 @@ func (a *API) FleetTelemetryStatus(_ context.Context) (FleetTelemetryStatusView,
 	view.Enrolled = a.fleet.enrolled
 	orgControlled := consent != nil && consent.OrgControlled()
 	for _, item := range a.fleet.telemetryOptIns {
-		// Under org control the list is labelled "set by your organization",
-		// but workflow_events is the member's own Offload opt-in row, not the
-		// org's (Fleet, 2026-12-08), so it is left out there.
-		if orgControlled && item.Class == fleet.TelemetryClassWorkflowEvents {
+		// Under org control the list is labelled "set by your organization".
+		// workflow_events is the member's own Offload opt-in row there, and is
+		// left out, UNLESS the org also decides Offload (/me/ml
+		// org_controlled): then Fleet reports that row as the org's Offload
+		// state with source org_policy (kenaz-fleet orgEffectiveOptInItems),
+		// so it belongs in the list. The cached row's source says which,
+		// without another request.
+		if orgControlled && item.Class == fleet.TelemetryClassWorkflowEvents &&
+			item.Source != fleet.TelemetryOptInSourceOrgPolicy {
 			continue
 		}
 		if item.OptedIn {
@@ -810,8 +815,11 @@ func (a *API) AdoptTelemetryOptInsState(ctx context.Context, st fleet.TelemetryO
 	if a == nil || a.fleet == nil {
 		return
 	}
-	a.applyTelemetryOrgControl(ctx, st)
+	released := a.applyTelemetryOrgControl(st)
 	a.AdoptTelemetryOptIns(st.OptIns)
+	if released {
+		a.resendMemberTierAfterOrgRelease(ctx)
+	}
 	a.ReconcileTelemetry(ctx)
 }
 
@@ -821,16 +829,17 @@ func (a *API) AdoptTelemetryOptInsState(ctx context.Context, st fleet.TelemetryO
 // read no longer reports org control (or comes from an older Fleet), the
 // member's tier applies again.
 //
-// When org control ends, the pusher's confirmed marker is cleared and the
-// member's own tier is re-sent: while the org was in control Fleet held the
-// org's setting, not the member's.
-func (a *API) applyTelemetryOrgControl(ctx context.Context, st fleet.TelemetryOptInsState) {
+// It reports whether org control just ended. The caller then writes the
+// read's vector to the cache FIRST and only then calls
+// resendMemberTierAfterOrgRelease, so the re-sent member vector (adopted by
+// the pusher's callback) is the last writer of the cache and lanes, not the
+// org-era vector the read carried.
+func (a *API) applyTelemetryOrgControl(st fleet.TelemetryOptInsState) (released bool) {
 	a.fleet.mu.RLock()
 	consent := a.fleet.consent
-	pusher := a.fleet.optInPusher
 	a.fleet.mu.RUnlock()
 	if consent == nil {
-		return
+		return false
 	}
 	was := consent.OrgControlled()
 	if err := consent.SetOrgControl(fleet.NewTelemetryOrgControl(st)); err != nil {
@@ -841,12 +850,25 @@ func (a *API) applyTelemetryOrgControl(ctx context.Context, st fleet.TelemetryOp
 	if now != was {
 		logging.L().Info("fleet.telemetry_org_control.changed", "org_controlled", now)
 	}
-	if was && !now && pusher != nil {
-		if err := pusher.ClearConfirmed(); err != nil {
-			logging.L().Warn("fleet.telemetry_org_control.clear_confirmed_failed", "err", err.Error())
-		}
-		a.retryPendingTelemetryOptInPush(ctx)
+	return was && !now
+}
+
+// resendMemberTierAfterOrgRelease runs when org control has just ended: the
+// pusher's confirmed marker is cleared and the member's own tier is re-sent,
+// because while the org was in control Fleet held the org's setting, not the
+// member's. A successful push adopts the pushed vector (SetOnPushed), so
+// export resumes at once instead of at the next preferences refresh.
+func (a *API) resendMemberTierAfterOrgRelease(ctx context.Context) {
+	a.fleet.mu.RLock()
+	pusher := a.fleet.optInPusher
+	a.fleet.mu.RUnlock()
+	if pusher == nil {
+		return
 	}
+	if err := pusher.ClearConfirmed(); err != nil {
+		logging.L().Warn("fleet.telemetry_org_control.clear_confirmed_failed", "err", err.Error())
+	}
+	a.retryPendingTelemetryOptInPush(ctx)
 }
 
 // modelCallOrgControl reads, from the org-control snapshot, whether the org
@@ -1730,7 +1752,7 @@ func (a *API) refreshTelemetryOptIns(ctx context.Context) {
 	if a.fleet == nil {
 		return
 	}
-	a.applyTelemetryOrgControl(ctx, st)
+	released := a.applyTelemetryOrgControl(st)
 	items := st.OptIns
 	a.fleet.mu.Lock()
 	a.fleet.telemetryOptIns = items
@@ -1745,6 +1767,13 @@ func (a *API) refreshTelemetryOptIns(ctx context.Context) {
 		pipeline.SetTelemetryOptIns(items)
 	}
 	logging.L().Info("fleet.telemetry_optins.refreshed", "classes", len(items))
+
+	// The org just released control: the GET still carries the org-era
+	// vector. Re-send the member's tier AFTER the cache write above, so the
+	// pushed vector it adopts is the last writer and export resumes now.
+	if released {
+		a.resendMemberTierAfterOrgRelease(ctx)
+	}
 }
 
 // ReconcileTelemetry makes the fleet export pipeline match the current

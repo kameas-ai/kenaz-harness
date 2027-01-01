@@ -165,16 +165,24 @@ func TestOrgControl_SignedOutStatesClear(t *testing.T) {
 	for name, signOut := range cases {
 		t.Run(name, func(t *testing.T) {
 			r := newReconcileRig(t, fleet.ConsentNone)
-			r.fleet.setOrgControlled(true, fleet.TierOptInUpdates(fleet.ConsentFull))
+			// The org also shares model calls; the member's own switch is off.
+			r.fleet.setOrgControlled(true, append(fleet.TierOptInUpdates(fleet.ConsentFull),
+				fleet.TelemetryOptInItem{Class: fleet.ModelCallTelemetryClass, OptedIn: true}))
 			if _, err := r.api.FleetRefreshIdentity(context.Background()); err != nil {
 				t.Fatalf("enroll: %v", err)
 			}
 			if !r.consent.OrgControlled() {
 				t.Fatal("setup: org control not recorded")
 			}
+			if !r.pipeline.Status().ModelCallsShared {
+				t.Fatal("setup: the org's model-call sharing not handed to the span lane")
+			}
 			signOut(r)
 			if r.consent.OrgControlled() || r.consent.EffectiveLevel() != fleet.ConsentNone {
 				t.Fatal("org control survived")
+			}
+			if r.pipeline.Status().ModelCallsShared {
+				t.Fatal("model-call org control survived sign-out: the org's sharing still applies")
 			}
 			if st, _ := r.api.FleetTelemetryStatus(context.Background()); st.ControlledBy != "" {
 				t.Fatalf("status still reports org control: %+v", st)
@@ -226,13 +234,72 @@ func TestOrgControl_ReleaseResendsTheMembersTier(t *testing.T) {
 	}
 }
 
-// Under org control the "set by your organization" list never includes the
-// member's own workflow_events row.
+// Release from org control resumes the member's export at once: the member
+// is at full, the org had everything off, and Fleet still holds the org's
+// (none) vector when it releases. The re-sent member vector, not the org-era
+// GET, must be what the cache and lanes end up with.
+func TestOrgControl_ReleaseRestoresClassesImmediately(t *testing.T) {
+	r := newReconcileRig(t, fleet.ConsentFull)
+	ctx := context.Background()
+	pusher := fleet.NewTelemetryOptInPusher(t.TempDir(), r.api.FleetClientForBootstrap)
+	pusher.SetOnPushed(r.api.AdoptTelemetryOptIns)
+	pusher.SetOnServerState(func(st fleet.TelemetryOptInsState) { r.api.AdoptTelemetryOptInsState(ctx, st) })
+	r.api.SetTelemetryOptInPusher(pusher)
+	if err := pusher.Push(ctx, fleet.ConsentFull); err != nil {
+		t.Fatal(err)
+	}
+
+	r.fleet.setOrgControlled(true, fleet.TierOptInUpdates(fleet.ConsentNone))
+	r.api.RefreshTelemetryPreferences(ctx)
+	if r.pipeline.Active() {
+		t.Fatal("setup: the org's none did not stop export")
+	}
+
+	r.fleet.setOrgControlled(false, fleet.TierOptInUpdates(fleet.ConsentNone))
+	r.api.RefreshTelemetryPreferences(ctx)
+	if !r.pipeline.Active() {
+		t.Fatal("released, but export is off")
+	}
+	st, _ := r.api.FleetTelemetryStatus(ctx)
+	want := map[string]bool{}
+	for _, it := range fleet.TierOptInUpdates(fleet.ConsentFull) {
+		if it.OptedIn {
+			want[it.Class] = true
+		}
+	}
+	got := map[string]bool{}
+	for _, c := range st.OptedInClasses {
+		got[c] = true
+	}
+	for c := range want {
+		if !got[c] {
+			t.Fatalf("class %q not restored on release (cache holds the org-era vector): %v", c, st.OptedInClasses)
+		}
+	}
+	r.work(t, "s1")
+	r.flush()
+	if n := toolInvokedEvents(t, r.fleet); n == 0 {
+		t.Fatal("no tool_invoked events after release: the lanes still hold the org's none")
+	}
+}
+
+// Under org control the "set by your organization" list includes the
+// workflow_events row only when it is the org's Offload state (Fleet reports
+// it with source org_policy when /me/ml is org_controlled too); the member's
+// own row (source user_self) is left out.
 func TestOrgControl_StatusExcludesMembersWorkflowEvents(t *testing.T) {
+	listed := func(st FleetTelemetryStatusView) bool {
+		for _, c := range st.OptedInClasses {
+			if c == fleet.TelemetryClassWorkflowEvents {
+				return true
+			}
+		}
+		return false
+	}
 	r := newReconcileRig(t, fleet.ConsentNone)
-	items := append(fleet.TierOptInUpdates(fleet.ConsentFull),
-		fleet.TelemetryOptInItem{Class: fleet.TelemetryClassWorkflowEvents, OptedIn: true})
-	r.fleet.setOrgControlled(true, items)
+	member := append(fleet.TierOptInUpdates(fleet.ConsentFull),
+		fleet.TelemetryOptInItem{Class: fleet.TelemetryClassWorkflowEvents, OptedIn: true, Source: "user_self"})
+	r.fleet.setOrgControlled(true, member)
 	if _, err := r.api.FleetRefreshIdentity(context.Background()); err != nil {
 		t.Fatalf("enroll: %v", err)
 	}
@@ -240,20 +307,24 @@ func TestOrgControl_StatusExcludesMembersWorkflowEvents(t *testing.T) {
 	if len(st.OptedInClasses) == 0 {
 		t.Fatal("no classes listed")
 	}
-	for _, c := range st.OptedInClasses {
-		if c == fleet.TelemetryClassWorkflowEvents {
-			t.Fatalf("member's workflow_events listed as the org's: %v", st.OptedInClasses)
-		}
+	if listed(st) {
+		t.Fatalf("member's workflow_events listed as the org's: %v", st.OptedInClasses)
 	}
-	// Without org control it is still listed (it is the member's own row).
-	r.fleet.setOrgControlled(false, items)
+
+	// The org also decides Offload: the row is the org's, so it is listed.
+	org := append(fleet.TierOptInUpdates(fleet.ConsentFull),
+		fleet.TelemetryOptInItem{Class: fleet.TelemetryClassWorkflowEvents, OptedIn: true,
+			Source: fleet.TelemetryOptInSourceOrgPolicy})
+	r.fleet.setOrgControlled(true, org)
 	r.api.RefreshTelemetryPreferences(context.Background())
-	st, _ = r.api.FleetTelemetryStatus(context.Background())
-	found := false
-	for _, c := range st.OptedInClasses {
-		found = found || c == fleet.TelemetryClassWorkflowEvents
+	if st, _ = r.api.FleetTelemetryStatus(context.Background()); !listed(st) {
+		t.Fatalf("the org's Offload row (source org_policy) dropped: %v", st.OptedInClasses)
 	}
-	if !found {
+
+	// Without org control it is still listed (it is the member's own row).
+	r.fleet.setOrgControlled(false, member)
+	r.api.RefreshTelemetryPreferences(context.Background())
+	if st, _ = r.api.FleetTelemetryStatus(context.Background()); !listed(st) {
 		t.Fatalf("workflow_events dropped without org control: %v", st.OptedInClasses)
 	}
 }

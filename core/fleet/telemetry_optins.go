@@ -39,6 +39,11 @@ type TelemetryOptInItem struct {
 	Source string `json:"source,omitempty"`
 }
 
+// TelemetryOptInSourceOrgPolicy is the Source of a row the org decides. Under
+// org control every org-set class carries it; workflow_events carries it only
+// when the org also decides ML Offload (kenaz-fleet orgEffectiveOptInItems).
+const TelemetryOptInSourceOrgPolicy = "org_policy"
+
 // listTelemetryOptInsResponse mirrors fleet's ListTelemetryOptInsResponse.
 // ControlledBy, Message and OrgSettingEditable are optional (kenaz-fleet
 // #663-#665): an older Fleet omits them, which decodes as "the member
