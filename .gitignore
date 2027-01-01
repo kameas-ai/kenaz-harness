@@ -79,3 +79,6 @@ scripts/ci/.zz-plant-journal.json
 
 # Local `go build` output at the repo root (a 55 MB binary slipped into #390).
 /kenaz-harness
+
+# Local build of scripts/ci/cmd/checkmlminimisation (go build at the repo root); the gate runs it with go run.
+/checkmlminimisation
