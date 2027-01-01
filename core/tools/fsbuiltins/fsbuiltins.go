@@ -1253,10 +1253,8 @@ func (t *EditFileTool) Call(ctx context.Context, raw json.RawMessage) (json.RawM
 	// Apply replacement.
 	newContent := strings.Replace(content, args.OldStr, args.NewStr, 1)
 
-	// Preserve file mode (from the opened handle).
-	mode := info.Mode()
-
-	if err := atomicWrite(ioPath, []byte(newContent), mode); err != nil {
+	version := &editVersion{info: info, data: existing}
+	if err := atomicWriteVersion(ioPath, []byte(newContent), info.Mode(), version); err != nil {
 		return errResult("edit_file: " + err.Error()), nil
 	}
 
