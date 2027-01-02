@@ -2,7 +2,9 @@ package fsbuiltins_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,33 +87,38 @@ func resultJSON(t *testing.T, m map[string]any) string {
 	return string(b)
 }
 
-// wantNoForbidden asserts the result names none of the forbidden entries
-// and none of their content, that the ordinary file was still reached, and
-// that the note reports the policy skip.
-func wantNoForbidden(t *testing.T, m map[string]any, reached string, forbidden ...string) {
+// wantNoForbidden asserts the whole result, note included, names none of
+// the forbidden entries and none of their content, that the ordinary file
+// was still reached, and that the note counts skipped entries
+// (wantSkipped; -1 means any count).
+func wantNoForbidden(t *testing.T, m map[string]any, reached string, wantSkipped int, forbidden ...string) {
 	t.Helper()
 	b := resultJSON(t, m)
 	if strings.Contains(b, "FORBIDDEN-CONTENT") {
 		t.Fatalf("forbidden content in result: %s", b)
 	}
-	note, _ := m["note"].(string)
-	body := strings.Replace(b, jsonEscaped(note), "", 1)
 	for _, f := range forbidden {
-		if strings.Contains(body, f) {
-			t.Fatalf("forbidden entry %q in result: %s", f, b)
+		if strings.Contains(b, f) {
+			t.Fatalf("forbidden entry %q in result (the note must not name it either): %s", f, b)
 		}
 	}
 	if reached != "" && !strings.Contains(b, reached) {
 		t.Fatalf("ordinary entry %q not reached: %s", reached, b)
 	}
+	note, _ := m["note"].(string)
 	if !strings.Contains(note, "skipped by policy") {
 		t.Fatalf("note = %q, want the policy skip reported", note)
 	}
+	if wantSkipped >= 0 && !strings.Contains(note, skippedNote(wantSkipped)) {
+		t.Fatalf("note = %q, want %q", note, skippedNote(wantSkipped))
+	}
 }
 
-func jsonEscaped(s string) string {
-	b, _ := json.Marshal(s)
-	return strings.Trim(string(b), `"`)
+func skippedNote(n int) string {
+	if n == 1 {
+		return "1 entry skipped by policy"
+	}
+	return fmt.Sprintf("%d entries skipped by policy", n)
 }
 
 func entryPaths(m map[string]any) []string {
@@ -132,29 +139,24 @@ func TestRecursiveTools_ForbidBelowRoot(t *testing.T) {
 		root, secret := walkTree(t)
 		g := forbidGate(t, forbidDir(secret))
 		m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: g}), map[string]any{"pattern": "needle", "path": root})
-		wantNoForbidden(t, m, "a.txt", "s.txt", "t.txt", "l.txt")
+		// Two skips: the link ok/l.txt and the pruned dir secret — nothing
+		// below secret is counted, so the walk never descended into it.
+		wantNoForbidden(t, m, "a.txt", 2, "s.txt", "t.txt", "l.txt", "secret")
 		if n := matchCount(m); n != 1 {
 			t.Fatalf("matches = %d, want 1 (ok/a.txt only): %v", n, m)
-		}
-		note := m["note"].(string)
-		if !strings.Contains(note, secret) || !strings.Contains(note, filepath.Join(root, "ok", "l.txt")) {
-			t.Fatalf("note %q should name the pruned dir and the skipped link", note)
-		}
-		if strings.Contains(note, filepath.Join(secret, "sub")) {
-			t.Fatalf("note %q names an entry below a pruned dir: the walk descended", note)
 		}
 	})
 	t.Run("glob", func(t *testing.T) {
 		root, secret := walkTree(t)
 		g := forbidGate(t, forbidDir(secret))
 		m := call(t, fsbuiltins.NewGlobTool(fsbuiltins.Options{Gate: g}), map[string]any{"pattern": filepath.Join(root, "**", "*.txt")})
-		wantNoForbidden(t, m, "a.txt", "s.txt", "t.txt", "l.txt")
+		wantNoForbidden(t, m, "a.txt", 2, "s.txt", "t.txt", "l.txt", "secret")
 	})
 	t.Run("list_dir recursive", func(t *testing.T) {
 		root, secret := walkTree(t)
 		g := forbidGate(t, forbidDir(secret))
 		m := call(t, fsbuiltins.NewListDirTool(fsbuiltins.Options{Gate: g}), map[string]any{"path": root, "recursive": true})
-		wantNoForbidden(t, m, "a.txt", "s.txt", "t.txt", "l.txt")
+		wantNoForbidden(t, m, "a.txt", 2, "s.txt", "t.txt", "l.txt", "secret")
 		for _, p := range entryPaths(m) {
 			if p == "secret" || strings.HasPrefix(p, "secret"+string(filepath.Separator)) {
 				t.Fatalf("listed forbidden entry %s", p)
@@ -169,11 +171,11 @@ func TestRecursiveTools_ForbidBelowRoot(t *testing.T) {
 		if len(got) != 1 || got[0] != "ok" {
 			t.Fatalf("entries = %v, want [ok]", got)
 		}
-		if note, _ := m["note"].(string); !strings.Contains(note, "skipped by policy: "+secret) {
-			t.Fatalf("note = %q", note)
+		if note, _ := m["note"].(string); note != skippedNote(1) || strings.Contains(resultJSON(t, m), "secret") {
+			t.Fatalf("note = %q, result %s", note, resultJSON(t, m))
 		}
 	})
-	t.Run("shown through the caller's spelling", func(t *testing.T) {
+	t.Run("through an aliased root", func(t *testing.T) {
 		root, secret := walkTree(t)
 		alias := filepath.Join(t.TempDir(), "alias")
 		if err := os.Symlink(root, alias); err != nil {
@@ -181,10 +183,7 @@ func TestRecursiveTools_ForbidBelowRoot(t *testing.T) {
 		}
 		g := forbidGate(t, forbidDir(secret))
 		m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: g}), map[string]any{"pattern": "needle", "path": alias})
-		wantNoForbidden(t, m, "a.txt", "s.txt", "t.txt")
-		if note := m["note"].(string); !strings.Contains(note, filepath.Join(alias, "secret")) {
-			t.Fatalf("note = %q, want the skip shown under %s", note, alias)
-		}
+		wantNoForbidden(t, m, "a.txt", 2, "s.txt", "t.txt", "secret")
 	})
 }
 
@@ -207,7 +206,8 @@ func TestRecursiveTools_LikeOnlyForbidRootedAtDir(t *testing.T) {
 			_, secret := walkTree(t)
 			g := forbidGate(t, forbidBelowOnly(secret))
 			m := run(g, secret)
-			wantNoForbidden(t, m, "", "s.txt", "t.txt", "sub")
+			// s.txt and the pruned sub.
+			wantNoForbidden(t, m, "", 2, "s.txt", "t.txt", "sub")
 		})
 	}
 }
@@ -243,13 +243,10 @@ func TestGrep_ForbiddenFileThroughInTreeLink(t *testing.T) {
 
 	g := forbidGate(t, forbidExact(key))
 	m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: g}), map[string]any{"pattern": "needle", "path": root})
-	wantNoForbidden(t, m, "ok.txt")
+	// Both the file and the link to it.
+	wantNoForbidden(t, m, "ok.txt", 2, "key.txt", `"k"`, filepath.Join("pub", "k"))
 	if n := matchCount(m); n != 1 {
 		t.Fatalf("matches = %d, want 1: %v", n, m)
-	}
-	note := m["note"].(string)
-	if !strings.Contains(note, key) || !strings.Contains(note, link) {
-		t.Fatalf("note = %q, want both the file and the link to it", note)
 	}
 
 	// list_dir does not list the link either.
@@ -275,5 +272,115 @@ func TestRecursiveTools_ForbidControls(t *testing.T) {
 				t.Fatalf("unexpected note %v", m["note"])
 			}
 		})
+	}
+}
+
+// grep resolves an in-tree link once and judges the exact target it
+// opens. The hook retargets the link from an allowed file to a forbidden
+// one inside each window: before grep resolves it (the old code had
+// judged an earlier resolution and read this one unchecked) and after the
+// target is judged, before it is opened (the open must use the judged
+// target, not follow the link again).
+func TestGrep_LinkRetargetCannotReadForbidden(t *testing.T) {
+	for _, stage := range []string{"resolve", "open"} {
+		t.Run(stage, func(t *testing.T) {
+			root, secret := walkTree(t)
+			link := filepath.Join(root, "ok", "l.txt")
+			// Start pointing at an allowed file.
+			if err := os.Remove(link); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("a.txt", link); err != nil {
+				t.Fatal(err)
+			}
+			fired := 0
+			defer fsbuiltins.SetGrepLinkHook(func(st, p string) {
+				if st != stage || !strings.HasSuffix(p, filepath.Join("ok", "l.txt")) {
+					return
+				}
+				fired++
+				_ = os.Remove(link)
+				if err := os.Symlink(filepath.Join("..", "secret", "s.txt"), link); err != nil {
+					t.Error(err)
+				}
+			})()
+			g := forbidGate(t, forbidDir(secret))
+			m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: g}), map[string]any{"pattern": "needle", "path": root})
+			if fired != 1 {
+				t.Fatalf("hook fired %d times, want 1", fired)
+			}
+			b := resultJSON(t, m)
+			if strings.Contains(b, "FORBIDDEN-CONTENT") {
+				t.Fatalf("read forbidden content through a retargeted link: %s", b)
+			}
+		})
+	}
+}
+
+// Dangerous-tier entries are skipped in a walk whose root is not itself
+// dangerous: under the starter policy a direct read of ~/.ssh/id_x
+// prompts (and the default prompter denies), so grep ~ must not return
+// it either. It runs in a child process with a sandboxed HOME, because
+// the dangerous tier caches the home directory once per process.
+func TestRecursiveTools_SkipDangerousTierUnderStarter(t *testing.T) {
+	const childEnv = "FSBUILTINS_DANGEROUS_CHILD"
+	if os.Getenv(childEnv) == "" {
+		home := t.TempDir()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestRecursiveTools_SkipDangerousTierUnderStarter$", "-test.v", "-test.count=1")
+		cmd.Env = append(os.Environ(), "HOME="+home, childEnv+"=1")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "--- PASS: TestRecursiveTools_SkipDangerousTierUnderStarter") {
+			t.Fatalf("child: %v\n%s", err, out)
+		}
+		return
+	}
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, _ := corefs.IsDangerousPath(filepath.Join(home, ".ssh")); !d {
+		t.Fatalf("sandboxed HOME %s not seen by the dangerous tier", home)
+	}
+	for p, body := range map[string]string{
+		filepath.Join(home, ".ssh", "id_x"):  forbiddenText,
+		filepath.Join(home, "proj", "a.txt"): "needle plain",
+	} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(home, ".ssh", "id_x"), filepath.Join(home, "proj", "key")); err != nil {
+		t.Fatal(err)
+	}
+	eng, err := cedar.NewEngine(cedar.Options{LoadFromDisk: false, IncludeEmbedded: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	starter := corefs.NewGate(corefs.GateOptions{Engine: eng})
+	starter.SetStarterDefaults(func() bool { return true })
+
+	// Control: the direct read is not allowed unprompted.
+	if m := call(t, fsbuiltins.NewReadFileTool(fsbuiltins.Options{Gate: starter}), map[string]any{"path": filepath.Join(home, ".ssh", "id_x")}); !isError(m) {
+		t.Fatalf("direct read of ~/.ssh/id_x allowed under the starter: %v", m)
+	}
+
+	// .ssh (pruned) and proj/key (a link into it).
+	m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: starter}), map[string]any{"pattern": "needle", "path": home})
+	wantNoForbidden(t, m, "a.txt", 2, ".ssh", "id_x")
+	m = call(t, fsbuiltins.NewGlobTool(fsbuiltins.Options{Gate: starter}), map[string]any{"pattern": filepath.Join(home, "**", "*")})
+	wantNoForbidden(t, m, "a.txt", 2, ".ssh", "id_x")
+	m = call(t, fsbuiltins.NewListDirTool(fsbuiltins.Options{Gate: starter}), map[string]any{"path": home, "recursive": true})
+	wantNoForbidden(t, m, "a.txt", 2, ".ssh", "id_x")
+
+	// A dangerous root was judged on its own (here a policy permits it),
+	// so its entries are not skipped: the content is reachable, and the
+	// skips above are not vacuous.
+	m = call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: forbidGate(t, "")}), map[string]any{"pattern": "FORBIDDEN", "path": filepath.Join(home, ".ssh")})
+	if matchCount(m) != 1 || m["note"] != nil {
+		t.Fatalf("grep of a permitted dangerous root = %v, want its content and no skip", m)
 	}
 }

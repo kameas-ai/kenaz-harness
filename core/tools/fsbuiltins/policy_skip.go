@@ -4,102 +4,105 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 
 	corefs "github.com/kameas-ai/kenaz-harness/core/tools/fs"
 )
 
-// policySkipper judges every entry a recursive tool walks against the
-// gate's path forbids. The gate judges the root a tool is called on, once;
-// without this a Cedar forbid on /srv/secret and everything below it did
-// not hold for a grep of /srv, and a forbid written only as
-// `canonical_path like "/srv/secret/*"` did not hold for a grep of
-// /srv/secret itself. Each entry is asked of corefs.Gate.Forbidden (deny
-// only: no prompt, no grant) before the walk descends into it, reads it or
-// lists it; a forbidden directory is pruned with everything below it, a
-// forbidden file or link is skipped. An in-tree link is judged on where it
-// points as well as on its own path. A nil skipper (no gate) skips nothing.
+// policySkipper judges every entry a recursive tool walks. The gate judges
+// the root a tool is called on, once; without this a Cedar forbid on
+// /srv/secret and everything below it did not hold for a grep of /srv, a
+// forbid written only as `canonical_path like "/srv/secret/*"` did not
+// hold for a grep of /srv/secret itself, and a grep of ~ under the starter
+// policy read ~/.ssh, which a direct read_file would have prompted for.
+//
+// An entry is skipped when corefs.Gate.Forbidden denies it (deny only: no
+// prompt, no grant) or when it is in the dangerous tier and the walk root
+// is not (a dangerous root was already judged, with its own prompt). The
+// tools ask before they descend into, read, report or list an entry: a
+// skipped directory is pruned with everything below it. An in-tree link
+// is judged on the exact target the tool then uses (forbidsTarget), never
+// on a separate resolution. A nil skipper (no gate) skips nothing.
 type policySkipper struct {
 	ctx  context.Context
 	gate *corefs.Gate
 	// root is the resolved location the tool walks; shown is the caller's
-	// spelling of it, the lexical path the forbids are judged on.
-	root, shown string
-	skipped     []string
+	// spelling of it, the lexical path the forbids are judged on; rootDisk
+	// is root in on-disk case, folded once: the names the walk reads are
+	// already in on-disk case, so joining them onto it needs no lookup.
+	root, shown, rootDisk string
+	rootDangerous         bool
+	skipped               int
 }
 
 func policySkipperFor(ctx context.Context, gate *corefs.Gate, root, shown string) *policySkipper {
 	if gate == nil {
 		return nil
 	}
-	return &policySkipper{ctx: ctx, gate: gate, root: root, shown: shown}
+	disk := corefs.OnDiskCase(root)
+	return &policySkipper{
+		ctx: ctx, gate: gate, root: root, shown: shown, rootDisk: disk,
+		rootDangerous: corefs.IsDangerousAny(shown, root, disk),
+	}
 }
 
-// forbids reports whether policy forbids reading the entry d at path (a
-// path below root), and records it when so.
-func (s *policySkipper) forbids(path string, d fs.DirEntry) bool {
+// forbids judges the entry at path (below root, not a link), and counts it
+// when it is skipped.
+func (s *policySkipper) forbids(path string) bool {
 	if s == nil {
 		return false
 	}
-	resolved := path
+	return s.judge(underShown(path, s.root, s.shown), path, underShown(path, s.root, s.rootDisk))
+}
+
+// forbidsTarget judges the in-tree link at path as a read of target, the
+// location the caller resolved and will use.
+func (s *policySkipper) forbidsTarget(path, target string) bool {
+	if s == nil {
+		return false
+	}
+	return s.judge(underShown(path, s.root, s.shown), target, corefs.OnDiskCase(target))
+}
+
+// forbidsEntry is forbids, or for a link forbidsTarget on where it points
+// now, for the tools that report a link without reading through it
+// (list_dir, glob). A link that cannot be resolved is judged on its own
+// path.
+func (s *policySkipper) forbidsEntry(path string, d fs.DirEntry) bool {
+	if s == nil {
+		return false
+	}
 	if d.Type()&fs.ModeSymlink != 0 {
-		// Where the link leads: reading or listing through it is a read
-		// of that location. A link that cannot be resolved is judged on
-		// its own path.
-		if t, ok := corefs.ResolveFor(corefs.OpRead, path); ok {
-			resolved = t
+		target, ok := corefs.ResolveFor(corefs.OpRead, path)
+		if !ok {
+			target = path
 		}
+		return s.forbidsTarget(path, target)
 	}
-	if forbidden, _ := s.gate.Forbidden(s.ctx, corefs.OpRead, underShown(path, s.root, s.shown), resolved); !forbidden {
-		return false
-	}
-	s.skipped = append(s.skipped, path)
-	return true
+	return s.forbids(path)
 }
 
-// wrap puts the policy check in front of a walkNoFollow callback: a
-// forbidden directory is not descended into (filepath.SkipDir), a
-// forbidden file never reaches fn.
-func (s *policySkipper) wrap(fn func(string, fs.DirEntry, *os.File) error) func(string, fs.DirEntry, *os.File) error {
-	if s == nil {
-		return fn
+func (s *policySkipper) judge(canonical, resolved, disk string) bool {
+	skip := !s.rootDangerous && corefs.IsDangerousAny(canonical, resolved, disk)
+	if !skip {
+		skip, _ = s.gate.Forbidden(s.ctx, corefs.OpRead, canonical, resolved, disk)
 	}
-	return func(path string, d fs.DirEntry, parent *os.File) error {
-		if s.forbids(path, d) {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		return fn(path, d, parent)
+	if skip {
+		s.skipped++
 	}
+	return skip
 }
 
-// maxPolicyNotePaths bounds how many skipped paths the note names; a
-// forbid on a large tree would otherwise put every one in the result.
-const maxPolicyNotePaths = 20
-
-// note is the result text for the entries policy kept the tool out of,
-// each shown through show (the caller's spelling); empty when none was.
-func (s *policySkipper) note(show func(string) string) string {
-	if s == nil || len(s.skipped) == 0 {
+// note is the result text for the entries the skipper kept the tool out
+// of: a count only. Naming them would disclose what policy hides.
+func (s *policySkipper) note() string {
+	if s == nil || s.skipped == 0 {
 		return ""
 	}
-	n := len(s.skipped)
-	if n > maxPolicyNotePaths {
-		n = maxPolicyNotePaths
+	if s.skipped == 1 {
+		return "1 entry skipped by policy"
 	}
-	shown := make([]string, n)
-	for i, p := range s.skipped[:n] {
-		shown[i] = show(p)
-	}
-	out := "skipped by policy: " + strings.Join(shown, ", ")
-	if more := len(s.skipped) - n; more > 0 {
-		out += fmt.Sprintf(" and %d more", more)
-	}
-	return out
+	return fmt.Sprintf("%d entries skipped by policy", s.skipped)
 }
 
 // joinNotes joins the non-empty notes with "; ".
@@ -112,3 +115,8 @@ func joinNotes(notes ...string) string {
 	}
 	return strings.Join(out, "; ")
 }
+
+// grepLinkHook, when set (tests only), runs in grep's link branch before
+// the link is resolved ("resolve") and after its target is judged, before
+// it is opened ("open"): the windows in which a link can be retargeted.
+var grepLinkHook func(stage, path string)

@@ -33,7 +33,7 @@ func TestGrep_ForbidMatchesOnDiskCaseInWalk(t *testing.T) {
 	g := forbidGate(t, forbidDir(secret))
 
 	m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: g}), map[string]any{"pattern": "needle", "path": filepath.Join(base, "outer")})
-	wantNoForbidden(t, m, "a.txt", "s.txt")
+	wantNoForbidden(t, m, "a.txt", 1, "s.txt", "Secret")
 
 	// Rooted at a case variant of the forbidden directory itself, the
 	// gate refuses the root.

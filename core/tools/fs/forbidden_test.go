@@ -68,7 +68,7 @@ func TestForbidden_MatchesEvaluateDeny(t *testing.T) {
 		{filepath.Join(root, "other"), false},
 	} {
 		resolved, _ := resolveFor(OpRead, tc.path)
-		got, why := g.Forbidden(ctx, OpRead, tc.path, resolved)
+		got, why := g.Forbidden(ctx, OpRead, tc.path, resolved, "")
 		d, err := g.Evaluate(ctx, OpRead, tc.path)
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +89,7 @@ func TestForbidden_NeverPromptsOrGrants(t *testing.T) {
 	p := &stubPrompter{response: PromptAllowOnce}
 	g := NewGate(GateOptions{Engine: &stubEngine{outcome: cedar.NotApplicable}, Prompter: p})
 	path := canon(t, filepath.Join(t.TempDir(), "f"))
-	if f, _ := g.Forbidden(context.Background(), OpRead, path, ""); f {
+	if f, _ := g.Forbidden(context.Background(), OpRead, path, "", ""); f {
 		t.Fatal("NotApplicable reported as forbidden")
 	}
 	if p.last.CanonicalPath != "" {
@@ -99,7 +99,7 @@ func TestForbidden_NeverPromptsOrGrants(t *testing.T) {
 		t.Fatal("Forbidden added a grant")
 	}
 	var nilGate *Gate
-	if f, _ := nilGate.Forbidden(context.Background(), OpRead, path, ""); f {
+	if f, _ := nilGate.Forbidden(context.Background(), OpRead, path, "", ""); f {
 		t.Fatal("a nil gate forbade a path")
 	}
 }

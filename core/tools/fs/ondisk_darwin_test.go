@@ -74,7 +74,7 @@ func TestGate_ForbidMatchesOnDiskCase(t *testing.T) {
 			t.Fatalf("Evaluate(%s) denied for %q, not by the on-disk pass", p, d.Reason)
 		}
 		resolved, _ := resolveFor(OpRead, p)
-		if f, _ := g.Forbidden(ctx, OpRead, p, resolved); !f {
+		if f, _ := g.Forbidden(ctx, OpRead, p, resolved, ""); !f {
 			t.Fatalf("Forbidden(%s) = false", p)
 		}
 	}

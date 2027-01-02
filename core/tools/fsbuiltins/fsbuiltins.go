@@ -441,14 +441,20 @@ func (t *ListDirTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMe
 	policy := policySkipperFor(ctx, t.gate, canonical, shownRoot)
 
 	if args.Recursive {
-		err = walkNoFollow(root, canonical, state.skip, policy.wrap(func(path string, d fs.DirEntry, parent *os.File) error {
+		err = walkNoFollow(root, canonical, state.skip, func(path string, d fs.DirEntry, parent *os.File) error {
 			if len(entries) >= args.MaxEntries {
 				truncated = true
 				return filepath.SkipAll
 			}
+			if policy.forbidsEntry(path, d) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
 			entries = append(entries, toDirEntry(path, canonical, d, parent))
 			return nil
-		}))
+		})
 	} else {
 		rawEntries, readErr := readDirSorted(root)
 		if readErr != nil {
@@ -460,7 +466,7 @@ func (t *ListDirTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMe
 				break
 			}
 			fullPath := filepath.Join(canonical, d.Name())
-			if policy.forbids(fullPath, d) {
+			if policy.forbidsEntry(fullPath, d) {
 				continue
 			}
 			entries = append(entries, toDirEntry(fullPath, canonical, d, root))
@@ -472,7 +478,7 @@ func (t *ListDirTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMe
 	}
 
 	show := func(p string) string { return underShown(p, canonical, shownRoot) }
-	return okResult(listDirResult{Entries: entries, Truncated: truncated, Note: joinNotes(state.note(show), policy.note(show))}), nil
+	return okResult(listDirResult{Entries: entries, Truncated: truncated, Note: joinNotes(state.note(show), policy.note())}), nil
 }
 
 // toDirEntry describes d, an entry of the opened directory parent. Its
@@ -604,13 +610,16 @@ func (t *GlobTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 
 	state := stateSkipperFor(t.gate, rootDir)
 	policy := policySkipperFor(ctx, t.gate, canonical, shown)
-	err = walkNoFollow(rootDir, canonical, state.skip, policy.wrap(func(path string, d fs.DirEntry, _ *os.File) error {
+	err = walkNoFollow(rootDir, canonical, state.skip, func(path string, d fs.DirEntry, _ *os.File) error {
 		relPath, relErr := filepath.Rel(canonical, path)
 		if relErr != nil {
 			relPath = path
 		}
 		if d.IsDir() {
 			if maxDepth >= 0 && len(strings.Split(filepath.ToSlash(relPath), "/")) >= maxDepth {
+				return filepath.SkipDir
+			}
+			if policy.forbids(path) {
 				return filepath.SkipDir
 			}
 			return nil // only match files
@@ -623,18 +632,20 @@ func (t *GlobTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 		if matchErr != nil {
 			return matchErr
 		}
-		if matched {
+		// Judged only once matched: an unmatched file is neither read nor
+		// reported.
+		if matched && !policy.forbidsEntry(path, d) {
 			matches = append(matches, filepath.Join(shown, relPath))
 		}
 		return nil
-	}))
+	})
 	if err != nil {
 		return errResult("glob: walk: " + err.Error()), nil
 	}
 
 	sort.Strings(matches)
 	show := func(p string) string { return underShown(p, canonical, shown) }
-	return okResult(globResult{Matches: matches, Truncated: truncated, Note: joinNotes(state.note(show), policy.note(show))}), nil
+	return okResult(globResult{Matches: matches, Truncated: truncated, Note: joinNotes(state.note(show), policy.note())}), nil
 }
 
 // splitGlobRoot splits a glob into the directory to walk (the base
@@ -903,8 +914,11 @@ func (t *GrepTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 	outsideChecked, outsideSkipped := 0, 0
 	state := stateSkipperFor(t.gate, rootF)
 	policy := policySkipperFor(ctx, t.gate, canonical, shown)
-	walkErr := walkNoFollow(rootF, canonical, state.skip, policy.wrap(func(path string, d fs.DirEntry, parent *os.File) error {
+	walkErr := walkNoFollow(rootF, canonical, state.skip, func(path string, d fs.DirEntry, parent *os.File) error {
 		if d.IsDir() {
+			if policy.forbids(path) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if truncated {
@@ -924,6 +938,9 @@ func (t *GrepTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 			// as a regular file in the tree. Only a target that leaves
 			// the tree is judged by the gate as a read of its own, at
 			// most maxOutsideLinkChecks times per call.
+			if grepLinkHook != nil {
+				grepLinkHook("resolve", path)
+			}
 			target, ok := corefs.ResolveFor(corefs.OpRead, path)
 			if !ok {
 				return nil
@@ -944,6 +961,14 @@ func (t *GrepTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 					return nil // denied or unresolvable: skipped
 				}
 				target = judged
+			} else if policy.forbidsTarget(path, target) {
+				// Judged on the exact target opened below: the link is
+				// resolved once, so a retarget cannot slip a forbidden
+				// file past a check made on an earlier resolution.
+				return nil
+			}
+			if grepLinkHook != nil {
+				grepLinkHook("open", path)
 			}
 			f, oerr := openCheckedForRead(target)
 			if oerr != nil {
@@ -959,19 +984,22 @@ func (t *GrepTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 		if !d.Type().IsRegular() {
 			return nil // a FIFO or device would block or never end
 		}
+		if policy.forbids(path) {
+			return nil
+		}
 		f, oerr := openInDir(parent, d.Name(), os.O_RDONLY, 0)
 		if oerr != nil {
 			return nil // unreadable, or swapped for a link: skipped, not followed
 		}
 		grepHandle(path, f)
 		return nil
-	}))
+	})
 	if walkErr != nil {
 		return errResult("grep: walk: " + walkErr.Error()), nil
 	}
 
 	res := grepResult{Matches: matches, Truncated: truncated}
-	res.Note = joinNotes(state.note(display), policy.note(display))
+	res.Note = joinNotes(state.note(display), policy.note())
 	if outsideSkipped > 0 {
 		res.SkippedLinks = outsideSkipped
 		what := "links pointing outside %s were skipped"

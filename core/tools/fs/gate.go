@@ -369,7 +369,7 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 	// spelling of it; a forbid written in the on-disk case must still hold
 	// for /users/me/secret. Deny-only, like the resolved pass.
 	if d.Outcome != cedar.Deny {
-		if od, ok := g.onDiskDeny(ctx, j); ok {
+		if od, ok := g.onDiskDeny(ctx, j, ""); ok {
 			return od, nil
 		}
 	}
@@ -729,8 +729,19 @@ func (g *Gate) evalAt(ctx context.Context, j judgement, path string) cedar.Decis
 // on /Users/me/Secret must hold for a read of /users/me/secret. Only a
 // Deny is taken: the lexical path still decides Allow and grants, so
 // remembered grants keep matching the spelling they were given for.
-func (g *Gate) onDiskDeny(ctx context.Context, j judgement) (cedar.Decision, bool) {
-	od := onDiskCase(j.resolved)
+// onDisk is the on-disk spelling when the caller already has it (a walk
+// joins readdir names onto its folded root); "" looks it up.
+//
+// Fail-closed side effect: a policy that forbids with an exception,
+// `forbid ... unless { context.canonical_path like "/users/me/ok/*" }`,
+// written in a different case than the disk, now also denies the
+// excepted paths, because the on-disk spelling (/Users/me/ok/...) is not
+// excepted. Write such exceptions in the on-disk case.
+func (g *Gate) onDiskDeny(ctx context.Context, j judgement, onDisk string) (cedar.Decision, bool) {
+	od := onDisk
+	if od == "" {
+		od = onDiskCase(j.resolved)
+	}
 	if od == "" || od == j.canonical || od == j.rcmp {
 		return cedar.Decision{}, false
 	}
@@ -749,8 +760,10 @@ func (g *Gate) onDiskDeny(ctx context.Context, j judgement) (cedar.Decision, boo
 // prompts, never consults or adds grants and never writes a snippet: it
 // is for the recursive tools, which judge every entry they walk below a
 // root the full gate already allowed (a forbid on /srv/secret holds for a
-// grep of /srv). A nil Gate forbids nothing.
-func (g *Gate) Forbidden(ctx context.Context, op Op, canonical, resolved string) (bool, string) {
+// grep of /srv). onDisk is resolved's on-disk spelling when the caller
+// already has it (OnDiskCase of the walk root joined with readdir names),
+// or "" to look it up. A nil Gate forbids nothing.
+func (g *Gate) Forbidden(ctx context.Context, op Op, canonical, resolved, onDisk string) (bool, string) {
 	if g == nil {
 		return false, ""
 	}
@@ -767,8 +780,29 @@ func (g *Gate) Forbidden(ctx context.Context, op Op, canonical, resolved string)
 			return true, "the path points to " + resolved + ": " + d.Reason
 		}
 	}
-	if d, ok := g.onDiskDeny(ctx, j); ok {
+	if d, ok := g.onDiskDeny(ctx, j, onDisk); ok {
 		return true, d.Reason
 	}
 	return false, ""
+}
+
+// OnDiskCase is onDiskCase for the recursive tools: p spelled as the
+// volume stores it on macOS (benign aliases folded back), p itself
+// elsewhere. A walk folds its root once and joins the names it reads
+// (already in on-disk case) onto it.
+func OnDiskCase(p string) string { return onDiskCase(p) }
+
+// IsDangerousAny reports whether any of paths is in the dangerous tier,
+// each judged as evaluate judges a resolved path (the benign macOS aliases
+// folded back first). Empty paths are ignored.
+func IsDangerousAny(paths ...string) bool {
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if d, _ := IsDangerousPath(unaliasDarwin(p)); d {
+			return true
+		}
+	}
+	return false
 }
