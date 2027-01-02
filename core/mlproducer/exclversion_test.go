@@ -136,7 +136,29 @@ func TestExclusionsVersionBump_AcrossRestartNeverShips(t *testing.T) {
 	if v, ok := NewFileExclusionsVersion(versionPath).Load(); !ok || v != 1 {
 		t.Fatalf("applied version not persisted: (%d, %v)", v, ok)
 	}
-	// "Restart": a fresh gate over the same outbox and version file.
+	restartRig(t, r, versionPath)
+	assertNothingShips(t, r)
+}
+
+// Upgrade path: an install from a build that never wrote the version file
+// has rows recorded under older lists and no applied version. The first
+// read on this build must purge them (unknown counts as changed).
+func TestExclusionsVersion_UpgradeWithNoVersionFileNeverShips(t *testing.T) {
+	t.Parallel()
+	versionPath := filepath.Join(t.TempDir(), ExclusionsVersionFileName)
+	r := newExclRig(t, versionPath)
+	recordUnderV1(t, r)
+	if err := os.Remove(versionPath); err != nil {
+		t.Fatal(err)
+	}
+	restartRig(t, r, versionPath)
+	assertNothingShips(t, r)
+}
+
+// restartRig replaces r's gate and shipper with fresh ones over the same
+// outbox and version file: a process restart.
+func restartRig(t *testing.T, r *shipRig, versionPath string) {
+	t.Helper()
 	r.flush()
 	r.gate = NewConsentGate(GateConfig{
 		Source:            r.src,
@@ -150,7 +172,6 @@ func TestExclusionsVersionBump_AcrossRestartNeverShips(t *testing.T) {
 		ReEnroll: func(context.Context) error { return nil },
 	})
 	t.Cleanup(r.ship.Stop)
-	assertNothingShips(t, r)
 }
 
 // exclusionsSwapViolations: a write whose exclusion decision used v1 is

@@ -299,6 +299,9 @@ func (s *Store) Purge(ctx context.Context) error {
 	// Bumped before the delete starts (a shipper that read rows before it
 	// sees the change) and again after it ends (a shipper that captured
 	// the odd value mid-purge never matches it).
+	// "Odd while a purge runs" holds only for serialised callers: every
+	// production caller purges under Recorder.mu. Two overlapping Purges
+	// would pass through an even value mid-purge.
 	s.purgeGen.Add(1)
 	defer s.purgeGen.Add(1)
 	tx, err := s.db.BeginTx(ctx, nil)

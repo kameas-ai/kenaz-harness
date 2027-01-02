@@ -58,9 +58,10 @@ package mlcore
 // the purge. The applied version is persisted through
 // GateConfig.ExclusionsVersion so rows recorded under v1 before a
 // shutdown are purged, not shipped, when the first read after restart
-// serves v2. With no store (nil), or a store that has never been written
-// (Load ok=false), the first read after boot records its version without
-// purging: there is nothing to compare it against.
+// serves v2. An unknown applied version — no store (nil), a store never
+// written or unreadable (Load ok=false) — counts as a change: the first
+// read after boot purges once. Rows an older build left may predate the
+// current lists, and over-purging is the safe direction.
 //
 // Two in-flight races are closed outside the gate. The shipper captures
 // the store's purge generation (mlstore.Store.PurgeGen) before ReadBatch
@@ -243,7 +244,7 @@ type GateConfig struct {
 	OnExclusions func(*ExclusionSet)
 	// ExclusionsVersion persists the last applied exclusions version (see
 	// the package comment's purge-on-change rule). nil = in memory only:
-	// the first read after boot records its version without purging.
+	// the first read after every boot purges once.
 	ExclusionsVersion ExclusionsVersionStore
 	// HomeDir expands `~` in path globs; "" = the user's home directory.
 	HomeDir string
@@ -529,8 +530,16 @@ func (g *ConsentGate) applyExclusionsVersionLocked(ctx context.Context, v int) b
 	if g.exclKnown && g.exclVersion == v {
 		return true
 	}
-	if g.exclKnown {
+	{
+		// An unknown applied version (no store, a store never written, a
+		// corrupt marker, a first Save that failed) counts as a change:
+		// rows left from before — an upgrade from a build that never
+		// recorded the version — may predate the current lists, and
+		// over-purging is the safe direction.
 		old := g.exclVersion
+		if !g.exclKnown {
+			old = -1
+		}
 		if g.cfg.Purge != nil {
 			if err := g.cfg.Purge(context.WithoutCancel(ctx)); err != nil {
 				log().Warn("mlproducer.gate.exclusions_purge_failed", "old_version", old, "new_version", v, "err", err.Error())
@@ -543,8 +552,8 @@ func (g *ConsentGate) applyExclusionsVersionLocked(ctx context.Context, v int) b
 	if st := g.cfg.ExclusionsVersion; st != nil {
 		if err := st.Save(v); err != nil {
 			// Kept in memory: this process will not purge again for v. A
-			// restart may then read an older saved version and purge once
-			// more — over-purging, never a leak.
+			// restart then reads an older saved version, or none, and
+			// purges once more — over-purging, never a leak.
 			log().Warn("mlproducer.gate.exclusions_version_save_failed", "version", v, "err", err.Error())
 		}
 	}

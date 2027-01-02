@@ -116,11 +116,12 @@ func bumpViolations(wrap func(*ConsentGate) refresher) []string {
 	if d := r.Refresh(ctx); !d.Open {
 		return []string{fmt.Sprintf("first read closed: %+v", d)}
 	}
-	if p.count() != 0 {
-		bad = append(bad, "the first read after boot purged")
+	// No applied version is known yet: the first read counts as a change.
+	if p.count() != 1 {
+		bad = append(bad, fmt.Sprintf("the first read after boot purged %d times, want 1 (unknown = changed)", p.count()))
 	}
 	r.Refresh(ctx)
-	if p.count() != 0 {
+	if p.count() != 1 {
 		bad = append(bad, "a same-version read purged")
 	}
 	// Close the stored decision without a purge (a transient read error
@@ -134,20 +135,20 @@ func bumpViolations(wrap func(*ConsentGate) refresher) []string {
 	if !d.Open {
 		bad = append(bad, fmt.Sprintf("bump closed the gate: %+v", d))
 	}
-	if n := p.count(); n != 1 {
-		bad = append(bad, fmt.Sprintf("bump purged %d times, want exactly 1", n))
-	} else if p.openAtPurge[0] {
+	if n := p.count(); n != 2 {
+		bad = append(bad, fmt.Sprintf("bump purged %d times in total, want 2", n))
+	} else if p.openAtPurge[1] {
 		bad = append(bad, "the purge ran after the open decision was stored")
 	}
 	r.Refresh(ctx)
-	if n := p.count(); n > 1 {
+	if n := p.count(); n > 2 {
 		bad = append(bad, fmt.Sprintf("a repeat read of the new version purged again (%d)", n))
 	}
 	// Either direction is a change.
 	src.setVersion(1)
 	r.Refresh(ctx)
-	if n := p.count(); n != 2 {
-		bad = append(bad, fmt.Sprintf("a version decrease purged %d times in total, want 2", n))
+	if n := p.count(); n != 3 {
+		bad = append(bad, fmt.Sprintf("a version decrease purged %d times in total, want 3", n))
 	}
 	return bad
 }
@@ -196,8 +197,9 @@ func TestConsentGate_ExclusionsPurgeFailureRetries(t *testing.T) {
 	if d := g.Refresh(ctx); !d.Open {
 		t.Fatalf("retry decision = %+v, want open", d)
 	}
-	if p.count() != 1 {
-		t.Fatalf("purges after retry = %d, want 1", p.count())
+	// One for the first read (unknown version), one for the retried bump.
+	if p.count() != 2 {
+		t.Fatalf("purges after retry = %d, want 2", p.count())
 	}
 	if v, _ := st.Load(); v != 2 {
 		t.Fatalf("saved version after retry = %d, want 2", v)
@@ -214,7 +216,7 @@ func TestConsentGate_ExclusionsVersionPersistence(t *testing.T) {
 	}{
 		{"saved v1, reads v2", intp(1), 2, 1},
 		{"saved v2, reads v2", intp(2), 2, 0},
-		{"nothing saved, reads v2", nil, 2, 0},
+		{"nothing saved, reads v2", nil, 2, 1}, // unknown counts as changed (upgrade path)
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
