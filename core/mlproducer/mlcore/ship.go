@@ -222,6 +222,11 @@ type Shipper struct {
 
 	stMu sync.Mutex
 	st   ShipStatus
+
+	// testBeforePostCheck runs just before the purge-generation re-check
+	// that precedes every PostLogs (tests only: a deterministic seam for
+	// a purge landing between ReadBatch and the send). nil in production.
+	testBeforePostCheck func()
 }
 
 // NewShipper returns a stopped shipper; Start runs it.
@@ -326,7 +331,9 @@ func (s *Shipper) Nudge() {
 
 // ShipOutcome is what one ShipOnce attempt did.
 type ShipOutcome struct {
-	// Progressed: a batch settled (shipped or dropped); more may be pending.
+	// Progressed: a batch settled (shipped or dropped), or the outbox was
+	// purged mid-cycle and the batch was dropped unsent; more may be
+	// pending.
 	Progressed bool
 	// Empty: nothing was pending.
 	Empty bool
@@ -405,7 +412,7 @@ func (s *Shipper) setStop(reason string) {
 // ---- loop ----
 
 type cycleResult struct {
-	progressed bool          // a batch settled; more may be pending
+	progressed bool          // a batch settled (or was dropped by a purge); more may be pending
 	empty      bool          // nothing pending: idle, waking early on a pile-up
 	held       bool          // gate closed / enrolment hold: idle
 	backoff    bool          // an error: next backoff tier
@@ -503,6 +510,15 @@ func (s *Shipper) cycle(ctx context.Context) cycleResult {
 		s.setStop(d.Reason)
 		return cycleResult{held: true}
 	}
+	// The purge generation, captured before the rows are read and
+	// re-checked before every send (ship): a purge that lands in between
+	// (a background gate read seeing a new exclusions version, a
+	// withdrawal, a session reset) drops the batch unsent.
+	gen := s.cfg.Store.PurgeGen()
+	if gen%2 == 1 {
+		// A purge is running: read again once it has ended.
+		return cycleResult{progressed: true}
+	}
 	recs, err := s.cfg.Store.ReadBatch(ctx, 0, MaxBatchRecords)
 	if err != nil {
 		log().Warn("mlproducer.ship.read_failed", "err", err.Error())
@@ -511,12 +527,25 @@ func (s *Shipper) cycle(ctx context.Context) cycleResult {
 	if len(recs) == 0 {
 		return cycleResult{empty: true}
 	}
-	return s.ship(ctx, d, recs)
+	return s.ship(ctx, d, recs, gen)
 }
 
 // ship sends the longest prefix of recs that fits the caps, splitting on
 // 413, and settles the outbox on a 2xx.
-func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) cycleResult {
+//
+// gen is the outbox purge generation captured before recs were read. It is
+// re-checked immediately before every PostLogs, including each 413 split;
+// a change drops the batch without sending, settling or counting anything
+// and ends the cycle (progressed, so the loop re-reads the purged outbox
+// at once). Residual window, accepted: a purge that starts after that
+// check, while the one request is in flight, does not stop it. Closing it
+// would mean Purge waiting for the POST (an RWMutex held across network
+// I/O); that would stall the gate's serialised Refresh for the length of
+// a Fleet request with retries, and a session reset fired from inside the
+// POST's own token refresh could deadlock on it. At most one batch
+// (MaxBatchRecords) is exposed, and only when the purge lands during its
+// send.
+func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record, gen uint64) cycleResult {
 	n := len(recs)
 	for {
 		window := recs[:n]
@@ -548,6 +577,13 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 		if len(body) > MaxBatchBytes && n > 1 {
 			n /= 2
 			continue
+		}
+		if s.testBeforePostCheck != nil {
+			s.testBeforePostCheck()
+		}
+		if s.cfg.Store.PurgeGen() != gen {
+			log().Info("mlproducer.ship.purged_mid_cycle", "records", len(send))
+			return cycleResult{progressed: true}
 		}
 		res, err := s.cfg.Poster.PostLogs(ctx, body)
 		if err != nil {

@@ -61,6 +61,16 @@ package mlcore
 // serves v2. With no store (nil), or a store that has never been written
 // (Load ok=false), the first read after boot records its version without
 // purging: there is nothing to compare it against.
+//
+// Two in-flight races are closed outside the gate. The shipper captures
+// the store's purge generation (mlstore.Store.PurgeGen) before ReadBatch
+// and re-checks it before every send, so rows read before a purge are
+// dropped unsent (ship.go; one in-flight request is the accepted residual
+// window). The harness recorder commits, and makes each exclusion
+// decision, under the same lock its Purge takes, so a write that passed
+// the old lists cannot land after the purge (core/mlproducer/recorder.go,
+// Recorder.mu). Another producer must give its own recorder the same
+// property.
 
 import (
 	"context"

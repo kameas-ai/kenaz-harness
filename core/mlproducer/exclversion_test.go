@@ -7,6 +7,7 @@ package mlproducer
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -150,4 +151,71 @@ func TestExclusionsVersionBump_AcrossRestartNeverShips(t *testing.T) {
 	})
 	t.Cleanup(r.ship.Stop)
 	assertNothingShips(t, r)
+}
+
+// exclusionsSwapViolations: a write whose exclusion decision used v1 is
+// held just before its commit (testBeforeShipCommit) while a second call
+// observed under v1 waits in the queue. The gate's sequence then runs —
+// install v2 (which excludes both) and purge — through purge. Nothing
+// under hr/ may remain in the outbox afterwards.
+func exclusionsSwapViolations(t *testing.T, purge func(h *harness, ready func())) []string {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.rec.SetExclusions(mustCompile(t, Exclusions{Version: 1}))
+	entered, release := make(chan struct{}), make(chan struct{})
+	first := true
+	h.rec.testBeforeShipCommit = func() { // worker goroutine, under r.mu
+		if first {
+			first = false
+			close(entered)
+			<-release
+		}
+	}
+	h.call(ctx, "s1", "kenaz__write_file", `{"path":"hr/a.csv","content":"x"}`, coreag.ToolOutcomeOK, `{"bytes_written":1}`)
+	<-entered
+	h.call(ctx, "s1", "kenaz__write_file", `{"path":"hr/b.csv","content":"x"}`, coreag.ToolOutcomeOK, `{"bytes_written":1}`)
+
+	ready, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		h.rec.SetExclusions(mustCompile(t, Exclusions{Paths: []string{"hr/**"}, Version: 2}))
+		purge(h, func() { close(ready) })
+	}()
+	// purge signals ready at the point past which the held write may go:
+	// the real one just before Recorder.Purge (which then waits on r.mu,
+	// held by the worker); the planted one after its purge has finished.
+	<-ready
+	close(release)
+	<-done
+	if n := len(events(h.outbox(), KindFile)); n != 0 {
+		return []string{fmt.Sprintf("%d agent.file rows under hr/ survived the exclusions change", n)}
+	}
+	return nil
+}
+
+func TestRecorder_WriteInFlightAcrossExclusionsPurge_NeverSurvives(t *testing.T) {
+	t.Parallel()
+	if bad := exclusionsSwapViolations(t, func(h *harness, ready func()) {
+		ready()
+		if err := h.rec.Purge(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}); len(bad) != 0 {
+		t.Fatal(bad)
+	}
+}
+
+// Planted violation: a purge that is not serialised with the recorder's
+// commit (the store's Purge called directly, bypassing Recorder.mu) lets
+// the held write land after it — the assertion must catch that.
+func TestRecorder_WriteInFlightAcrossExclusionsPurge_PlantedViolationFails(t *testing.T) {
+	t.Parallel()
+	if bad := exclusionsSwapViolations(t, func(h *harness, ready func()) {
+		if err := h.store.Purge(context.Background()); err != nil {
+			t.Error(err)
+		}
+		ready()
+	}); len(bad) == 0 {
+		t.Fatal("an unserialised purge let a held write survive undetected: the assertion is vacuous")
+	}
 }
