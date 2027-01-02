@@ -397,7 +397,8 @@ type dirEntry struct {
 type listDirResult struct {
 	Entries   []dirEntry `json:"entries"`
 	Truncated bool       `json:"truncated"`
-	// Note reports harness state directories a recursive listing skipped.
+	// Note reports harness state directories a recursive listing skipped,
+	// and entries a path forbid kept out of the listing.
 	Note string `json:"note,omitempty"`
 }
 
@@ -437,16 +438,17 @@ func (t *ListDirTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMe
 	var entries []dirEntry
 	truncated := false
 	state := stateSkipperFor(t.gate, root)
+	policy := policySkipperFor(ctx, t.gate, canonical, shownRoot)
 
 	if args.Recursive {
-		err = walkNoFollow(root, canonical, state.skip, func(path string, d fs.DirEntry, parent *os.File) error {
+		err = walkNoFollow(root, canonical, state.skip, policy.wrap(func(path string, d fs.DirEntry, parent *os.File) error {
 			if len(entries) >= args.MaxEntries {
 				truncated = true
 				return filepath.SkipAll
 			}
 			entries = append(entries, toDirEntry(path, canonical, d, parent))
 			return nil
-		})
+		}))
 	} else {
 		rawEntries, readErr := readDirSorted(root)
 		if readErr != nil {
@@ -458,6 +460,9 @@ func (t *ListDirTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMe
 				break
 			}
 			fullPath := filepath.Join(canonical, d.Name())
+			if policy.forbids(fullPath, d) {
+				continue
+			}
 			entries = append(entries, toDirEntry(fullPath, canonical, d, root))
 		}
 	}
@@ -466,9 +471,8 @@ func (t *ListDirTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMe
 		return errResult("list_dir: walk: " + err.Error()), nil
 	}
 
-	return okResult(listDirResult{Entries: entries, Truncated: truncated, Note: state.note(func(p string) string {
-		return underShown(p, canonical, shownRoot)
-	})}), nil
+	show := func(p string) string { return underShown(p, canonical, shownRoot) }
+	return okResult(listDirResult{Entries: entries, Truncated: truncated, Note: joinNotes(state.note(show), policy.note(show))}), nil
 }
 
 // toDirEntry describes d, an entry of the opened directory parent. Its
@@ -543,7 +547,8 @@ type globArgs struct {
 type globResult struct {
 	Matches   []string `json:"matches"`
 	Truncated bool     `json:"truncated"`
-	// Note reports harness state directories the walk skipped.
+	// Note reports harness state directories the walk skipped, and entries
+	// a path forbid kept it out of.
 	Note string `json:"note,omitempty"`
 }
 
@@ -598,7 +603,8 @@ func (t *GlobTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 	}
 
 	state := stateSkipperFor(t.gate, rootDir)
-	err = walkNoFollow(rootDir, canonical, state.skip, func(path string, d fs.DirEntry, _ *os.File) error {
+	policy := policySkipperFor(ctx, t.gate, canonical, shown)
+	err = walkNoFollow(rootDir, canonical, state.skip, policy.wrap(func(path string, d fs.DirEntry, _ *os.File) error {
 		relPath, relErr := filepath.Rel(canonical, path)
 		if relErr != nil {
 			relPath = path
@@ -621,15 +627,14 @@ func (t *GlobTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 			matches = append(matches, filepath.Join(shown, relPath))
 		}
 		return nil
-	})
+	}))
 	if err != nil {
 		return errResult("glob: walk: " + err.Error()), nil
 	}
 
 	sort.Strings(matches)
-	return okResult(globResult{Matches: matches, Truncated: truncated, Note: state.note(func(p string) string {
-		return underShown(p, canonical, shown)
-	})}), nil
+	show := func(p string) string { return underShown(p, canonical, shown) }
+	return okResult(globResult{Matches: matches, Truncated: truncated, Note: joinNotes(state.note(show), policy.note(show))}), nil
 }
 
 // splitGlobRoot splits a glob into the directory to walk (the base
@@ -897,7 +902,8 @@ func (t *GrepTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 
 	outsideChecked, outsideSkipped := 0, 0
 	state := stateSkipperFor(t.gate, rootF)
-	walkErr := walkNoFollow(rootF, canonical, state.skip, func(path string, d fs.DirEntry, parent *os.File) error {
+	policy := policySkipperFor(ctx, t.gate, canonical, shown)
+	walkErr := walkNoFollow(rootF, canonical, state.skip, policy.wrap(func(path string, d fs.DirEntry, parent *os.File) error {
 		if d.IsDir() {
 			return nil
 		}
@@ -959,13 +965,13 @@ func (t *GrepTool) Call(ctx context.Context, raw json.RawMessage) (json.RawMessa
 		}
 		grepHandle(path, f)
 		return nil
-	})
+	}))
 	if walkErr != nil {
 		return errResult("grep: walk: " + walkErr.Error()), nil
 	}
 
 	res := grepResult{Matches: matches, Truncated: truncated}
-	res.Note = state.note(display)
+	res.Note = joinNotes(state.note(display), policy.note(display))
 	if outsideSkipped > 0 {
 		res.SkippedLinks = outsideSkipped
 		what := "links pointing outside %s were skipped"
