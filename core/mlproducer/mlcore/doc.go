@@ -12,10 +12,14 @@
 // core/mlproducer/mlstore; a standalone SQLite file gets its tables from
 // mlstore.EnsureSchema.
 //
-// Dependencies are limited to the standard library, core/logging,
+// Dependencies are limited to the standard library,
 // core/mlproducer/mlstore and the OTLP proto modules (with the protobuf
 // runtime); deps_test.go enforces that allowlist. core/mlproducer
 // re-exports everything here under its historical names for the harness.
+//
+// mlcore logs through SetLogger and discards by default; it never opens a
+// log file or writes to stderr. core/mlproducer installs the harness's
+// process logger.
 //
 // # Producer identity
 //

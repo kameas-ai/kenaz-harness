@@ -2,9 +2,11 @@ package mlcore
 
 // deps_test.go — mlcore is the import surface for producers outside the
 // harness (the Kenaz plugin). Its non-test dependency closure must stay
-// inside an exact allowlist: the standard library, core/logging,
+// inside an exact allowlist: the standard library,
 // core/mlproducer/mlstore, and the OTLP proto modules (with the protobuf
-// runtime they need). In particular no core/agentgraph, core/tools,
+// runtime they need). In particular no core/logging (it opens a log file
+// and writes to stderr; producers pass their own logger to SetLogger), no
+// core/agentgraph, core/tools,
 // core/runposture, core/storage (any of it), and no gRPC.
 
 import (
@@ -17,7 +19,6 @@ const modulePath = "github.com/kameas-ai/kenaz-harness"
 
 // allowedModulePkgs are the only harness packages mlcore may depend on.
 var allowedModulePkgs = map[string]bool{
-	modulePath + "/core/logging":            true,
 	modulePath + "/core/mlproducer/mlstore": true,
 	modulePath + "/core/mlproducer/mlcore":  true,
 }
@@ -83,7 +84,7 @@ func TestDependencyClosureIsImportLight(t *testing.T) {
 		}
 	}
 	if bad := closureViolations(deps); len(bad) > 0 {
-		t.Fatalf("mlcore's dependency closure left its allowlist (stdlib, core/logging, core/mlproducer/mlstore, OTLP protos + protobuf runtime):\n  %s",
+		t.Fatalf("mlcore's dependency closure left its allowlist (stdlib, core/mlproducer/mlstore, OTLP protos + protobuf runtime):\n  %s",
 			strings.Join(bad, "\n  "))
 	}
 }
@@ -98,6 +99,7 @@ func TestClosureViolations_FiresOnForbiddenDeps(t *testing.T) {
 		modulePath + "/core/storage/sqlite",
 		modulePath + "/core/storage/migrations",
 		modulePath + "/core/fleet",
+		modulePath + "/core/logging",
 		"google.golang.org/grpc",
 		"go.opentelemetry.io/proto/otlp/logs/v1", // allowed: not a violation
 	} {
@@ -107,7 +109,7 @@ func TestClosureViolations_FiresOnForbiddenDeps(t *testing.T) {
 			t.Errorf("closureViolations(%s) = %v, want violation=%v", dep, got, wantViolation)
 		}
 	}
-	if got := closureViolations([]string{"fmt true", modulePath + "/core/logging false"}); len(got) != 0 {
+	if got := closureViolations([]string{"fmt true", modulePath + "/core/mlproducer/mlstore false"}); len(got) != 0 {
 		t.Errorf("allowed deps flagged: %v", got)
 	}
 }
