@@ -367,6 +367,14 @@ func TestRecursiveTools_SkipDangerousTierUnderStarter(t *testing.T) {
 	if m := call(t, fsbuiltins.NewReadFileTool(fsbuiltins.Options{Gate: starter}), map[string]any{"path": filepath.Join(home, ".ssh", "id_x")}); !isError(m) {
 		t.Fatalf("direct read of ~/.ssh/id_x allowed under the starter: %v", m)
 	}
+	// The same key spelled in another case is the same file on a
+	// case-insensitive volume (macOS): the dangerous tier must see it.
+	upper := filepath.Join(home, ".SSH", "ID_X")
+	if _, err := os.Stat(upper); err == nil {
+		if m := call(t, fsbuiltins.NewReadFileTool(fsbuiltins.Options{Gate: starter}), map[string]any{"path": upper}); !isError(m) {
+			t.Fatalf("direct read of ~/.SSH/ID_X allowed under the starter: %v", m)
+		}
+	}
 
 	// .ssh (pruned) and proj/key (a link into it).
 	m := call(t, fsbuiltins.NewGrepTool(fsbuiltins.Options{Gate: starter}), map[string]any{"pattern": "needle", "path": home})

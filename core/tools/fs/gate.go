@@ -323,11 +323,16 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 	}
 
 	j := judgePath(op, canonical, resolved)
+	// The dangerous tier matches paths case-sensitively, the macOS volume
+	// usually does not: read_file ~/.SSH/id_x is ~/.ssh/id_x. Judge the
+	// on-disk case too (a no-op off darwin). It can only add the tier.
+	if !j.dangerous {
+		if d, c := IsDangerousPath(onDiskCase(resolved)); d {
+			j.dangerous, j.dangerCopy = d, c
+		}
+	}
 	rcmp, dangerous, dangerCopy, recipeDirMatch := j.rcmp, j.dangerous, j.dangerCopy, j.recipeDirMatch
-	attrs := j.attrs(canonical)
-	action := j.action
-	resource := cedar.FilesystemOpUID(canonical)
-	d := g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, resource, attrs)
+	d := g.evalAt(ctx, j, canonical, resolved)
 
 	// Forbids are written against canonical_path (filesystem-full-
 	// recommended's ~/.ssh, /etc, ...). When the path really acts
@@ -335,7 +340,7 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 	// read through /tmp/x -> ~/.ssh/id_ed25519 is the forbidden read. Only
 	// a Deny is taken from this pass; it never widens the decision.
 	if d.Outcome != cedar.Deny && rcmp != canonical {
-		rd := g.evalAt(ctx, j, rcmp)
+		rd := g.evalAt(ctx, j, rcmp, j.resolved)
 		if rd.Outcome == cedar.Deny {
 			rd.Reason = "the path points to " + resolved + ": " + rd.Reason
 			return rd, nil
@@ -349,16 +354,11 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 		// that pass is NotApplicable, the Allow never depended on where the
 		// path lands.
 		if d.Outcome == cedar.Allow && rd.Outcome != cedar.Allow {
-			lattrs := make(map[cedarlib.String]cedarlib.Value, len(attrs))
-			for k, v := range attrs {
-				lattrs[k] = v
-			}
-			lattrs[cedarlib.String(cedar.CtxKeyResolvedPath)] = cedarlib.String("")
 			// Only a cleared pass that is exactly NotApplicable proves the
 			// Allow depended on resolved_path. Anything else — Allow, or a
 			// Deny from a policy that keys on an empty resolved_path —
 			// proves nothing about where the path lands, so ask.
-			if ld := g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, resource, lattrs); ld.Outcome != cedar.NotApplicable {
+			if ld := g.evalAt(ctx, j, canonical, ""); ld.Outcome != cedar.NotApplicable {
 				d.Outcome = cedar.NotApplicable
 				d.Reason = "the allow covers " + canonical + ", not " + resolved + " where it points"
 			}
@@ -670,7 +670,7 @@ func shownResolved(canonical, resolved string) string {
 // request (judgePath) so evaluate and Forbidden send the engine the same
 // context and cannot drift apart.
 type judgement struct {
-	action    string
+	op        Op
 	canonical string
 	// resolved is where op really acts (resolveFor); rcmp is it with only
 	// the benign macOS aliases folded back (unaliasDarwin).
@@ -690,13 +690,10 @@ type judgement struct {
 
 func judgePath(op Op, canonical, resolved string) judgement {
 	j := judgement{
-		action:    cedar.ActionReadFilesystem,
+		op:        op,
 		canonical: canonical,
 		resolved:  resolved,
 		rcmp:      unaliasDarwin(resolved),
-	}
-	if op == OpWrite {
-		j.action = cedar.ActionWriteFilesystem
 	}
 	j.dangerous, j.dangerCopy = IsDangerousPath(canonical)
 	if !j.dangerous && j.rcmp != canonical {
@@ -706,21 +703,26 @@ func judgePath(op Op, canonical, resolved string) judgement {
 	return j
 }
 
-// attrs is the Cedar context for judging the request as path: path is the
+// evalAt runs the engine on the request spelled as path: path is the
 // canonical_path the policies match (the lexical path, or one of the
-// other spellings of the same location), the rest is the request's.
-func (j judgement) attrs(path string) map[cedarlib.String]cedarlib.Value {
-	return map[cedarlib.String]cedarlib.Value{
+// other spellings of the same location), resolvedPath the resolved_path
+// context (normally j.resolved; "" for evaluate's cleared pass). It is the
+// one place the fs gate picks the Cedar action and builds the context, so
+// evaluate and Forbidden cannot drift apart (and the
+// shipped-policy-matchable gate sees action, resource type and context
+// keys in the same function as the .Evaluate call).
+func (g *Gate) evalAt(ctx context.Context, j judgement, path, resolvedPath string) cedar.Decision {
+	action := cedar.ActionReadFilesystem
+	if j.op == OpWrite {
+		action = cedar.ActionWriteFilesystem
+	}
+	attrs := map[cedarlib.String]cedarlib.Value{
 		cedarlib.String(cedar.CtxKeyCanonicalPath):  cedarlib.String(path),
-		cedarlib.String(cedar.CtxKeyResolvedPath):   cedarlib.String(j.resolved),
+		cedarlib.String(cedar.CtxKeyResolvedPath):   cedarlib.String(resolvedPath),
 		cedarlib.String(cedar.CtxKeyRecipeDirMatch): cedarlib.Boolean(j.recipeDirMatch),
 		cedarlib.String(cedar.CtxKeyDangerousTier):  cedarlib.Boolean(j.dangerous),
 	}
-}
-
-// evalAt runs the engine on the request spelled as path.
-func (g *Gate) evalAt(ctx context.Context, j judgement, path string) cedar.Decision {
-	return g.opts.Engine.Evaluate(ctx, cedar.UserUID(), j.action, cedar.FilesystemOpUID(path), j.attrs(path))
+	return g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, cedar.FilesystemOpUID(path), attrs)
 }
 
 // onDiskDeny is the Deny-only pass on the on-disk case of where the
@@ -745,7 +747,7 @@ func (g *Gate) onDiskDeny(ctx context.Context, j judgement, onDisk string) (ceda
 	if od == "" || od == j.canonical || od == j.rcmp {
 		return cedar.Decision{}, false
 	}
-	d := g.evalAt(ctx, j, od)
+	d := g.evalAt(ctx, j, od, j.resolved)
 	if d.Outcome != cedar.Deny {
 		return cedar.Decision{}, false
 	}
@@ -772,11 +774,11 @@ func (g *Gate) Forbidden(ctx context.Context, op Op, canonical, resolved, onDisk
 		resolved = canonical
 	}
 	j := judgePath(op, canonical, resolved)
-	if d := g.evalAt(ctx, j, canonical); d.Outcome == cedar.Deny {
+	if d := g.evalAt(ctx, j, canonical, j.resolved); d.Outcome == cedar.Deny {
 		return true, d.Reason
 	}
 	if j.rcmp != canonical {
-		if d := g.evalAt(ctx, j, j.rcmp); d.Outcome == cedar.Deny {
+		if d := g.evalAt(ctx, j, j.rcmp, j.resolved); d.Outcome == cedar.Deny {
 			return true, "the path points to " + resolved + ": " + d.Reason
 		}
 	}
