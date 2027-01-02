@@ -44,8 +44,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-
-	"github.com/kameas-ai/kenaz-harness/core/logging"
 )
 
 // Gate is the SHIP half of the consent gate (spec §4, §12 A-16). Recording()
@@ -371,9 +369,9 @@ func (g *ConsentGate) applyLocked(ctx context.Context, d Decision) (Decision, bo
 				// Not fatal: the gate stays closed (nothing ships), and the
 				// next definitive transition tries again.
 				g.purged = false
-				logging.L().Warn("mlproducer.gate.purge_failed", "reason", d.Reason, "err", err.Error())
+				log().Warn("mlproducer.gate.purge_failed", "reason", d.Reason, "err", err.Error())
 			} else {
-				logging.L().Info("mlproducer.gate.purged", "reason", d.Reason)
+				log().Info("mlproducer.gate.purged", "reason", d.Reason)
 			}
 		}
 	}
@@ -387,7 +385,7 @@ func (g *ConsentGate) notify(prev, d Decision, changed bool) {
 	if !changed {
 		return
 	}
-	logging.L().Info("mlproducer.gate.changed", "open", d.Open, "reason", d.Reason, "was_open", prev.Open)
+	log().Info("mlproducer.gate.changed", "open", d.Open, "reason", d.Reason, "was_open", prev.Open)
 	if g.cfg.OnChange != nil {
 		g.cfg.OnChange(d)
 	}
@@ -439,7 +437,7 @@ func (g *ConsentGate) evaluate(ctx context.Context) Decision {
 	// gating of our own.
 	set, err := CompileExclusions(consent.Exclusions, g.cfg.HomeDir)
 	if err != nil {
-		logging.L().Warn("mlproducer.gate.exclusions_invalid", "version", consent.Exclusions.Version)
+		log().Warn("mlproducer.gate.exclusions_invalid", "version", consent.Exclusions.Version)
 		return Decision{Reason: ReasonExclusionsInvalid}
 	}
 	if g.cfg.OnExclusions != nil {

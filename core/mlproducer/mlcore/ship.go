@@ -39,7 +39,6 @@ import (
 	resourcev1 "go.opentelemetry.io/proto/otlp/resource/v1"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/kameas-ai/kenaz-harness/core/logging"
 	"github.com/kameas-ai/kenaz-harness/core/mlproducer/mlstore"
 )
 
@@ -399,7 +398,7 @@ func (s *Shipper) setStop(reason string) {
 	s.st.StopReason = reason
 	s.stMu.Unlock()
 	if changed && reason != "" {
-		logging.L().Info("mlproducer.ship.stopped", "reason", reason)
+		log().Info("mlproducer.ship.stopped", "reason", reason)
 	}
 }
 
@@ -487,7 +486,7 @@ func (s *Shipper) cycle(ctx context.Context) cycleResult {
 	}
 	pending, err := s.cfg.Store.Pending(ctx)
 	if err != nil {
-		logging.L().Warn("mlproducer.ship.pending_failed", "err", err.Error())
+		log().Warn("mlproducer.ship.pending_failed", "err", err.Error())
 		return cycleResult{backoff: true}
 	}
 	if pending == 0 {
@@ -506,7 +505,7 @@ func (s *Shipper) cycle(ctx context.Context) cycleResult {
 	}
 	recs, err := s.cfg.Store.ReadBatch(ctx, 0, MaxBatchRecords)
 	if err != nil {
-		logging.L().Warn("mlproducer.ship.read_failed", "err", err.Error())
+		log().Warn("mlproducer.ship.read_failed", "err", err.Error())
 		return cycleResult{backoff: true}
 	}
 	if len(recs) == 0 {
@@ -543,7 +542,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 			return cycleResult{latched: true}
 		}
 		if err != nil {
-			logging.L().Warn("mlproducer.ship.encode_failed", "err", err.Error())
+			log().Warn("mlproducer.ship.encode_failed", "err", err.Error())
 			return cycleResult{backoff: true}
 		}
 		if len(body) > MaxBatchBytes && n > 1 {
@@ -555,7 +554,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 			if errors.Is(err, ErrOrgPaused) {
 				s.setStop(ReasonOrgPaused)
 			} else if ctx.Err() == nil {
-				logging.L().Warn("mlproducer.ship.post_failed", "err", err.Error(), "records", len(send))
+				log().Warn("mlproducer.ship.post_failed", "err", err.Error(), "records", len(send))
 			}
 			return cycleResult{backoff: true}
 		}
@@ -569,7 +568,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 			acc, dup, rej := s.countAccepted(res.Body, len(send))
 			// One summary line per shipped batch: counts and sizes only —
 			// never record content, ids or paths.
-			logging.L().Info("mlproducer.ship.batch",
+			log().Info("mlproducer.ship.batch",
 				"sent", len(send),
 				"accepted", acc,
 				"duplicates", dup,
@@ -625,7 +624,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 			return cycleResult{backoff: true}
 
 		default:
-			logging.L().Warn("mlproducer.ship.refused", "status", res.Status, "code", code, "records", len(send))
+			log().Warn("mlproducer.ship.refused", "status", res.Status, "code", code, "records", len(send))
 			return cycleResult{backoff: true}
 		}
 	}
@@ -633,7 +632,7 @@ func (s *Shipper) ship(ctx context.Context, d Decision, recs []mlstore.Record) c
 
 func (s *Shipper) settle(ctx context.Context, last int64) error {
 	if _, err := s.cfg.Store.DeleteThrough(ctx, last); err != nil {
-		logging.L().Warn("mlproducer.ship.settle_failed", "err", err.Error())
+		log().Warn("mlproducer.ship.settle_failed", "err", err.Error())
 		return err
 	}
 	return nil
@@ -648,7 +647,7 @@ func (s *Shipper) triggerReEnroll() {
 		ctx, cancel := context.WithTimeout(context.Background(), reEnrollTimeout)
 		defer cancel()
 		if err := s.cfg.ReEnroll(ctx); err != nil {
-			logging.L().Warn("mlproducer.ship.reenroll_failed", "err", err.Error())
+			log().Warn("mlproducer.ship.reenroll_failed", "err", err.Error())
 			return
 		}
 		s.Nudge()
