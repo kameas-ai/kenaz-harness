@@ -31,34 +31,36 @@ import (
 // ---- gate (mlcore/gate.go) ----
 
 type (
-	Gate            = mlcore.Gate
-	GateFunc        = mlcore.GateFunc
-	AIUsageGate     = mlcore.AIUsageGate
-	KindGateFunc    = mlcore.KindGateFunc
-	Identity        = mlcore.Identity
-	CapabilityState = mlcore.CapabilityState
-	ConsentSource   = mlcore.ConsentSource
-	MLConsent       = mlcore.MLConsent
-	Decision        = mlcore.Decision
-	GateConfig      = mlcore.GateConfig
-	ConsentGate     = mlcore.ConsentGate
+	Gate                   = mlcore.Gate
+	GateFunc               = mlcore.GateFunc
+	AIUsageGate            = mlcore.AIUsageGate
+	KindGateFunc           = mlcore.KindGateFunc
+	Identity               = mlcore.Identity
+	CapabilityState        = mlcore.CapabilityState
+	ConsentSource          = mlcore.ConsentSource
+	MLConsent              = mlcore.MLConsent
+	Decision               = mlcore.Decision
+	GateConfig             = mlcore.GateConfig
+	ExclusionsVersionStore = mlcore.ExclusionsVersionStore
+	ConsentGate            = mlcore.ConsentGate
 )
 
 // ErrCapabilitiesUnknown: see mlcore.ErrCapabilitiesUnknown.
 var ErrCapabilitiesUnknown = mlcore.ErrCapabilitiesUnknown
 
 const (
-	ReasonSignedOut         = mlcore.ReasonSignedOut
-	ReasonNotEnrolled       = mlcore.ReasonNotEnrolled
-	ReasonNoNodeID          = mlcore.ReasonNoNodeID
-	ReasonNoOrgClaim        = mlcore.ReasonNoOrgClaim
-	ReasonCapsUnknown       = mlcore.ReasonCapsUnknown
-	ReasonOrgPaused         = mlcore.ReasonOrgPaused
-	ReasonNotEntitled       = mlcore.ReasonNotEntitled
-	ReasonNotEffective      = mlcore.ReasonNotEffective
-	ReasonConsentReadError  = mlcore.ReasonConsentReadError
-	ReasonExclusionsInvalid = mlcore.ReasonExclusionsInvalid
-	DefaultGateTTL          = mlcore.DefaultGateTTL
+	ReasonSignedOut             = mlcore.ReasonSignedOut
+	ReasonNotEnrolled           = mlcore.ReasonNotEnrolled
+	ReasonNoNodeID              = mlcore.ReasonNoNodeID
+	ReasonNoOrgClaim            = mlcore.ReasonNoOrgClaim
+	ReasonCapsUnknown           = mlcore.ReasonCapsUnknown
+	ReasonOrgPaused             = mlcore.ReasonOrgPaused
+	ReasonNotEntitled           = mlcore.ReasonNotEntitled
+	ReasonNotEffective          = mlcore.ReasonNotEffective
+	ReasonConsentReadError      = mlcore.ReasonConsentReadError
+	ReasonExclusionsInvalid     = mlcore.ReasonExclusionsInvalid
+	ReasonExclusionsPurgeFailed = mlcore.ReasonExclusionsPurgeFailed
+	DefaultGateTTL              = mlcore.DefaultGateTTL
 )
 
 // NewConsentGate: see mlcore.NewConsentGate.
