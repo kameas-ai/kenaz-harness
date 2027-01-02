@@ -11,6 +11,7 @@ import (
 
 	"github.com/kameas-ai/kenaz-harness/core"
 	coreag "github.com/kameas-ai/kenaz-harness/core/agentgraph"
+	"github.com/kameas-ai/kenaz-harness/core/mlproducer"
 	"github.com/kameas-ai/kenaz-harness/core/mlproducer/activity"
 	"github.com/kameas-ai/kenaz-harness/core/mlsidecar"
 	settingsview "github.com/kameas-ai/kenaz-harness/core/rpc/views/settings"
@@ -159,6 +160,11 @@ func TestActivityDBPath_StandardShape(t *testing.T) {
 	// store moves aside.
 	if got := activityDBPath(d); got != filepath.Join(d, "ml-activity", "activity.db") {
 		t.Fatalf("activityDBPath(custom) = %q", got)
+	}
+	// The gate's applied-exclusions-version marker sits beside activity.db,
+	// never in the engine root.
+	if got := exclusionsVersionPath(d); got != filepath.Join(d, "ml-activity", mlproducer.ExclusionsVersionFileName) {
+		t.Fatalf("exclusionsVersionPath(custom) = %q", got)
 	}
 }
 

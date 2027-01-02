@@ -57,6 +57,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -144,6 +145,11 @@ func newMLProducerWiring(c *core.Core, settingsImpl *settings.API) *mlProducerWi
 		// matching). w.rec is assigned below, before anything can start
 		// a gate read (Start runs from SetContext).
 		OnExclusions: func(s *mlproducer.ExclusionSet) { w.rec.SetExclusions(s) },
+		// The exclusions version the outbox was last purged for, beside
+		// activity.db, so a version change across a restart still purges
+		// rows recorded under the previous lists (gate.go, "Purge on an
+		// exclusions change").
+		ExclusionsVersion: mlproducer.NewFileExclusionsVersion(exclusionsVersionPath(c.DataDir())),
 	})
 	w.source.invalidate = w.gate.Invalidate
 	w.rec = mlproducer.NewRecorder(mlproducer.Config{
@@ -292,6 +298,13 @@ func (w *mlProducerWiring) onSessionReset() {
 		logging.L().Warn("mlproducer.session_reset.purge_failed", "err", err.Error())
 	}
 	w.gate.Invalidate()
+}
+
+// exclusionsVersionPath is the gate's applied-exclusions-version marker:
+// in the harness-owned ML directory that holds activity.db
+// (activityDBPath), never in the engine root.
+func exclusionsVersionPath(dataDir string) string {
+	return filepath.Join(filepath.Dir(activityDBPath(dataDir)), mlproducer.ExclusionsVersionFileName)
 }
 
 func (w *mlProducerWiring) purge(ctx context.Context) error {

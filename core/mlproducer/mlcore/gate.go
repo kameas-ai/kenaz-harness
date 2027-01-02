@@ -11,7 +11,8 @@ package mlcore
 //     /me/ml read hands the newest lists to the recorder (OnExclusions)
 //     before the decision is stored, so an open gate never records
 //     under older exclusions than the read that opened it. A list this
-//     build cannot honour closes the gate.
+//     build cannot honour closes the gate. A new exclusions version also
+//     purges the unsent outbox first (see "Purge on an exclusions change").
 //
 // WP05 removed WP03's dev-org-only guard: any org whose gate is open may
 // record and ship, because its exclusions are now enforced on device.
@@ -37,6 +38,40 @@ package mlcore
 // a slow boot enroll does not destroy consented data. The first decision
 // after boot counts as "from another state": records left from a previous
 // run whose consent has since been withdrawn are purged, never shipped.
+//
+// Purge on an exclusions change. The recorder applies a new exclusion set
+// only to calls it handles after the set arrives; rows already in the
+// unsent outbox were filtered under the lists in force when they were
+// recorded. Under org-controlled ML a narrowing change bumps only
+// exclusions_version (effective stays true, notice_version unchanged), and
+// Fleet does not match exclusions at ingest, so the producer is the only
+// enforcement point. So: when a successful /me/ml read (one whose lists
+// compile) carries an exclusions version different from the last one this
+// gate applied — either direction; the number is Fleet's and only
+// compared for equality — the gate first hands the new set to the
+// recorder (OnExclusions), then purges the unsent outbox once, and only
+// then stores the decision. In that order a call handled under the old
+// set is either already written (and purged) or re-checked against the
+// new one (Recorder.excludedBy). A failed purge does not record the
+// version as applied and closes the gate transiently
+// (ReasonExclusionsPurgeFailed): nothing ships, and the next read retries
+// the purge. The applied version is persisted through
+// GateConfig.ExclusionsVersion so rows recorded under v1 before a
+// shutdown are purged, not shipped, when the first read after restart
+// serves v2. An unknown applied version — no store (nil), a store never
+// written or unreadable (Load ok=false) — counts as a change: the first
+// read after boot purges once. Rows an older build left may predate the
+// current lists, and over-purging is the safe direction.
+//
+// Two in-flight races are closed outside the gate. The shipper captures
+// the store's purge generation (mlstore.Store.PurgeGen) before ReadBatch
+// and re-checks it before every send, so rows read before a purge are
+// dropped unsent (ship.go; one in-flight request is the accepted residual
+// window). The harness recorder commits, and makes each exclusion
+// decision, under the same lock its Purge takes, so a write that passed
+// the old lists cannot land after the purge (core/mlproducer/recorder.go,
+// Recorder.mu). Another producer must give its own recorder the same
+// property.
 
 import (
 	"context"
@@ -149,7 +184,22 @@ const (
 	// cannot compile. Transient (no purge): nothing records until Fleet
 	// serves lists the harness can honour.
 	ReasonExclusionsInvalid = "exclusions_invalid"
+	// ReasonExclusionsPurgeFailed: /me/ml served a new exclusions version
+	// and purging the outbox recorded under the previous one failed.
+	// Transient: nothing ships, and the next read retries the purge.
+	ReasonExclusionsPurgeFailed = "exclusions_purge_failed"
 )
+
+// ExclusionsVersionStore persists the exclusions version the gate last
+// applied (purged for), so the purge-on-change rule survives a restart.
+// Load's ok is false when nothing was ever saved (or what was saved cannot
+// be read): the gate then records the first version it sees without
+// purging. Both are called under the gate's lock, at most once per /me/ml
+// read; they must not call back into the gate.
+type ExclusionsVersionStore interface {
+	Load() (v int, ok bool)
+	Save(v int) error
+}
 
 // Decision is one evaluation of the gate.
 type Decision struct {
@@ -192,6 +242,10 @@ type GateConfig struct {
 	// successful /me/ml read, before the decision is stored
 	// (Recorder.SetExclusions). Must not block.
 	OnExclusions func(*ExclusionSet)
+	// ExclusionsVersion persists the last applied exclusions version (see
+	// the package comment's purge-on-change rule). nil = in memory only:
+	// the first read after every boot purges once.
+	ExclusionsVersion ExclusionsVersionStore
 	// HomeDir expands `~` in path globs; "" = the user's home directory.
 	HomeDir string
 }
@@ -216,6 +270,12 @@ type ConsentGate struct {
 	mu sync.Mutex
 	// purged: the current definitive closure has already purged.
 	purged bool
+	// exclLoaded: exclVersion/exclKnown have been seeded from
+	// cfg.ExclusionsVersion. exclKnown: exclVersion is the exclusions
+	// version the outbox was last purged for (or first recorded at).
+	exclLoaded  bool
+	exclKnown   bool
+	exclVersion int
 
 	lifeMu sync.Mutex
 	cancel context.CancelFunc
@@ -432,9 +492,10 @@ func (g *ConsentGate) evaluate(ctx context.Context) Decision {
 	}
 	// The newest exclusions apply immediately, whatever the decision
 	// (contract "Typed exclusions": re-read /me/ml and apply the current
-	// lists). A broadening change also bumps notice_version server side,
-	// so effective is false below until the member re-acks — no version
-	// gating of our own.
+	// lists). A broadening change may also bump notice_version server
+	// side (effective false below until the member re-acks), but under
+	// org-controlled ML a narrowing change bumps only exclusions_version
+	// with effective still true — hence the purge-on-change below.
 	set, err := CompileExclusions(consent.Exclusions, g.cfg.HomeDir)
 	if err != nil {
 		log().Warn("mlproducer.gate.exclusions_invalid", "version", consent.Exclusions.Version)
@@ -443,11 +504,60 @@ func (g *ConsentGate) evaluate(ctx context.Context) Decision {
 	if g.cfg.OnExclusions != nil {
 		g.cfg.OnExclusions(set)
 	}
+	// After OnExclusions, before the decision is stored: see the package
+	// comment's purge-on-change rule.
+	if !g.applyExclusionsVersionLocked(ctx, consent.Exclusions.Version) {
+		return Decision{Reason: ReasonExclusionsPurgeFailed}
+	}
 	if !consent.Effective {
 		return Decision{Reason: ReasonNotEffective, Definitive: true}
 	}
 	return Decision{Open: true, ResourceOrgID: id.ResourceOrgID, NodeID: id.NodeID,
 		AIUsageAllowed: consent.Effective && consent.AIUsageAllowed}
+}
+
+// applyExclusionsVersionLocked enforces the purge-on-change rule for the
+// exclusions version v of a successful /me/ml read. It reports false only
+// when a purge was needed and failed (v is then NOT recorded as applied,
+// so the next read retries). Caller holds g.mu.
+func (g *ConsentGate) applyExclusionsVersionLocked(ctx context.Context, v int) bool {
+	if !g.exclLoaded {
+		g.exclLoaded = true
+		if st := g.cfg.ExclusionsVersion; st != nil {
+			g.exclVersion, g.exclKnown = st.Load()
+		}
+	}
+	if g.exclKnown && g.exclVersion == v {
+		return true
+	}
+	{
+		// An unknown applied version (no store, a store never written, a
+		// corrupt marker, a first Save that failed) counts as a change:
+		// rows left from before — an upgrade from a build that never
+		// recorded the version — may predate the current lists, and
+		// over-purging is the safe direction.
+		old := g.exclVersion
+		if !g.exclKnown {
+			old = -1
+		}
+		if g.cfg.Purge != nil {
+			if err := g.cfg.Purge(context.WithoutCancel(ctx)); err != nil {
+				log().Warn("mlproducer.gate.exclusions_purge_failed", "old_version", old, "new_version", v, "err", err.Error())
+				return false
+			}
+		}
+		log().Info("mlproducer.gate.exclusions_changed_purged", "old_version", old, "new_version", v)
+	}
+	g.exclVersion, g.exclKnown = v, true
+	if st := g.cfg.ExclusionsVersion; st != nil {
+		if err := st.Save(v); err != nil {
+			// Kept in memory: this process will not purge again for v. A
+			// restart then reads an older saved version, or none, and
+			// purges once more — over-purging, never a leak.
+			log().Warn("mlproducer.gate.exclusions_version_save_failed", "version", v, "err", err.Error())
+		}
+	}
+	return true
 }
 
 // Start runs the background refresher: a re-read every 5/6 of the TTL, so

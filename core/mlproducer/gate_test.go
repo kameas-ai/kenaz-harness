@@ -24,6 +24,24 @@ type fakeConsent struct {
 	idReads int
 }
 
+// appliedVersion is an exclusions-version store that already holds v, so a
+// gate reading v does not take the unknown-version purge of a first boot
+// (tests that count withdrawal purges start from a known applied state).
+type appliedVersionStore struct {
+	mu sync.Mutex
+	v  int
+}
+
+func appliedVersion(v int) *appliedVersionStore { return &appliedVersionStore{v: v} }
+
+func (a *appliedVersionStore) Load() (int, bool) { a.mu.Lock(); defer a.mu.Unlock(); return a.v, true }
+func (a *appliedVersionStore) Save(v int) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.v = v
+	return nil
+}
+
 func devConsent() *fakeConsent {
 	return &fakeConsent{
 		id:   Identity{SignedIn: true, Enrolled: true, ResourceOrgID: "390451413051827052", NodeID: "NODE1"},
@@ -79,7 +97,7 @@ func TestConsentGate_AnyOrgOpensWhenEffective(t *testing.T) {
 	src := devConsent()
 	src.set(func(f *fakeConsent) { f.id.ResourceOrgID = "999000111222333444" })
 	var p purgeCounter
-	g := NewConsentGate(GateConfig{Source: src, Purge: p.purge})
+	g := NewConsentGate(GateConfig{Source: src, Purge: p.purge, ExclusionsVersion: appliedVersion(0)})
 	if d := g.Refresh(context.Background()); !d.Open || d.ResourceOrgID != "999000111222333444" {
 		t.Fatalf("decision = %+v, want open for a customer org", d)
 	}
@@ -185,7 +203,7 @@ func TestConsentGate_ConditionMatrix(t *testing.T) {
 			src := devConsent()
 			src.set(tc.mut)
 			var p purgeCounter
-			g := NewConsentGate(GateConfig{Source: src, Purge: p.purge})
+			g := NewConsentGate(GateConfig{Source: src, Purge: p.purge, ExclusionsVersion: appliedVersion(0)})
 			d := g.Refresh(context.Background())
 			if d.Open != tc.open || d.Reason != tc.reason || d.Definitive != tc.definitive {
 				t.Fatalf("decision = %+v, want open=%v reason=%q definitive=%v", d, tc.open, tc.reason, tc.definitive)
@@ -216,7 +234,7 @@ func TestConsentGate_PurgeOncePerWithdrawal(t *testing.T) {
 	t.Parallel()
 	src := devConsent()
 	var p purgeCounter
-	g := NewConsentGate(GateConfig{Source: src, Purge: p.purge})
+	g := NewConsentGate(GateConfig{Source: src, Purge: p.purge, ExclusionsVersion: appliedVersion(0)})
 	ctx := context.Background()
 	if !g.Refresh(ctx).Open {
 		t.Fatal("gate not open")

@@ -119,7 +119,15 @@ type Recorder struct {
 	closed  bool
 
 	// mu serialises the worker's store writes with Purge / DeleteLocal and
-	// guards both views.
+	// guards both views. It is also what makes an exclusions change safe
+	// against in-flight writes: every ship-outbox commit (commit, below)
+	// runs under mu, and its exclusion decision is made under the same
+	// hold against the set current then (r.excl.Load() in handleTool,
+	// with the set seen at observation). The gate installs a new set
+	// (SetExclusions) BEFORE it purges (Purge takes mu), so a write whose
+	// decision used the old set has either committed before the purge —
+	// and is purged — or runs after it and re-checks against the new set.
+	// No write can pass the old check and land after the purge.
 	mu    sync.Mutex
 	ship  *view
 	local *view
@@ -131,6 +139,11 @@ type Recorder struct {
 
 	// excl is the newest org exclusion set (SetExclusions; WP05).
 	excl atomic.Pointer[ExclusionSet]
+
+	// testBeforeShipCommit runs under mu just before a ship-outbox commit
+	// (tests only: a deterministic seam between the exclusion decision
+	// and the write). nil in production.
+	testBeforeShipCommit func()
 
 	// branch is the throttled branch read (branch.go), guarded by mu.
 	branch branchCache
@@ -1182,6 +1195,9 @@ func (r *Recorder) commit(ctx context.Context, v *view, task *mlstore.TaskRow, e
 			return
 		}
 		w.TaskUpsert = body
+	}
+	if r.testBeforeShipCommit != nil {
+		r.testBeforeShipCommit()
 	}
 	if _, err := r.cfg.Store.Commit(ctx, w); err != nil {
 		logging.L().Warn("mlproducer.recorder.commit_failed", "err", err.Error())

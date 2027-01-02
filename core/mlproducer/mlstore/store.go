@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync/atomic"
 )
 
 // Outbox table / op values (kameas.ml.table / kameas.ml.op on the wire).
@@ -21,7 +22,18 @@ const (
 // to the extent *sql.DB is; every multi-statement write is one transaction.
 type Store struct {
 	db *sql.DB
+	// purgeGen is a seqlock over Purge: odd while a purge runs, bumped
+	// again (to even) when it ends, whatever its result. See PurgeGen.
+	purgeGen atomic.Uint64
 }
+
+// PurgeGen is the outbox purge generation: it moves on every Purge through
+// this Store (odd while one is running). A shipper captures it before
+// ReadBatch and re-checks it immediately before sending: a different value
+// means the rows it read may have been purged, so it drops them unsent.
+// It covers purges through this *Store in this process only; another
+// Store over the same database, or another process, is not seen.
+func (s *Store) PurgeGen() uint64 { return s.purgeGen.Load() }
 
 // New wraps the unified harness database (the *sql.DB storage.Open hands
 // out). The ml-producer migrations must already have applied.
@@ -284,6 +296,14 @@ func (s *Store) Pending(ctx context.Context) (int, error) {
 // (spec §4: nothing recorded under a gate that has since closed may
 // resurface). AUTOINCREMENT keeps seq monotonic across it.
 func (s *Store) Purge(ctx context.Context) error {
+	// Bumped before the delete starts (a shipper that read rows before it
+	// sees the change) and again after it ends (a shipper that captured
+	// the odd value mid-purge never matches it).
+	// "Odd while a purge runs" holds only for serialised callers: every
+	// production caller purges under Recorder.mu. Two overlapping Purges
+	// would pass through an even value mid-purge.
+	s.purgeGen.Add(1)
+	defer s.purgeGen.Add(1)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("mlstore: purge begin: %w", err)
