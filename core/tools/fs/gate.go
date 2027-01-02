@@ -322,35 +322,17 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 		}
 	}
 
-	// Dangerous tier: dangerous if either spelling is (a planted link to
-	// ~/.ssh/x is ~/.ssh/x). The resolved form has only the benign macOS
-	// aliases folded back (unaliasDarwin: temp dirs, /home), or every /tmp
-	// and /var/folders path would read as the /private/var system tree; a
-	// link into /private/var/db is still judged as /private/var/db.
-	rcmp := unaliasDarwin(resolved)
-	dangerous, dangerCopy := IsDangerousPath(canonical)
-	if !dangerous && rcmp != canonical {
-		dangerous, dangerCopy = IsDangerousPath(rcmp)
+	j := judgePath(op, canonical, resolved)
+	// The dangerous tier matches paths case-sensitively, the macOS volume
+	// usually does not: read_file ~/.SSH/id_x is ~/.ssh/id_x. Judge the
+	// on-disk case too (a no-op off darwin). It can only add the tier.
+	if !j.dangerous {
+		if d, c := IsDangerousPath(onDiskCase(resolved)); d {
+			j.dangerous, j.dangerCopy = d, c
+		}
 	}
-
-	// Recipe-dir match widens what policy permits, so it needs both
-	// spellings: a link inside a recipe dir that points out of it is not
-	// "inside the recipe dir".
-	recipeDirMatch := IsInsideRecipeDir(canonical) && (rcmp == canonical || IsInsideRecipeDir(rcmp))
-	attrs := map[cedarlib.String]cedarlib.Value{
-		cedarlib.String(cedar.CtxKeyCanonicalPath):  cedarlib.String(canonical),
-		cedarlib.String(cedar.CtxKeyResolvedPath):   cedarlib.String(resolved),
-		cedarlib.String(cedar.CtxKeyRecipeDirMatch): cedarlib.Boolean(recipeDirMatch),
-		cedarlib.String(cedar.CtxKeyDangerousTier):  cedarlib.Boolean(dangerous),
-	}
-
-	action := cedar.ActionReadFilesystem
-	if op == OpWrite {
-		action = cedar.ActionWriteFilesystem
-	}
-
-	resource := cedar.FilesystemOpUID(canonical)
-	d := g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, resource, attrs)
+	rcmp, dangerous, dangerCopy, recipeDirMatch := j.rcmp, j.dangerous, j.dangerCopy, j.recipeDirMatch
+	d := g.evalAt(ctx, j, canonical, resolved)
 
 	// Forbids are written against canonical_path (filesystem-full-
 	// recommended's ~/.ssh, /etc, ...). When the path really acts
@@ -358,13 +340,7 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 	// read through /tmp/x -> ~/.ssh/id_ed25519 is the forbidden read. Only
 	// a Deny is taken from this pass; it never widens the decision.
 	if d.Outcome != cedar.Deny && rcmp != canonical {
-		rattrs := map[cedarlib.String]cedarlib.Value{
-			cedarlib.String(cedar.CtxKeyCanonicalPath):  cedarlib.String(rcmp),
-			cedarlib.String(cedar.CtxKeyResolvedPath):   cedarlib.String(resolved),
-			cedarlib.String(cedar.CtxKeyRecipeDirMatch): cedarlib.Boolean(recipeDirMatch),
-			cedarlib.String(cedar.CtxKeyDangerousTier):  cedarlib.Boolean(dangerous),
-		}
-		rd := g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, cedar.FilesystemOpUID(rcmp), rattrs)
+		rd := g.evalAt(ctx, j, rcmp, j.resolved)
 		if rd.Outcome == cedar.Deny {
 			rd.Reason = "the path points to " + resolved + ": " + rd.Reason
 			return rd, nil
@@ -378,19 +354,23 @@ func (g *Gate) evaluate(ctx context.Context, op Op, canonical, resolved, resolve
 		// that pass is NotApplicable, the Allow never depended on where the
 		// path lands.
 		if d.Outcome == cedar.Allow && rd.Outcome != cedar.Allow {
-			lattrs := make(map[cedarlib.String]cedarlib.Value, len(attrs))
-			for k, v := range attrs {
-				lattrs[k] = v
-			}
-			lattrs[cedarlib.String(cedar.CtxKeyResolvedPath)] = cedarlib.String("")
 			// Only a cleared pass that is exactly NotApplicable proves the
 			// Allow depended on resolved_path. Anything else — Allow, or a
 			// Deny from a policy that keys on an empty resolved_path —
 			// proves nothing about where the path lands, so ask.
-			if ld := g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, resource, lattrs); ld.Outcome != cedar.NotApplicable {
+			if ld := g.evalAt(ctx, j, canonical, ""); ld.Outcome != cedar.NotApplicable {
 				d.Outcome = cedar.NotApplicable
 				d.Reason = "the allow covers " + canonical + ", not " + resolved + " where it points"
 			}
+		}
+	}
+
+	// A case-insensitive volume (macOS) names /Users/me/Secret by any
+	// spelling of it; a forbid written in the on-disk case must still hold
+	// for /users/me/secret. Deny-only, like the resolved pass.
+	if d.Outcome != cedar.Deny {
+		if od, ok := g.onDiskDeny(ctx, j, ""); ok {
+			return od, nil
 		}
 	}
 
@@ -684,4 +664,147 @@ func shownResolved(canonical, resolved string) string {
 		return ""
 	}
 	return resolved
+}
+
+// judgement is what the Cedar passes judge a request on, built once per
+// request (judgePath) so evaluate and Forbidden send the engine the same
+// context and cannot drift apart.
+type judgement struct {
+	op        Op
+	canonical string
+	// resolved is where op really acts (resolveFor); rcmp is it with only
+	// the benign macOS aliases folded back (unaliasDarwin).
+	resolved, rcmp string
+	// dangerous is true when either spelling is in the dangerous tier (a
+	// planted link to ~/.ssh/x is ~/.ssh/x). It is judged on rcmp, not
+	// resolved, or every /tmp and /var/folders path would read as the
+	// /private/var system tree; a link into /private/var/db is still
+	// judged as /private/var/db.
+	dangerous  bool
+	dangerCopy string
+	// recipeDirMatch widens what policy permits, so it needs both
+	// spellings: a link inside a recipe dir that points out of it is not
+	// "inside the recipe dir".
+	recipeDirMatch bool
+}
+
+func judgePath(op Op, canonical, resolved string) judgement {
+	j := judgement{
+		op:        op,
+		canonical: canonical,
+		resolved:  resolved,
+		rcmp:      unaliasDarwin(resolved),
+	}
+	j.dangerous, j.dangerCopy = IsDangerousPath(canonical)
+	if !j.dangerous && j.rcmp != canonical {
+		j.dangerous, j.dangerCopy = IsDangerousPath(j.rcmp)
+	}
+	j.recipeDirMatch = IsInsideRecipeDir(canonical) && (j.rcmp == canonical || IsInsideRecipeDir(j.rcmp))
+	return j
+}
+
+// evalAt runs the engine on the request spelled as path: path is the
+// canonical_path the policies match (the lexical path, or one of the
+// other spellings of the same location), resolvedPath the resolved_path
+// context (normally j.resolved; "" for evaluate's cleared pass). It is the
+// one place the fs gate picks the Cedar action and builds the context, so
+// evaluate and Forbidden cannot drift apart (and the
+// shipped-policy-matchable gate sees action, resource type and context
+// keys in the same function as the .Evaluate call).
+func (g *Gate) evalAt(ctx context.Context, j judgement, path, resolvedPath string) cedar.Decision {
+	action := cedar.ActionReadFilesystem
+	if j.op == OpWrite {
+		action = cedar.ActionWriteFilesystem
+	}
+	attrs := map[cedarlib.String]cedarlib.Value{
+		cedarlib.String(cedar.CtxKeyCanonicalPath):  cedarlib.String(path),
+		cedarlib.String(cedar.CtxKeyResolvedPath):   cedarlib.String(resolvedPath),
+		cedarlib.String(cedar.CtxKeyRecipeDirMatch): cedarlib.Boolean(j.recipeDirMatch),
+		cedarlib.String(cedar.CtxKeyDangerousTier):  cedarlib.Boolean(j.dangerous),
+	}
+	return g.opts.Engine.Evaluate(ctx, cedar.UserUID(), action, cedar.FilesystemOpUID(path), attrs)
+}
+
+// onDiskDeny is the Deny-only pass on the on-disk case of where the
+// request lands (onDiskCase; macOS only, a no-op elsewhere). canonical_path
+// matching is case-sensitive while the volume usually is not, so a forbid
+// on /Users/me/Secret must hold for a read of /users/me/secret. Only a
+// Deny is taken: the lexical path still decides Allow and grants, so
+// remembered grants keep matching the spelling they were given for.
+// onDisk is the on-disk spelling when the caller already has it (a walk
+// joins readdir names onto its folded root); "" looks it up.
+//
+// Fail-closed side effect: a policy that forbids with an exception,
+// `forbid ... unless { context.canonical_path like "/users/me/ok/*" }`,
+// written in a different case than the disk, now also denies the
+// excepted paths, because the on-disk spelling (/Users/me/ok/...) is not
+// excepted. Write such exceptions in the on-disk case.
+func (g *Gate) onDiskDeny(ctx context.Context, j judgement, onDisk string) (cedar.Decision, bool) {
+	od := onDisk
+	if od == "" {
+		od = onDiskCase(j.resolved)
+	}
+	if od == "" || od == j.canonical || od == j.rcmp {
+		return cedar.Decision{}, false
+	}
+	d := g.evalAt(ctx, j, od, j.resolved)
+	if d.Outcome != cedar.Deny {
+		return cedar.Decision{}, false
+	}
+	d.Reason = "the path is " + od + " on disk: " + d.Reason
+	return d, true
+}
+
+// Forbidden reports whether policy forbids op on canonical, which lands at
+// resolved ("" means canonical itself), and why. It runs evaluate's Cedar
+// passes (the lexical path, where it really lands, and its on-disk case)
+// with the same context, and answers true only on a Deny. It never
+// prompts, never consults or adds grants and never writes a snippet: it
+// is for the recursive tools, which judge every entry they walk below a
+// root the full gate already allowed (a forbid on /srv/secret holds for a
+// grep of /srv). onDisk is resolved's on-disk spelling when the caller
+// already has it (OnDiskCase of the walk root joined with readdir names),
+// or "" to look it up. A nil Gate forbids nothing.
+func (g *Gate) Forbidden(ctx context.Context, op Op, canonical, resolved, onDisk string) (bool, string) {
+	if g == nil {
+		return false, ""
+	}
+	canonical = filepath.Clean(canonical)
+	if resolved == "" {
+		resolved = canonical
+	}
+	j := judgePath(op, canonical, resolved)
+	if d := g.evalAt(ctx, j, canonical, j.resolved); d.Outcome == cedar.Deny {
+		return true, d.Reason
+	}
+	if j.rcmp != canonical {
+		if d := g.evalAt(ctx, j, j.rcmp, j.resolved); d.Outcome == cedar.Deny {
+			return true, "the path points to " + resolved + ": " + d.Reason
+		}
+	}
+	if d, ok := g.onDiskDeny(ctx, j, onDisk); ok {
+		return true, d.Reason
+	}
+	return false, ""
+}
+
+// OnDiskCase is onDiskCase for the recursive tools: p spelled as the
+// volume stores it on macOS (benign aliases folded back), p itself
+// elsewhere. A walk folds its root once and joins the names it reads
+// (already in on-disk case) onto it.
+func OnDiskCase(p string) string { return onDiskCase(p) }
+
+// IsDangerousAny reports whether any of paths is in the dangerous tier,
+// each judged as evaluate judges a resolved path (the benign macOS aliases
+// folded back first). Empty paths are ignored.
+func IsDangerousAny(paths ...string) bool {
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if d, _ := IsDangerousPath(unaliasDarwin(p)); d {
+			return true
+		}
+	}
+	return false
 }
